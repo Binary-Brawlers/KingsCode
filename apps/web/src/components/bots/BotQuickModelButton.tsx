@@ -8,7 +8,7 @@ import type { Bot } from "@kingscode/protocol";
 import type { ModelSelection, ProviderInstanceId } from "@kingscode/contracts";
 import { createModelSelection } from "@kingscode/shared/model";
 import { useGT } from "gt-react";
-import { CheckIcon, ChevronDownIcon, CpuIcon, SparklesIcon } from "lucide-react";
+import { CheckIcon, CaretDownIcon, CpuIcon, SparkleIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -126,7 +126,7 @@ export function BotQuickModelButton({
         }
       >
         {overrideSource === "prompt" && isOverridden ? (
-          <SparklesIcon className="size-3 shrink-0 text-primary" />
+          <SparkleIcon className="size-3 shrink-0 text-primary" />
         ) : (
           <CpuIcon className="size-3 shrink-0" />
         )}
@@ -136,7 +136,7 @@ export function BotQuickModelButton({
             {gt("This run")}
           </Badge>
         )}
-        <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
+        <CaretDownIcon className="size-3 shrink-0 opacity-70" />
       </PopoverTrigger>
       <PopoverPopup
         align="start"

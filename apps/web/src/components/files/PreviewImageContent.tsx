@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
+import { CornersOutIcon, MinusIcon, PlusIcon, ScanIcon } from "@phosphor-icons/react";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import { observeResize } from "~/lib/observeResize";
 import { AttachmentImage } from "../media/AttachmentImage";
@@ -81,7 +81,7 @@ export default function PreviewImageContent(props: {
             pressed={zoom === 1}
             onPress={() => setZoom(1)}
           >
-            <MaximizeIcon className="size-3.5" />
+            <CornersOutIcon className="size-3.5" />
           </FileSurfaceAction>
         </div>
       </div>

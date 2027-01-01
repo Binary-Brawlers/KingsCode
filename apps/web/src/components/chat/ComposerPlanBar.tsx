@@ -4,7 +4,7 @@
  */
 import type { OrchestrationV2PlanArtifact, RunId } from "@kingscode/contracts";
 import { useGT } from "gt-react";
-import { CheckCircle2Icon, CircleIcon, ListTodoIcon, LoaderCircleIcon } from "lucide-react";
+import { CheckCircleIcon, CircleIcon, CheckSquareOffsetIcon, CircleNotchIcon } from "@phosphor-icons/react";
 import { useId, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -74,7 +74,7 @@ export function ComposerPlanBar({ plan }: { readonly plan: TodoListPlanArtifact 
           onClick={() => setExpanded((value) => !value)}
         >
           <ComposerBanner.Icon>
-            {allCompleted ? <CheckCircle2Icon className="text-success" /> : <ListTodoIcon />}
+            {allCompleted ? <CheckCircleIcon className="text-success" /> : <CheckSquareOffsetIcon />}
           </ComposerBanner.Icon>
           <ComposerBanner.Content className="min-w-0">
             <span className="shrink-0 font-medium text-muted-foreground">
@@ -126,9 +126,9 @@ export function ComposerPlanBar({ plan }: { readonly plan: TodoListPlanArtifact 
                 >
                   <ComposerBanner.Icon className="mt-0.5">
                     {step.status === "completed" ? (
-                      <CheckCircle2Icon className="text-success" />
+                      <CheckCircleIcon className="text-success" />
                     ) : step.status === "running" ? (
-                      <LoaderCircleIcon className="animate-spin text-info-foreground motion-reduce:animate-none" />
+                      <CircleNotchIcon className="animate-spin text-info-foreground motion-reduce:animate-none" />
                     ) : (
                       <CircleIcon className="text-muted-foreground/60" />
                     )}

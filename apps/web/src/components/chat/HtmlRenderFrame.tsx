@@ -6,7 +6,7 @@ import {
   type HtmlRenderReference,
 } from "@kingscode/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
-import { Maximize2Icon } from "lucide-react";
+import { ArrowsOutSimpleIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
@@ -128,7 +128,7 @@ export function HtmlRenderFrame(props: {
               }
               side="left"
             >
-              <Maximize2Icon className="size-3.5" />
+              <ArrowsOutSimpleIcon className="size-3.5" />
             </SharedTooltipTrigger>
           </div>
           {expandedSrc !== null ? (

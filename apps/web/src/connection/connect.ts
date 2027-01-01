@@ -136,6 +136,40 @@ function publishDismissed(): void {
   }
 }
 
+function currentLocalEnvironmentId(): string | null {
+  return getKingsCodeLocalEnvironmentId() ?? getKingsCodeBrowserDaemonMode()?.environmentId ?? null;
+}
+
+const PENDING_RETRY_MS = 3_500;
+let pendingRetryTimer: number | null = null;
+let pendingRetryAttempts = 0;
+
+function schedulePendingRetry(state: ConnectState): void {
+  if (pendingRetryTimer !== null) {
+    window.clearTimeout(pendingRetryTimer);
+    pendingRetryTimer = null;
+  }
+  const localId = currentLocalEnvironmentId();
+  const hasPendingRemote =
+    state.status === "on" &&
+    state.synced &&
+    state.machines.some(
+      (machine) => machine.environmentId !== localId && machine.route === "pending",
+    );
+  if (!hasPendingRemote) {
+    pendingRetryAttempts = 0;
+    return;
+  }
+  // Newly auto-accepted computers reconnect after ~1-2s; retry a few times quickly instead of
+  // making the user stare at "Waiting for approval" for the full 30s poll interval.
+  if (pendingRetryAttempts >= 4) return;
+  pendingRetryAttempts += 1;
+  pendingRetryTimer = window.setTimeout(() => {
+    pendingRetryTimer = null;
+    void controller.refresh();
+  }, PENDING_RETRY_MS);
+}
+
 const controller = createConnectController({
   loadLink: async () => {
     const saved = await run(loadLinkCommand, undefined);
@@ -148,17 +182,22 @@ const controller = createConnectController({
   },
   saveLink: (link) => run(saveLinkCommand, link),
   forgetLink: () => run(forgetLinkCommand, undefined),
-  sync: (link) => syncConnect(link, (size) => crypto.getRandomValues(new Uint8Array(size))),
+  sync: (link) =>
+    syncConnect(link, (size) => crypto.getRandomValues(new Uint8Array(size)), {
+      localEnvironmentId: currentLocalEnvironmentId(),
+    }),
   clear: clearConnect,
   apply: (machines, isCurrent) =>
     run(applyMachinesCommand, {
       machines,
       ownership,
       isCurrent,
-      localEnvironmentId:
-        getKingsCodeLocalEnvironmentId() ?? getKingsCodeBrowserDaemonMode()?.environmentId ?? null,
+      localEnvironmentId: currentLocalEnvironmentId(),
     }),
-  publish: (state) => appAtomRegistry.set(connectStateAtom, state),
+  publish: (state) => {
+    appAtomRegistry.set(connectStateAtom, state);
+    schedulePendingRetry(state);
+  },
   partialFailureMessage: () => m(msg("Some machines couldn't be updated. Trying again shortly.")),
 });
 

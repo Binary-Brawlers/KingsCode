@@ -12,11 +12,13 @@ import {
   squashAtomCommandFailure,
 } from "@kingscode/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { useBotDirectory } from "../bots/BotDirectory";
-import { ChevronDownIcon, PawPrintIcon } from "lucide-react";
+import { useBotCatalog, useBotPetControls } from "../bots/BotDirectory";
+import { BotKnight } from "../knights/BotKnight";
+import { useQuietThreadShell } from "../../state/entities";
+import { CaretDownIcon, PawPrintIcon } from "@phosphor-icons/react";
 import {
   memo,
-  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -40,6 +42,7 @@ import {
   WorkspaceBreadcrumbSeparator,
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
+import { observeTypographyChanges } from "./restingComposerControlsMeasurement";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -73,6 +76,35 @@ function resolveRenameCommit(input: {
   return { action: "commit", title: trimmed };
 }
 
+function measureBreadcrumbWidth(list: HTMLOListElement): number {
+  const gap = Number.parseFloat(getComputedStyle(list).columnGap) || 0;
+  let width = gap * (list.children.length - 1);
+  const range = document.createRange();
+  for (const item of list.children) {
+    const control = item.firstElementChild;
+    if (!control) continue;
+    // The rename input fills the remaining space, so only reserve its item's minimum.
+    if (control instanceof HTMLInputElement) {
+      width += Number.parseFloat(getComputedStyle(item).minWidth) || 0;
+      continue;
+    }
+    width += control.getBoundingClientRect().width;
+    const label = control.querySelector('[data-slot="workspace-breadcrumb-text"]');
+    if (!label) continue;
+    // Replace the flexed label with its full text, even if the parent has
+    // already collapsed or the project name is split for middle truncation.
+    width -= label.getBoundingClientRect().width;
+    const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      range.selectNodeContents(node);
+      width += range.getBoundingClientRect().width;
+    }
+    const ellipsis = control.querySelector("[data-parent-breadcrumb-ellipsis]");
+    width -= ellipsis?.getBoundingClientRect().width ?? 0;
+  }
+  return width;
+}
+
 export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
@@ -91,6 +123,9 @@ export const ChatHeader = memo(function ChatHeader({
   const gt = useGT();
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
+  const knightId = useQuietThreadShell(
+    isServerThread ? scopeThreadRef(activeThreadEnvironmentId, activeThreadId) : null,
+  )?.lineage.botId;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
@@ -123,45 +158,44 @@ export const ChatHeader = memo(function ChatHeader({
       ? renaming.title
       : null;
   const isRenamingTitle = renamingTitle !== null;
-  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- measures the breadcrumb list DOM via ResizeObserver, a frame and font loads to collapse the parent title
-  useEffect(() => {
+  const parentId = parentThreadLink?.threadId;
+  const parentTitle = parentThreadLink?.title;
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- compare breadcrumb text with the available list width before paint and on resize
+  useLayoutEffect(() => {
     const list = breadcrumbContainerRef.current?.querySelector("ol");
-    if (!list || !parentThreadLink) return;
+    if (!list || parentId === undefined) return;
+    let naturalWidth: number | undefined;
+    let collapsed: boolean | undefined;
     const measure = () => {
-      const gap = Number.parseFloat(getComputedStyle(list).columnGap) || 0;
-      const width = Array.from(list.children).reduce(
-        (total, item) => {
-          const label = item.querySelector('[data-slot="workspace-breadcrumb-text"]');
-          const ellipsis = item.querySelector("[data-parent-breadcrumb-ellipsis]");
-          return (
-            total +
-            (item.firstElementChild?.getBoundingClientRect().width ?? 0) +
-            (label && getComputedStyle(label).maxWidth === "none"
-              ? label.scrollWidth - label.clientWidth
-              : 0) -
-            (ellipsis?.getBoundingClientRect().width ?? 0)
-          );
-        },
-        gap * (list.children.length - 1),
-      );
-      setCollapseParentTitle(width > list.clientWidth);
+      const available = list.clientWidth;
+      if (available === 0) {
+        naturalWidth = undefined;
+        return;
+      }
+      if (naturalWidth === undefined) naturalWidth = measureBreadcrumbWidth(list);
+      const next = naturalWidth > available;
+      if (next === collapsed) return;
+      collapsed = next;
+      setCollapseParentTitle(next);
     };
+    const stopTypography = observeTypographyChanges(() => {
+      naturalWidth = undefined;
+      measure();
+    });
     measure();
-    const frame = requestAnimationFrame(measure);
-    document.fonts.addEventListener("loadingdone", measure);
     const stopObserving = observeResize(list, measure);
     return () => {
-      cancelAnimationFrame(frame);
-      document.fonts.removeEventListener("loadingdone", measure);
+      stopTypography();
       stopObserving();
     };
   }, [
-    // Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
     activeProjectName,
     activeThreadTitle,
-    parentThreadLink,
+    parentId,
+    parentTitle,
     interfaceFont,
     isRenamingTitle,
+    isServerThread,
   ]);
   const renameCommittedRef = useRef(false);
   const startRename = () => {
@@ -203,7 +237,9 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
-  const { petTarget, showThreadPet } = useBotDirectory();
+  const { bots } = useBotCatalog();
+  const { petTarget, showThreadPet } = useBotPetControls();
+  const knight = bots.find(({ id }) => id === knightId);
   const watching =
     petTarget?.kind === "thread" &&
     petTarget.environmentId === activeThreadEnvironmentId &&
@@ -348,6 +384,14 @@ export const ChatHeader = memo(function ChatHeader({
           </>
         ) : null}
         <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+          {knight === undefined ? null : (
+            <SharedTooltipTrigger
+              render={<span className="mr-1.5 inline-flex shrink-0" />}
+              label={gt("{name} works in this thread", { name: knight.name })}
+            >
+              <BotKnight bot={knight} className="size-6" />
+            </SharedTooltipTrigger>
+          )}
           {renamingTitle !== null ? (
             <input
               autoFocus
@@ -386,7 +430,7 @@ export const ChatHeader = memo(function ChatHeader({
               <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
                 <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
               </h2>
-              <ChevronDownIcon
+              <CaretDownIcon
                 aria-hidden
                 data-thread-title-chevron
                 className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"

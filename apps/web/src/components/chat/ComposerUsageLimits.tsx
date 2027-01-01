@@ -2,7 +2,7 @@ import type { EnvironmentId, UsageLimitsReport } from "@kingscode/contracts";
 import type { TimestampFormat } from "@kingscode/contracts/settings";
 import { limitsNotice } from "@kingscode/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { GaugeIcon } from "lucide-react";
+import { GaugeIcon } from "@phosphor-icons/react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";

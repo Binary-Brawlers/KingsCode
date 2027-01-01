@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { ExternalLinkIcon, PackagePlusIcon, PaletteIcon, SearchIcon } from "lucide-react";
+import { ArrowSquareOutIcon, CubeIcon, PaletteIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
 import {
   importOpenVsxThemeExtension,
@@ -57,7 +57,7 @@ function sourceHost(url: string): string | null {
 function sourceLinkIcon(url: string): ReactNode {
   const host = sourceHost(url);
   const definition = host === null ? undefined : sourceControlClients.findByPublicDomain(host);
-  const Icon = definition ? sourceControlIcon(definition) : ExternalLinkIcon;
+  const Icon = definition ? sourceControlIcon(definition) : ArrowSquareOutIcon;
   return <Icon className="size-3.5" />;
 }
 
@@ -319,7 +319,7 @@ export function ThemeSearchSection({
       </div>
       <InputGroup>
         <InputGroupAddon>
-          {isSearching ? <Spinner aria-hidden /> : <SearchIcon aria-hidden />}
+          {isSearching ? <Spinner aria-hidden /> : <MagnifyingGlassIcon aria-hidden />}
         </InputGroupAddon>
         {/* Native search inputs clear on Escape even during IME composition. */}
         <InputGroupInput
@@ -488,7 +488,7 @@ export function ThemeSearchSection({
                       ) : isInstalled ? (
                         <RefreshIcon />
                       ) : (
-                        <PackagePlusIcon />
+                        <CubeIcon />
                       )}
                       {isInstalling
                         ? isInstalled

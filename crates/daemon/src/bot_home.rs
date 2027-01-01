@@ -51,6 +51,12 @@ pub(crate) fn bots_root(data_dir: &Path) -> PathBuf {
     data_dir.join("bots")
 }
 
+/// Whether `folder` is a bot's home or inside one.
+pub(crate) fn is_in_bots_root(data_dir: &Path, folder: &Path) -> bool {
+    let root = bots_root(data_dir);
+    dunce::simplified(folder).starts_with(dunce::simplified(&root))
+}
+
 /// Whether `slug` is safe to use as a single path component: 1–40 lowercase ASCII letters,
 /// digits or dashes, starting with a letter or digit. `..`, `/`, empty strings and uppercase
 /// names are rejected so a slug can never escape `bots_root`.

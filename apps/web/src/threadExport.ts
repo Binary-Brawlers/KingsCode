@@ -4,8 +4,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@kingscode/client-runtime/state/runtime";
-import type { ScopedThreadRef } from "@kingscode/contracts";
-import * as Option from "effect/Option";
+import type { OrchestrationV2ThreadTranscript, ScopedThreadRef } from "@kingscode/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
@@ -18,32 +17,30 @@ import {
   loadWholeThread,
   threadMarkdown,
   threadMarkdownFilename,
-  type ExportedThread,
-  type ThreadExportSnapshot,
+  threadRead,
+  type LoadedThread,
+  type ThreadRead,
 } from "./threadExport.logic";
 
 const LOAD_TIMEOUT_MS = 30_000;
 
-type ThreadRead = ThreadExportSnapshot | "unavailable" | null;
-
-async function readWholeThread(ref: ScopedThreadRef, title: string): Promise<ExportedThread> {
+/**
+ * Reads every turn of a thread on any connected machine, also when it is not open. Stops between
+ * pages once `isActive` says the result is no longer wanted.
+ */
+export async function readWholeThread(
+  ref: ScopedThreadRef,
+  isActive?: () => boolean,
+): Promise<OrchestrationV2ThreadTranscript> {
   // Not the "quiet" thread: that one leaves out text an agent is still writing.
-  const snapshotAtom = Atom.make((get): ThreadRead => {
-    const state = get(environmentThreadDetails.stateAtom(ref));
-    const thread = Option.getOrNull(state.data);
-    if (state.status === "deleted") return "unavailable";
-    if (thread === null) return Option.isNone(state.error) ? null : "unavailable";
-    if (state.history.loading) return null;
-    return {
-      title,
-      items: thread.visibleTurnItems,
-      hasMoreHistory: state.history.hasMoreHistory,
-    };
-  });
+  const snapshotAtom = Atom.make((get) =>
+    threadRead(ref.threadId, get(environmentThreadDetails.stateAtom(ref))),
+  );
   // Keeps the thread open between pages, also when it is not the one on screen.
   const unmount = appAtomRegistry.mount(snapshotAtom);
   try {
     return await loadWholeThread({
+      isActive,
       readThread: () => settledThread(snapshotAtom),
       loadEarlier: async () => {
         const result = await runAtomCommand(
@@ -60,7 +57,7 @@ async function readWholeThread(ref: ScopedThreadRef, title: string): Promise<Exp
   }
 }
 
-function settledThread(atom: Atom.Atom<ThreadRead>): Promise<ThreadExportSnapshot> {
+function settledThread(atom: Atom.Atom<ThreadRead>): Promise<LoadedThread> {
   return new Promise((resolve, reject) => {
     const cleanups: Array<() => void> = [];
     const check = (value: ThreadRead) => {
@@ -92,7 +89,7 @@ export async function exportThreadAsMarkdown(ref: ScopedThreadRef, title: string
     timeout: 0,
   });
   const result = await settlePromise(async () => {
-    const markdown = threadMarkdown(await readWholeThread(ref, title));
+    const markdown = threadMarkdown({ ...(await readWholeThread(ref)), title });
     toastManager.close(loadingToast);
     return saveTextFile(threadMarkdownFilename(title), markdown, "text/markdown;charset=utf-8");
   });

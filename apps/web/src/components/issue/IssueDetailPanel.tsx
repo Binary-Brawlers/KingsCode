@@ -29,12 +29,12 @@ import type {
 } from "@kingscode/contracts";
 import {
   CheckIcon,
-  ChevronDownIcon,
-  ExternalLinkIcon,
+  CaretDownIcon,
+  ArrowSquareOutIcon,
   TagIcon,
   UserPlusIcon,
   UsersIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useContext, useState, type ReactNode } from "react";
 
@@ -575,7 +575,7 @@ export function IssueDetailPanel({
         >
           {currentStateIcon}
           {currentState.label}
-          <ChevronDownIcon aria-hidden className="size-3" />
+          <CaretDownIcon aria-hidden className="size-3" />
         </MenuTrigger>
         <MenuPopup align="end">
           {otherStates.map((state) => {
@@ -627,7 +627,7 @@ export function IssueDetailPanel({
               }}
             >
               {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
+              <ArrowSquareOutIcon aria-hidden className="size-2.5" />
             </InlineButton>
             <span className="flex-1" />
             {stateControl}

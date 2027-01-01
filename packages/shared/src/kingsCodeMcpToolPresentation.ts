@@ -484,6 +484,11 @@ const KINGSCODE_MCP_TOOLS: Readonly<Record<string, KingsCodeMcpToolDefinition>> 
 // these out of `KINGSCODE_MCP_TOOL_NAMES`: agents call them through `cloud_call`, not directly.
 const CLOUD_CALL_TOOLS: Readonly<Record<string, KingsCodeMcpToolDefinition>> = {
   set_site_address: tool(["Set", "Setting", "Set", "a free kingscode.site address"], "cloud"),
+  delete_storage_file: tool(["Delete", "Deleting", "Deleted", "storage file"], "cloud"),
+  connect_storage: tool(["Connect", "Connecting", "Connected", "storage to app"], "cloud"),
+  create_storage: tool(["Create", "Creating", "Created", "file store"], "cloud"),
+  list_storage_files: tool(["List", "Listing", "Listed", "storage files"], "cloud"),
+  list_storage: tool(["List", "Listing", "Listed", "file stores"], "cloud"),
   list_custom_domains: tool(["List", "Listing", "Listed", "custom domains"], "cloud"),
   add_custom_domain: tool(["Add", "Adding", "Added", "a custom domain"], "cloud"),
   verify_custom_domain: tool(["Verify", "Verifying", "Verified", "a custom domain"], "cloud"),

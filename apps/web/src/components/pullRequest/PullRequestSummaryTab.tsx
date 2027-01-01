@@ -14,15 +14,15 @@ import {
   pullRequestConversationThreads,
 } from "@kingscode/contracts";
 import {
-  ArrowDownUpIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
+  ArrowsDownUpIcon,
+  CaretDownIcon,
+  CaretRightIcon,
   HammerIcon,
-  ListFilterIcon,
-  MessageSquarePlusIcon,
+  FunnelSimpleIcon,
+  ChatTextIcon,
   TagIcon,
   UsersIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -290,7 +290,7 @@ function AddToChatButton({ onClick }: { onClick: () => void }) {
     <Button size="xs" variant="ghost" className="shrink-0" onClick={onClick}>
       {/* Wrapped like Fix's label so both sit on the header's baseline. */}
       <span className="inline-flex items-baseline gap-1">
-        <MessageSquarePlusIcon className="size-3 self-center" />
+        <ChatTextIcon className="size-3 self-center" />
         <span>
           <T>Add to chat</T>
         </span>
@@ -350,7 +350,7 @@ function CollapsedComment({
               className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               {label}
-              <ChevronDownIcon
+              <CaretDownIcon
                 aria-hidden
                 className={cn("size-3.5 transition-transform", open && "rotate-180")}
               />
@@ -464,7 +464,7 @@ export function PullRequestSection({
       >
         <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1.5 px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
           <span>{title}</span>
-          <ChevronRightIcon
+          <CaretRightIcon
             aria-hidden
             className={cn(
               "size-3.5 text-muted-foreground/60 transition-transform",
@@ -1192,7 +1192,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                 render={<Button size="xs" variant="ghost-muted" />}
                 aria-label={gt("Filter comments")}
               >
-                <ListFilterIcon aria-hidden className="size-3" />
+                <FunnelSimpleIcon aria-hidden className="size-3" />
                 {filteredOutCount > 0
                   ? gt("{count, plural, one {{count} hidden} other {{count} hidden}}", {
                       count: filteredOutCount,
@@ -1237,7 +1237,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                 rememberView({ order });
               }}
             >
-              <ArrowDownUpIcon aria-hidden className="size-3" />
+              <ArrowsDownUpIcon aria-hidden className="size-3" />
               {commentOrder === "newest" ? gt("Newest first") : gt("Oldest first")}
             </Button>
           </div>

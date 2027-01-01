@@ -10,7 +10,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { CalendarClockIcon, PauseIcon, PlayIcon } from "lucide-react";
+import { CalendarDotsIcon, PauseIcon, PlayIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 
 import { isElectron } from "~/env";
@@ -227,7 +227,7 @@ function ScheduledEmpty({
     <Empty>
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          <CalendarClockIcon />
+          <CalendarDotsIcon />
         </EmptyMedia>
         <EmptyTitle>{title}</EmptyTitle>
         <EmptyDescription>{description}</EmptyDescription>

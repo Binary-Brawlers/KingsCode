@@ -1,4 +1,5 @@
 import { type PointerEvent, useState } from "react";
+import { beginPanelResizeDrag } from "../lib/panelResizeDragState";
 
 export interface ResizeBounds {
   readonly min: number;
@@ -30,13 +31,13 @@ interface ActiveDrag<T extends HTMLElement> {
   moved: boolean;
   frame: number | null;
   onBlur: () => void;
+  releaseDrag: () => void;
 }
 
 function createResizeDrag<T extends HTMLElement>() {
   let drag: ActiveDrag<T> | null = null;
 
-  const flush = () => {
-    const active = drag;
+  const flush = (active = drag) => {
     if (!active) return;
     const delta = (active.pendingX - active.startX) * (active.session.edge === "left" ? -1 : 1);
     if (Math.abs(delta) > 2) active.moved = true;
@@ -49,18 +50,22 @@ function createResizeDrag<T extends HTMLElement>() {
     if (!active) return;
     if (active.frame !== null) cancelAnimationFrame(active.frame);
     window.removeEventListener("blur", active.onBlur);
-    if (commit) flush();
     // Release can synchronously dispatch lostpointercapture.
     drag = null;
     try {
-      if (active.target.hasPointerCapture(active.pointerId)) {
-        active.target.releasePointerCapture(active.pointerId);
-      }
-    } catch {}
-    document.body.style.removeProperty("cursor");
-    document.body.style.removeProperty("user-select");
-    active.session.cleanup?.(commit);
-    if (commit) active.session.finish(active.width, active.moved);
+      if (commit) flush(active);
+      try {
+        if (active.target.hasPointerCapture(active.pointerId)) {
+          active.target.releasePointerCapture(active.pointerId);
+        }
+      } catch {}
+      document.body.style.removeProperty("cursor");
+      document.body.style.removeProperty("user-select");
+      active.session.cleanup?.(commit);
+      if (commit) active.session.finish(active.width, active.moved);
+    } finally {
+      active.releaseDrag();
+    }
   };
 
   const end = (event: PointerEvent<T>, usePosition: boolean) => {
@@ -89,6 +94,7 @@ function createResizeDrag<T extends HTMLElement>() {
         session.cleanup?.(false);
         return;
       }
+      const releaseDrag = beginPanelResizeDrag();
       event.preventDefault();
       event.stopPropagation();
       const onBlur = () => finish(!session.cancelOnInterrupt);
@@ -103,6 +109,7 @@ function createResizeDrag<T extends HTMLElement>() {
         moved: false,
         frame: null,
         onBlur,
+        releaseDrag,
       };
       document.body.style.cursor = "col-resize";
       document.body.style.userSelect = "none";

@@ -55,8 +55,8 @@ pub(crate) fn visible(a: &BotAssignmentArtifact, bot: &Bot, project: Option<&str
 }
 
 async fn report(state: &DaemonState, s: &Step) -> String {
-    if let Some(t) = &s.thread_id
-        && let Ok(Some(text)) = state.store.latest_assistant_message_text(t).await
+    if let Some(run) = &s.run_id
+        && let Ok(Some(text)) = state.store.bot_run_report(run).await
         && !text.trim().is_empty()
     {
         return text;
@@ -234,7 +234,28 @@ async fn admit_step(
                 .find(|tid| available(tid))
         })
         .map(str::to_owned);
+    // In a new project chat the first Knight hosts the rest of the team.
+    let source = a.source_thread_id.as_deref().or_else(|| {
+        a.steps
+            .first()
+            .filter(|first| first.bot_id != s.bot_id && a.project_id.is_some())
+            .and_then(|first| first.thread_id.as_deref())
+    });
+    let place = bot_rpc::run_place(
+        state,
+        source,
+        a.project_id.as_deref(),
+        project_context.as_ref(),
+    )
+    .await;
+    if let Some(place) = &place
+        && !bot_rpc::works_at(state, &bot, place).await
+    {
+        return Err("Knight cannot work in this project".into());
+    }
     let request = BotRunRequest {
+        place,
+        asked: Some(a.brief.clone()),
         target_thread_id,
         assignment_id: Some(id.into()),
         assignment_step_id: Some(step_id.into()),

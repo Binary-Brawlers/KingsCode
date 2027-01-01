@@ -81,7 +81,15 @@ describe("storage cleanup settings", () => {
       worktreeKeepWhen: "uncommitted-changes",
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
+      toolCallsAfterDays: null,
     });
+  });
+
+  it("preserves tool retention changes and an explicit switch off", () => {
+    for (const toolCallsAfterDays of [7, null]) {
+      const patch = { storageCleanup: { toolCallsAfterDays } };
+      expect(decodeClientServerSettingsPatch(patch)).toEqual(patch);
+    }
   });
 
   it("accepts partial custom patches but requires complete stored project rules", () => {
@@ -192,6 +200,15 @@ describe("ServerSettings usage price overrides", () => {
     ]) {
       expect(() => decodeServerSettingsPatch({ usagePriceOverrides })).toThrow();
     }
+  });
+
+  it("has no monthly budget by default and accepts only amounts above zero", () => {
+    expect(decodeServerSettings({}).usageMonthlyBudgetUsd).toBeNull();
+    expect(decodeServerSettingsPatch({ usageMonthlyBudgetUsd: 50 }).usageMonthlyBudgetUsd).toBe(50);
+    expect(
+      decodeServerSettingsPatch({ usageMonthlyBudgetUsd: null }).usageMonthlyBudgetUsd,
+    ).toBeNull();
+    expect(() => decodeServerSettingsPatch({ usageMonthlyBudgetUsd: 0 })).toThrow();
   });
 
   it("ignores an invalid model filter without dropping the other settings", () => {

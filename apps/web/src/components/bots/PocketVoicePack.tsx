@@ -1,7 +1,7 @@
 // Shared desktop voice files are managed separately from session-only speech preferences.
 import { invoke } from "@tauri-apps/api/core";
 import { useGT } from "gt-react";
-import { AudioLinesIcon, DownloadIcon, Trash2Icon } from "lucide-react";
+import { WaveformIcon, DownloadSimpleIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
 import { Button } from "../ui/button";
@@ -118,7 +118,7 @@ export function PocketVoicePack({
   return (
     <div className="grid gap-2.5 rounded-xl border bg-muted/30 p-3">
       <div className="flex items-center gap-2.5">
-        <AudioLinesIcon aria-hidden="true" className="size-5 shrink-0 text-primary" />
+        <WaveformIcon aria-hidden="true" className="size-5 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">{gt("Alba · English")}</p>
           <p className="text-xs text-muted-foreground">Pocket TTS · {size} MB</p>
@@ -132,7 +132,7 @@ export function PocketVoicePack({
               title={gt("Remove voice pack")}
               onClick={() => setConfirmRemoval(true)}
             >
-              <Trash2Icon />
+              <TrashIcon />
             </Button>
             <Switch
               aria-label={gt("Use Alba for spoken replies")}
@@ -150,7 +150,7 @@ export function PocketVoicePack({
         )}
         {!pack.installed && !downloading && (
           <Button size="sm" onClick={() => void download()}>
-            <DownloadIcon />
+            <DownloadSimpleIcon />
             {error ? gt("Retry") : gt("Download")}
           </Button>
         )}

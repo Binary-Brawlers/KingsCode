@@ -1,0 +1,39 @@
+---
+title: Review changes
+description: Read what an agent changed, comment on it and open the files.
+icon: FileDiff
+---
+
+Press <kbd>⌘</kbd> <kbd>D</kbd> or <kbd>Ctrl</kbd> <kbd>D</kbd> to open the changes for a thread.
+
+## Choose what to compare
+
+You can look at:
+
+- the latest turn, or any earlier one
+- everything you haven't committed
+- one commit
+- the whole branch against another branch
+
+Start with the latest turn after a small request. Before you open a pull request, compare the whole branch.
+
+The toolbar switches between stacked and split views, hides whitespace changes and hides test files. Set your defaults in **Settings → Diffs & pull requests**.
+
+## Ask for a fix
+
+Select the lines, write what should change and choose **Comment**. The comment is added to your message, so the agent gets the exact place you mean. Add as many as you need before you send.
+
+## Browse and edit files
+
+Press <kbd>⌘</kbd> <kbd>P</kbd> or <kbd>Ctrl</kbd> <kbd>P</kbd> to open a file, or <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>F</kbd> or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> to search the project. You can make small edits right there.
+
+KingsCode also opens `.excalidraw` drawings for editing, and previews images, PDFs, Office documents, notebooks, tables, audio and video. Click any image thumbnail in the chat to step through all images and videos in the thread. To use your own editor, press <kbd>⌘</kbd> <kbd>O</kbd> or <kbd>Ctrl</kbd> <kbd>O</kbd>.
+
+## Check it before you commit
+
+1. Does it change only what you asked for?
+2. Did tests get weaker or disappear to make them pass?
+3. Are there new dependencies, settings or secrets?
+4. Does it work when you run it yourself?
+
+If a turn went wrong, [rewind it](/docs/threads/forks-and-side-chats#rewind).

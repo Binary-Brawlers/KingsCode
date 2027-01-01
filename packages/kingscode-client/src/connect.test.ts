@@ -5,7 +5,7 @@ import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex, concatBytes, utf8ToBytes } from "@noble/hashes/utils";
 import { base64urlnopad as b64 } from "@scure/base";
 import { connectCipher } from "./connectCipher.ts";
-import { clearConnect, parseConnectLink, syncConnect } from "./connect.ts";
+import { clearConnect, connectLinkDeviceId, parseConnectLink, syncConnect } from "./connect.ts";
 import { ConnectCloudError, createConnectCloud } from "./connectCloud.ts";
 import { requestConnectKey, type ConnectRequest } from "./connectPairing.ts";
 
@@ -174,6 +174,24 @@ describe("Connect device transport", () => {
       });
       expect([...new Uint8Array(bytes)]).toEqual([0, 255, 8]);
       socket.close();
+
+      // Skipping localEnvironmentId avoids opening a relay channel to this machine itself.
+      const before = requests.length;
+      const localSkipped = await syncConnect(
+        link,
+        (n) => crypto.getRandomValues(new Uint8Array(n)),
+        { localEnvironmentId: "mac" },
+      );
+      expect(localSkipped[0]).toMatchObject({
+        environmentId: "mac",
+        online: true,
+        route: "direct",
+      });
+      expect(localSkipped[0]?.bearer).toBeUndefined();
+      // relay (1) + pending (1) + lan relay+direct probe (2) = 4; mac and offline are skipped.
+      expect(requests.length - before).toBe(4);
+      expect(connectLinkDeviceId(link)).toBe(bytesToHex(sha256(utf8ToBytes(link.token))));
+
       clearConnect();
       await expect(fetch(base + "/api/test")).rejects.toThrow();
     } finally {
@@ -236,10 +254,9 @@ describe("Connect Cloud sign-in and pairing", () => {
               ),
             ),
           );
-          const digits = String(Number.parseInt(transcript.slice(0, 12), 16) % 100_000_000).padStart(
-            8,
-            "0",
-          );
+          const digits = String(
+            Number.parseInt(transcript.slice(0, 12), 16) % 100_000_000,
+          ).padStart(8, "0");
           const code = `${digits.slice(0, 4)} ${digits.slice(4)}`;
           const key = bytesToHex(
             hmac(sha256, utf8ToBytes(shared), utf8ToBytes(`kc-pair-key-v1:${transcript}`)),

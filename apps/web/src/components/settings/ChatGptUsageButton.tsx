@@ -1,6 +1,6 @@
 import { T } from "gt-react";
 import type { ComponentProps } from "react";
-import { ExternalLinkIcon } from "lucide-react";
+import { ArrowSquareOutIcon } from "@phosphor-icons/react";
 import { CHATGPT_USAGE_URL } from "@kingscode/shared/usageLimits";
 import { ensureLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
@@ -14,7 +14,7 @@ export function ChatGptUsageButton(props: Omit<ComponentProps<typeof Button>, "o
       onClick={() => void ensureLocalApi().shell.openExternal(CHATGPT_USAGE_URL)}
     >
       <T>Manage usage</T>
-      <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+      <ArrowSquareOutIcon className="size-3.5" aria-hidden="true" />
     </Button>
   );
 }

@@ -2,6 +2,7 @@ import { EnvironmentId, type ThreadPullRequestLink } from "@kingscode/contracts"
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  indexPullRequestTabLinks,
   resolvePullRequestTabLink,
   surfaceShortcutActionForKey,
   surfaceShortcutTargetsTypingContext,
@@ -137,14 +138,25 @@ describe("pull request tab snapshots", () => {
     snapshot: null,
   };
   it("keeps unknown linked state authoritative and scopes matches to environment and host", () => {
-    const threads = [{ environmentId, pullRequests: [link] }];
-    expect(resolvePullRequestTabLink(threads, environmentId, "github.com", link)).toBe(link);
+    const links = indexPullRequestTabLinks([{ environmentId, pullRequests: [link] }]);
+    expect(resolvePullRequestTabLink(links, environmentId, "github.com", link)).toBe(link);
     expect(
-      resolvePullRequestTabLink(threads, EnvironmentId.make("remote"), "github.com", link),
+      resolvePullRequestTabLink(links, EnvironmentId.make("remote"), "github.com", link),
     ).toBeUndefined();
     expect(
-      resolvePullRequestTabLink(threads, environmentId, "github.enterprise.test", link),
+      resolvePullRequestTabLink(links, environmentId, "github.enterprise.test", link),
     ).toBeUndefined();
+  });
+  it("indexes visible links by canonical repository and PR number", () => {
+    const links = indexPullRequestTabLinks([
+      { environmentId, pullRequests: [link, { ...link, number: 9, source: "stack-dismissed" }] },
+    ]);
+    const find = (repository: string, number: number) =>
+      resolvePullRequestTabLink(links, environmentId, "github.com", { repository, number });
+    expect(find("ACME/api", 7)).toBe(link);
+    expect(find("acme/other", 7)).toBeUndefined();
+    expect(find("acme/api", 8)).toBeUndefined();
+    expect(find("acme/api", 9)).toBeUndefined();
   });
   it("uses the newest snapshot when several threads link the same PR", () => {
     const snapshot = {
@@ -159,7 +171,7 @@ describe("pull request tab snapshots", () => {
     const newer = { ...link, snapshot };
     expect(
       resolvePullRequestTabLink(
-        [{ environmentId, pullRequests: [link, newer] }],
+        indexPullRequestTabLinks([{ environmentId, pullRequests: [link, newer] }]),
         environmentId,
         "github.com",
         link,

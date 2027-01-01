@@ -8,6 +8,7 @@ import {
 } from "@kingscode/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
+import type { BotThreadWork } from "@kingscode/protocol";
 import { claudeResumeCompactionAge } from "@kingscode/shared/claudeCompaction";
 import {
   IDLE_COMPACTING_LABELS,
@@ -674,6 +675,15 @@ type MessagesTimelineRowContent =
       projectedItem: OrchestrationV2ProjectedTurnItem;
       subagents?: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
       resourceSummary?: boolean;
+    }
+  | {
+      kind: "knight-work";
+      id: string;
+      createdAt: string;
+      /** What you asked knights, when no message in the thread says it. */
+      asked?: string;
+      /** One knight's part. */
+      entry?: BotThreadWork;
     }
   | {
       kind: "proposed-plan";
@@ -1660,9 +1670,7 @@ export function deriveMessagesTimelineRows(
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
     if (
-      (entry.kind === "html-render" ||
-        entry.kind === "board-render" ||
-        entry.kind === "mcp-app") &&
+      (entry.kind === "html-render" || entry.kind === "board-render" || entry.kind === "mcp-app") &&
       entry.runId !== null
     ) {
       embeddedResultRunIds.add(entry.runId);
@@ -2900,6 +2908,13 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.failure === bc.failure
       );
     }
+
+    case "knight-work":
+      return (
+        a.asked === (b as typeof a).asked &&
+        a.createdAt === b.createdAt &&
+        Equal.equals(a.entry, (b as typeof a).entry)
+      );
 
     case "proposed-plan":
       return a.proposedPlan === (b as typeof a).proposedPlan;

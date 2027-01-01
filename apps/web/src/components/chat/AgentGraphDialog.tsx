@@ -26,7 +26,7 @@ import type {
 } from "@kingscode/contracts";
 import { deriveSubagentElapsedMs } from "@kingscode/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
-import { BotIcon, ListTreeIcon, NetworkIcon, TerminalIcon } from "lucide-react";
+import { RobotIcon, TreeStructureIcon, ShareNetworkIcon, TerminalIcon } from "@phosphor-icons/react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
@@ -186,11 +186,11 @@ function AgentGraphContent(props: {
             }}
           >
             <ToggleGroupItem value="tree" aria-label={gt("Tree")}>
-              <ListTreeIcon aria-hidden className="size-3.5" />
+              <TreeStructureIcon aria-hidden className="size-3.5" />
               <span className="max-sm:sr-only">{gt("Tree")}</span>
             </ToggleGroupItem>
             <ToggleGroupItem value="cards" aria-label={gt("Cards")}>
-              <NetworkIcon aria-hidden className="size-3.5" />
+              <ShareNetworkIcon aria-hidden className="size-3.5" />
               <span className="max-sm:sr-only">{gt("Cards")}</span>
             </ToggleGroupItem>
           </ToggleGroup>
@@ -287,7 +287,7 @@ function AgentHeadline(props: {
         driver={node.depth === 0 ? undefined : (node.subagent?.driver ?? provider?.driver)}
         provider={provider}
         providerEntries={context.providerEntries}
-        fallbackIcon={BotIcon}
+        fallbackIcon={RobotIcon}
         status={node.status}
       />
       <span className="min-w-0 flex-1 truncate text-start text-sm font-medium text-foreground/90">

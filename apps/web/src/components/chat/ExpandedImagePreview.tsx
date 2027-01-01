@@ -9,6 +9,7 @@ import type {
   ScopedThreadRef,
 } from "@kingscode/contracts";
 import { videoMimeType } from "@kingscode/shared/video";
+import { isHostPath } from "@kingscode/shared/path";
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import { resolveMediaSource } from "@kingscode/client-runtime/media-source";
@@ -62,7 +63,10 @@ export async function resolveMarkdownMediaPreview(input: {
   });
   if (media === null) return null;
   const { kind, name, reference } = media;
-  const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
+  const openFilePath =
+    reference?.kind === "file"
+      ? (reference.relativePath ?? (isHostPath(reference.path) ? reference.path : undefined))
+      : undefined;
 
   let src: string;
   let asset: MediaActionSource["asset"];
@@ -100,8 +104,8 @@ export async function resolveMarkdownMediaPreview(input: {
           src,
           ...(reference ? { reference } : {}),
           ...(asset ? { asset } : {}),
-          ...(relativePath && input.onOpenFile
-            ? { onOpenFile: () => input.onOpenFile?.(relativePath) }
+          ...(openFilePath && input.onOpenFile
+            ? { onOpenFile: () => input.onOpenFile?.(openFilePath) }
             : {}),
         },
       },

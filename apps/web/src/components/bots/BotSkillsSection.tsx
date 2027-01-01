@@ -7,15 +7,15 @@ import type {
 import { useGT } from "gt-react";
 import {
   CheckIcon,
-  ChevronDownIcon,
+  CaretDownIcon,
   FileTextIcon,
   GlobeIcon,
   PlusIcon,
-  SparklesIcon,
-  Trash2Icon,
-  UploadIcon,
+  SparkleIcon,
+  TrashIcon,
+  UploadSimpleIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -316,7 +316,7 @@ export function BotSkillsSection({
               setError(null);
             }}
           >
-            <SparklesIcon className="size-3.5" />
+            <SparkleIcon className="size-3.5" />
             {gt("Add from Skill")}
           </Button>
           <Button
@@ -325,7 +325,7 @@ export function BotSkillsSection({
             disabled={busy || skills === null}
             onClick={() => fileInputRef.current?.click()}
           >
-            <UploadIcon className="size-3.5" />
+            <UploadSimpleIcon className="size-3.5" />
             {gt("Import")}
           </Button>
           <Button
@@ -621,7 +621,7 @@ export function BotSkillsSection({
                         {preview || gt("Empty guide")}
                       </span>
                     </span>
-                    <ChevronDownIcon
+                    <CaretDownIcon
                       className={cn("size-4 text-muted-foreground", expanded && "rotate-180")}
                     />
                   </Button>
@@ -644,7 +644,7 @@ export function BotSkillsSection({
                           disabled={busy}
                           onClick={() => void remove(skill.name)}
                         >
-                          <Trash2Icon className="size-3.5" />
+                          <TrashIcon className="size-3.5" />
                           {gt("Delete")}
                         </Button>
                         <Button

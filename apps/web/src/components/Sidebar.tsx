@@ -77,12 +77,12 @@ import {
 
 import {
   CheckIcon,
-  ChevronDownIcon,
+  CaretDownIcon,
   FolderIcon,
   FolderPlusIcon,
   PlusIcon,
-  SettingsIcon,
-} from "lucide-react";
+  GearSixIcon,
+} from "@phosphor-icons/react";
 import {
   useCallback,
   useEffect,
@@ -186,7 +186,7 @@ import type { SidebarThreadSummary } from "../types";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
-import { useBotDirectory } from "./bots/BotDirectory";
+import { useBotPetControls } from "./bots/BotDirectory";
 import {
   buildDraftActionMenuItems,
   buildThreadActionMenuItems,
@@ -259,7 +259,6 @@ import {
   shouldVirtualizeSidebarList,
   SIDEBAR_DEFAULT_VIEWPORT_HEIGHT_PX,
   SIDEBAR_ROW_ESTIMATED_HEIGHT_PX,
-  type SidebarVirtualLayout,
   type SidebarVirtualLayoutItem,
   type SidebarVirtualRange,
   type SidebarVirtualSegment,
@@ -978,7 +977,7 @@ function ProjectScopeRowIcon(props: { isSelected: boolean; children: ReactNode }
       {props.children}
       {props.isSelected ? (
         <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
-          <CheckIcon className="size-2 text-primary-foreground" strokeWidth={4} aria-hidden />
+          <CheckIcon className="size-2 text-primary-foreground" weight="bold" aria-hidden />
         </span>
       ) : null}
     </span>
@@ -1025,69 +1024,110 @@ function useSidebarVirtualWindow(input: {
   readonly entries: ReadonlyArray<SidebarVirtualLayoutItem>;
   readonly listRef: RefObject<HTMLUListElement | null>;
   readonly startMarkerRef: RefObject<HTMLLIElement | null>;
-  readonly pinnedItemIds: ReadonlySet<string>;
+  readonly routeRowThreadKey: string | null;
+  readonly draggedId: string | undefined;
+  readonly renamingThreadKey: string | null;
   readonly focusedRowId: string | null;
 }): ReadonlyArray<SidebarVirtualSegment> | null {
-  const { enabled, entries, listRef, startMarkerRef, pinnedItemIds, focusedRowId } = input;
+  const {
+    enabled,
+    entries,
+    listRef,
+    startMarkerRef,
+    routeRowThreadKey,
+    draggedId,
+    renamingThreadKey,
+    focusedRowId,
+  } = input;
   const [measuredHeightsById, setMeasuredHeightsById] = useState<ReadonlyMap<string, number>>(
     () => new Map(),
   );
   const [virtualRange, setVirtualRange] = useState<SidebarVirtualRange>(
     EMPTY_SIDEBAR_VIRTUAL_RANGE,
   );
-  const layout = enabled ? computeSidebarVirtualLayout(entries, measuredHeightsById) : null;
-  const entriesLayoutKey = enabled
-    ? entries.map((entry) => `${entry.id}:${entry.estimatedHeightPx}`).join("\0")
-    : "";
-  const layoutRef = useRef<SidebarVirtualLayout | null>(null);
+  const layout = useMemo(
+    () => (enabled ? computeSidebarVirtualLayout(entries, measuredHeightsById) : null),
+    [enabled, entries, measuredHeightsById],
+  );
+  const estimates = useMemo(
+    () =>
+      new Map(enabled ? entries.map((entry) => [entry.id, entry.estimatedHeightPx] as const) : []),
+    [enabled, entries],
+  );
 
+  // Retain measurements across scrolling and reorders, but never carry a card's
+  // measured height into a different row variant or keep removed threads alive.
+  const previousEstimates = useRef(estimates);
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- discard obsolete DOM measurements when row variants change
   useLayoutEffect(() => {
-    layoutRef.current = layout;
-  }, [layout]);
+    const previous = previousEstimates.current;
+    previousEstimates.current = estimates;
+    setMeasuredHeightsById((current) => {
+      let next: Map<string, number> | undefined;
+      for (const id of current.keys()) {
+        if (estimates.has(id) && estimates.get(id) === previous.get(id)) continue;
+        if (!next) next = new Map(current);
+        next.delete(id);
+      }
+      return next ?? current;
+    });
+  }, [estimates]);
 
-  const syncVirtualLayoutAndRange = useEffectEvent(() => {
-    if (!enabled || layout === null) {
-      setMeasuredHeightsById((current) => (current.size === 0 ? current : new Map()));
-      setVirtualRange((current) =>
-        current.startIndex === 0 && current.endIndex === -1 ? current : EMPTY_SIDEBAR_VIRTUAL_RANGE,
-      );
+  const measureRows = useEffectEvent((changes: readonly ResizeObserverEntry[]) => {
+    let updates: Map<string, number> | undefined;
+    for (const change of changes) {
+      const row = change.target;
+      if (!(row instanceof HTMLElement) || row.parentElement !== listRef.current) continue;
+      const id = row.dataset.threadItem;
+      if (!id || !estimates.has(id)) continue;
+      const height = Math.round(change.borderBoxSize?.[0]?.blockSize ?? row.offsetHeight);
+      if (height > 0 && height !== (measuredHeightsById.get(id) ?? estimates.get(id))) {
+        if (!updates) updates = new Map();
+        updates.set(id, height);
+      }
+    }
+    if (!updates) return;
+    const changedHeights = updates;
+    setMeasuredHeightsById((current) => {
+      const next = new Map(current);
+      for (const [id, height] of changedHeights) next.set(id, height);
+      return next;
+    });
+  });
+
+  // Observe only new rows. Border-box deliveries include card padding and avoid
+  // synchronous offsetHeight scans when the window moves or a measurement lands.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!enabled || !list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((changes) => measureRows(changes));
+    const observeRow = (node: Node) => {
+      if (node instanceof HTMLElement && node.dataset.threadItem) {
+        observer.observe(node, { box: "border-box" });
+      }
+    };
+    for (const child of list.children) observeRow(child);
+    const mutations = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const child of record.removedNodes) {
+          if (child instanceof HTMLElement) observer.unobserve(child);
+        }
+        for (const child of record.addedNodes) observeRow(child);
+      }
+    });
+    mutations.observe(list, { childList: true });
+    return () => {
+      mutations.disconnect();
+      observer.disconnect();
+    };
+  }, [enabled, listRef]);
+
+  const syncRange = useEffectEvent(() => {
+    if (!layout) {
+      setVirtualRange(EMPTY_SIDEBAR_VIRTUAL_RANGE);
       return;
     }
-
     const list = listRef.current;
-    if (list !== null) {
-      const entryIndexById = new Map<string, number>();
-      for (let index = 0; index < entries.length; index += 1) {
-        entryIndexById.set(entries[index]!.id, index);
-      }
-      const updates = new Map<string, number>();
-      for (const child of list.children) {
-        if (!(child instanceof HTMLElement)) continue;
-        const threadId = child.dataset.threadItem;
-        if (!threadId) continue;
-        const entryIndex = entryIndexById.get(threadId);
-        if (entryIndex === undefined) continue;
-        const measuredHeight = child.offsetHeight;
-        if (measuredHeight <= 0) continue;
-        const currentHeight = layout.heightsPx[entryIndex] ?? 0;
-        if (Math.abs(currentHeight - measuredHeight) > 0.5) {
-          updates.set(threadId, measuredHeight);
-        }
-      }
-      if (updates.size > 0) {
-        setMeasuredHeightsById((current) => {
-          const next = new Map<string, number>();
-          for (const [id, height] of current) {
-            if (entryIndexById.has(id)) next.set(id, height);
-          }
-          for (const [id, height] of updates) {
-            next.set(id, height);
-          }
-          return next;
-        });
-      }
-    }
-
     const viewport = list?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null;
     const viewportRect = viewport?.getBoundingClientRect();
     const anchor = startMarkerRef.current ?? list;
@@ -1109,15 +1149,8 @@ function useSidebarVirtualWindow(input: {
   });
 
   useLayoutEffect(() => {
-    syncVirtualLayoutAndRange();
-  }, [
-    enabled,
-    entriesLayoutKey,
-    measuredHeightsById,
-    virtualRange.startIndex,
-    virtualRange.endIndex,
-    focusedRowId,
-  ]);
+    syncRange();
+  }, [layout]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -1126,26 +1159,6 @@ function useSidebarVirtualWindow(input: {
     if (!viewport) return;
 
     let frameId: number | null = null;
-    const syncRange = () => {
-      const currentLayout = layoutRef.current;
-      if (currentLayout === null) return;
-      const viewportRect = viewport.getBoundingClientRect();
-      const anchor = startMarkerRef.current ?? listRef.current;
-      const listOffsetTopPx = anchor
-        ? anchor.getBoundingClientRect().top - viewportRect.top + viewport.scrollTop
-        : 0;
-      const nextRange = computeSidebarVirtualRange({
-        layout: currentLayout,
-        scrollTopPx: viewport.scrollTop,
-        viewportHeightPx: viewport.clientHeight,
-        listOffsetTopPx,
-      });
-      setVirtualRange((current) =>
-        current.startIndex === nextRange.startIndex && current.endIndex === nextRange.endIndex
-          ? current
-          : nextRange,
-      );
-    };
     const scheduleSync = () => {
       // Coalesce bursty scroll and resize ticks to at most one range update per animation frame.
       if (frameId !== null) return;
@@ -1156,41 +1169,53 @@ function useSidebarVirtualWindow(input: {
     };
 
     viewport.addEventListener("scroll", scheduleSync, { passive: true });
-    const stopObservingResize = observeResize(viewport, scheduleSync);
+    let viewportHeight: number | undefined;
+    const stopObservingResize = observeResize(viewport, ([entry]) => {
+      if (!entry || viewportHeight === entry.contentRect.height) return;
+      viewportHeight = entry.contentRect.height;
+      scheduleSync();
+    });
     return () => {
       viewport.removeEventListener("scroll", scheduleSync);
       stopObservingResize();
       if (frameId !== null) cancelAnimationFrame(frameId);
     };
-  }, [enabled, listRef, startMarkerRef]);
+  }, [enabled, listRef]);
 
-  if (!enabled || layout === null) {
-    return null;
-  }
+  const pinnedIndices = useMemo(() => {
+    if (!enabled) return new Set<number>();
+    const pinnedItemIds = new Set<string>();
+    if (routeRowThreadKey !== null) pinnedItemIds.add(routeRowThreadKey);
+    if (renamingThreadKey !== null) pinnedItemIds.add(renamingThreadKey);
+    if (draggedId !== undefined) {
+      pinnedItemIds.add(draggedId);
+      // A lifted group carries every visible member, including off-window rows.
+      for (const entry of entries) {
+        if (entry.navigationParentId === draggedId) pinnedItemIds.add(entry.id);
+      }
+    }
+    return resolveSidebarPinnedIndices({ items: entries, pinnedItemIds, focusedRowId });
+  }, [enabled, entries, routeRowThreadKey, renamingThreadKey, draggedId, focusedRowId]);
+  return useMemo(() => {
+    if (!layout) return null;
+    const effectiveRange =
+      virtualRange.endIndex >= virtualRange.startIndex && virtualRange.startIndex < entries.length
+        ? {
+            startIndex: Math.min(virtualRange.startIndex, entries.length - 1),
+            endIndex: Math.min(virtualRange.endIndex, entries.length - 1),
+          }
+        : computeSidebarVirtualRange({
+            layout,
+            scrollTopPx: 0,
+            viewportHeightPx: SIDEBAR_DEFAULT_VIEWPORT_HEIGHT_PX,
+          });
 
-  const effectiveRange =
-    virtualRange.endIndex >= virtualRange.startIndex && virtualRange.startIndex < entries.length
-      ? {
-          startIndex: Math.min(virtualRange.startIndex, entries.length - 1),
-          endIndex: Math.min(virtualRange.endIndex, entries.length - 1),
-        }
-      : computeSidebarVirtualRange({
-          layout,
-          scrollTopPx: 0,
-          viewportHeightPx: SIDEBAR_DEFAULT_VIEWPORT_HEIGHT_PX,
-        });
-
-  const pinnedIndices = resolveSidebarPinnedIndices({
-    items: entries,
-    pinnedItemIds,
-    focusedRowId,
-  });
-
-  return buildSidebarVirtualSegments({
-    layout,
-    range: effectiveRange,
-    pinnedIndices,
-  });
+    return buildSidebarVirtualSegments({
+      layout,
+      range: effectiveRange,
+      pinnedIndices,
+    });
+  }, [layout, entries.length, virtualRange, pinnedIndices]);
 }
 
 // Continuations that outlive a render read the open thread from the router.
@@ -2476,24 +2501,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : `${item.section}:${item.key}:${item.group ?? ""}:${item.hidden ? "h" : "v"}`,
     )
     .join("\n");
-  const [sidebarListItemsState, setSidebarListItems] = useState(sidebarListItemsFresh);
-  const [sidebarListItemsKeyState, setSidebarListItemsKeyState] = useState(sidebarListItemsKey);
-  let sidebarListItems = sidebarListItemsState;
-  if (sidebarListItemsKeyState !== sidebarListItemsKey) {
-    setSidebarListItemsKeyState(sidebarListItemsKey);
-    setSidebarListItems(sidebarListItemsFresh);
-    // Update the local list too; threadByKey already omits rows moved into collapsed shelves.
-    sidebarListItems = sidebarListItemsFresh;
-  }
-  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
-  useEffect(() => {
-    if (
-      dragState !== null &&
-      !sidebarListItems.some((item) => item.kind !== "marker" && item.key === dragState.activeKey)
-    ) {
-      cancelThreadDrag();
-    }
-  }, [cancelThreadDrag, dragState, sidebarListItems]);
   // Flatten the sidebar's rendered rows (both standard and folder modes) so long lists can window
   // mounted rows while SortableContext still receives every sortable id.
   type SidebarVirtualEntry =
@@ -2503,10 +2510,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         readonly estimatedHeightPx: number;
         readonly focusable: true;
         readonly navigationParentId: string | undefined;
-        readonly thread: EnvironmentThreadShell;
         readonly section: SidebarSection;
         readonly folderRow: string | undefined;
-        readonly outline: SidebarThreadGroupOutline | undefined;
         readonly lastInGroup: boolean;
       }
     | {
@@ -2515,14 +2520,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         readonly estimatedHeightPx: number;
         readonly focusable: true;
         readonly navigationParentId: string | undefined;
-        readonly outline: SidebarThreadGroupOutline;
       }
     | {
         readonly kind: "folder-header";
         readonly id: string;
         readonly estimatedHeightPx: number;
         readonly focusable: true;
-        readonly folder: NonNullable<typeof projectFolders>[number];
+        readonly folderIndex: number;
       }
     | {
         readonly kind: "marker";
@@ -2532,158 +2536,171 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         readonly alwaysMount: true;
         readonly marker: Extract<SidebarListItem, { kind: "marker" }>["marker"];
       };
-  const sidebarVirtualEntries: SidebarVirtualEntry[] = [];
-  let virtualThreadRowCount = 0;
-  for (let itemIndex = 0; itemIndex < sidebarListItems.length; itemIndex += 1) {
-    const item = sidebarListItems[itemIndex]!;
-    if (item.kind === "group") {
-      if (projectFolders !== null && item.section === "active") continue;
-      const outline = groupOutlines.get(item.key);
-      if (outline === undefined) continue;
-      sidebarVirtualEntries.push({
-        kind: "group-header",
-        id: outline.id,
-        estimatedHeightPx: SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["group-header"],
-        focusable: true,
-        navigationParentId:
-          item.section === "working" || item.section === "snoozed" || item.section === "settled"
-            ? `shelf:${item.section}`
-            : undefined,
-        outline,
-      });
-      continue;
-    }
-    if (item.kind === "thread") {
-      // Folders draw active rows in their own place below.
-      if (projectFolders !== null && item.section === "active") continue;
-      if (item.hidden) continue;
-      const thread = threadByKey.get(item.key);
-      if (thread === undefined) continue;
-      const outline = item.group !== undefined ? outlines.get(item.key) : undefined;
-      const diffs = outline ? outlineDifferencesById.get(outline.id) : undefined;
-      const isCard =
-        outline === undefined &&
-        (item.section === "active" || item.section === "pinned" || item.section === "working");
-      const nextVisibleInGroup =
-        outline !== undefined &&
-        sidebarListItems
-          .slice(itemIndex + 1)
-          .some(
-            (candidate) =>
-              candidate.kind === "thread" &&
-              candidate.section === item.section &&
-              candidate.group === outline.group.id &&
-              !candidate.hidden,
-          );
-      sidebarVirtualEntries.push({
-        kind: "thread",
-        id: item.key,
-        estimatedHeightPx: outline
-          ? diffs?.multiline
-            ? SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["outline-multiline"]
-            : SIDEBAR_ROW_ESTIMATED_HEIGHT_PX.outline
-          : isCard
-            ? SIDEBAR_ROW_ESTIMATED_HEIGHT_PX.card
-            : SIDEBAR_ROW_ESTIMATED_HEIGHT_PX.slim,
-        focusable: true,
-        navigationParentId:
-          outline?.id ??
-          (item.section === "working" || item.section === "snoozed" || item.section === "settled"
-            ? `shelf:${item.section}`
-            : undefined),
-        thread,
-        section: item.section,
-        folderRow: undefined,
-        outline,
-        lastInGroup: outline !== undefined && !nextVisibleInGroup,
-      });
-      virtualThreadRowCount += 1;
-      continue;
-    }
-    if (projectFolders !== null && item.marker === "active-placeholder") {
-      for (const [folderIndex, folder] of projectFolders.entries()) {
-        const folderRow = sidebarFolderRowId(folder.group.projectKey);
+  // Cache only row geometry and ids. Resolve the live shell, outline and folder
+  // when rendering so streaming updates do not invalidate the virtual window.
+  const layoutKey = [
+    sidebarListItemsKey,
+    projectFolders
+      ?.map((folder) => [folder.group.projectKey, ...folder.threads.map(threadShellKey)].join("\n"))
+      .join("\0") ?? "",
+    projectFolders === null ? "" : String(folderRowsMultiline),
+    [...outlineDifferencesById]
+      .filter(([, diffs]) => diffs.multiline)
+      .map(([id]) => id)
+      .join("\n"),
+  ].join("\0");
+  const buildList = () => {
+    const sidebarVirtualEntries: SidebarVirtualEntry[] = [];
+    let virtualThreadRowCount = 0;
+    for (let itemIndex = 0; itemIndex < sidebarListItemsFresh.length; itemIndex += 1) {
+      const item = sidebarListItemsFresh[itemIndex]!;
+      if (item.kind === "group") {
+        if (projectFolders !== null && item.section === "active") continue;
         sidebarVirtualEntries.push({
-          kind: "folder-header",
-          id: folderRow,
-          estimatedHeightPx:
-            folderIndex === 0 && sidebarVirtualEntries.length === 0
-              ? SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["folder-header-first"]
-              : SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["folder-header"],
+          kind: "group-header",
+          id: item.key,
+          estimatedHeightPx: SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["group-header"],
           focusable: true,
-          folder,
+          navigationParentId:
+            item.section === "working" || item.section === "snoozed" || item.section === "settled"
+              ? `shelf:${item.section}`
+              : undefined,
         });
-        for (const thread of folder.threads) {
-          const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+        continue;
+      }
+      if (item.kind === "thread") {
+        // Folders draw active rows in their own place below.
+        if (projectFolders !== null && item.section === "active") continue;
+        if (item.hidden) continue;
+        const outline = item.group !== undefined ? outlines.get(item.key) : undefined;
+        const diffs = outline ? outlineDifferencesById.get(outline.id) : undefined;
+        const isCard =
+          outline === undefined &&
+          (item.section === "active" || item.section === "pinned" || item.section === "working");
+        // Group members are adjacent, with only the open member visible when collapsed.
+        const next = sidebarListItemsFresh[itemIndex + 1];
+        const nextVisibleInGroup =
+          outline !== undefined &&
+          !outline.collapsed &&
+          next?.kind === "thread" &&
+          next.section === item.section &&
+          next.group === outline.group.id;
+        sidebarVirtualEntries.push({
+          kind: "thread",
+          id: item.key,
+          estimatedHeightPx: outline
+            ? diffs?.multiline
+              ? SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["outline-multiline"]
+              : SIDEBAR_ROW_ESTIMATED_HEIGHT_PX.outline
+            : isCard
+              ? SIDEBAR_ROW_ESTIMATED_HEIGHT_PX.card
+              : SIDEBAR_ROW_ESTIMATED_HEIGHT_PX.slim,
+          focusable: true,
+          navigationParentId:
+            outline?.id ??
+            (item.section === "working" || item.section === "snoozed" || item.section === "settled"
+              ? `shelf:${item.section}`
+              : undefined),
+          section: item.section,
+          folderRow: undefined,
+          lastInGroup: outline !== undefined && !nextVisibleInGroup,
+        });
+        virtualThreadRowCount += 1;
+        continue;
+      }
+      if (projectFolders !== null && item.marker === "active-placeholder") {
+        for (const [folderIndex, folder] of projectFolders.entries()) {
+          const folderRow = sidebarFolderRowId(folder.group.projectKey);
           sidebarVirtualEntries.push({
-            kind: "thread",
-            id: threadKey,
-            estimatedHeightPx: folderRowsMultiline
-              ? SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["folder-multiline"]
-              : SIDEBAR_ROW_ESTIMATED_HEIGHT_PX.folder,
+            kind: "folder-header",
+            id: folderRow,
+            estimatedHeightPx:
+              folderIndex === 0 && sidebarVirtualEntries.length === 0
+                ? SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["folder-header-first"]
+                : SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["folder-header"],
             focusable: true,
-            navigationParentId: folderRow,
-            thread,
-            section: "active",
-            folderRow,
-            outline: undefined,
-            lastInGroup: false,
+            folderIndex,
           });
-          virtualThreadRowCount += 1;
+          for (const thread of folder.threads) {
+            const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+            sidebarVirtualEntries.push({
+              kind: "thread",
+              id: threadKey,
+              estimatedHeightPx: folderRowsMultiline
+                ? SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["folder-multiline"]
+                : SIDEBAR_ROW_ESTIMATED_HEIGHT_PX.folder,
+              focusable: true,
+              navigationParentId: folderRow,
+              section: "active",
+              folderRow,
+              lastInGroup: false,
+            });
+            virtualThreadRowCount += 1;
+          }
         }
+        continue;
       }
-      continue;
+      const isShelfHeader =
+        item.marker === "working-header" ||
+        item.marker === "snoozed-header" ||
+        item.marker === "settled-header";
+      const markerId =
+        item.marker === "working-header"
+          ? "shelf:working"
+          : item.marker === "snoozed-header"
+            ? "shelf:snoozed"
+            : item.marker === "settled-header"
+              ? "shelf:settled"
+              : `marker:${item.marker}`;
+      sidebarVirtualEntries.push({
+        kind: "marker",
+        id: markerId,
+        estimatedHeightPx: isShelfHeader
+          ? SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["section-header"]
+          : SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["zero-marker"],
+        focusable: isShelfHeader,
+        alwaysMount: true,
+        marker: item.marker,
+      });
     }
-    const isShelfHeader =
-      item.marker === "working-header" ||
-      item.marker === "snoozed-header" ||
-      item.marker === "settled-header";
-    const markerId =
-      item.marker === "working-header"
-        ? "shelf:working"
-        : item.marker === "snoozed-header"
-          ? "shelf:snoozed"
-          : item.marker === "settled-header"
-            ? "shelf:settled"
-            : `marker:${item.marker}`;
-    sidebarVirtualEntries.push({
-      kind: "marker",
-      id: markerId,
-      estimatedHeightPx: isShelfHeader
-        ? SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["section-header"]
-        : SIDEBAR_ROW_ESTIMATED_HEIGHT_PX["zero-marker"],
-      focusable: isShelfHeader,
-      alwaysMount: true,
-      marker: item.marker,
-    });
+    return {
+      layoutKey,
+      sidebarListItems: sidebarListItemsFresh,
+      sidebarVirtualEntries,
+      virtualThreadRowCount,
+    };
+  };
+  const [listState, setListState] = useState(buildList);
+  let currentList = listState;
+  if (listState.layoutKey !== layoutKey) {
+    currentList = buildList();
+    setListState(currentList);
   }
+  const { sidebarListItems, sidebarVirtualEntries, virtualThreadRowCount } = currentList;
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
+  useEffect(() => {
+    if (
+      dragState !== null &&
+      !sidebarListItems.some((item) => item.kind !== "marker" && item.key === dragState.activeKey)
+    ) {
+      cancelThreadDrag();
+    }
+  }, [cancelThreadDrag, dragState, sidebarListItems]);
   const isVirtualized = !isSearchingThreads && shouldVirtualizeSidebarList(virtualThreadRowCount);
-  const virtualPinnedItemIds = new Set<string>();
-  if (routeRowThreadKey !== null) virtualPinnedItemIds.add(routeRowThreadKey);
-  if (dragState !== null) {
-    virtualPinnedItemIds.add(dragState.activeKey);
-    const draggedOutline = groupOutlines.get(dragState.activeKey);
-    if (draggedOutline) {
-      for (const member of draggedOutline.members) {
-        virtualPinnedItemIds.add(threadShellKey(member));
-      }
-    }
-  }
-  if (renamingThreadKey !== null) virtualPinnedItemIds.add(renamingThreadKey);
+  const draggedId = dragState?.activeKey;
   const sidebarVirtualSegments = useSidebarVirtualWindow({
     enabled: isVirtualized,
     entries: sidebarVirtualEntries,
     listRef: threadListRef,
     startMarkerRef: virtualListStartRef,
-    pinnedItemIds: virtualPinnedItemIds,
+    routeRowThreadKey,
+    draggedId,
+    renamingThreadKey,
     focusedRowId: focusedSidebarRowId,
   });
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
-    sidebarListItemsKey,
-    projectFolders
-      ?.map((folder) => `${folder.group.projectKey}:${folder.threads.length}`)
-      .join("\n") ?? "",
+    layoutKey,
     effectiveDraftSessionCount,
     routeDraftIdForRows ?? "",
   ].join("\0");
@@ -2691,8 +2708,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     !isVirtualized &&
     dragState === null &&
     sidebarListItems.length + effectiveDraftSessionCount > 0;
-  // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
-  const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
   const shelfExpansionKey = [workingShelfExpanded, snoozedShelfExpanded, settledShelfExpanded].join(
     ":",
   );
@@ -2708,8 +2723,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Shelf rows would travel over stationary headers below the bottom-anchored shelf.
     const shelvesUnchanged = previousShelfExpansionKeyRef.current === shelfExpansionKey;
     previousShelfExpansionKeyRef.current = shelfExpansionKey;
-    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
-  }, [isVirtualized, listMotionPass, shelfExpansionKey]);
+    listMotionRef.current?.update(listMotionAnimate && shelvesUnchanged);
+  }, [isVirtualized, listMotionLayoutKey, listMotionAnimate, shelfExpansionKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
@@ -3392,7 +3407,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
-  const { petTarget, showThreadPet } = useBotDirectory();
+  const { petTarget, showThreadPet } = useBotPetControls();
   const handleThreadContextMenu = useStableCallback(
     (
       threadRef: ScopedThreadRef,
@@ -4070,7 +4085,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       void handleProjectSettings(event, project);
                                     }}
                                   >
-                                    <SettingsIcon className="size-3.5" />
+                                    <GearSixIcon className="size-3.5" />
                                   </Button>
                                 }
                               />
@@ -4457,16 +4472,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);
                     const renderVirtualEntry = (entry: SidebarVirtualEntry): ReactNode => {
                       if (entry.kind === "thread") {
+                        const thread = threadByKey.get(entry.id);
+                        if (!thread) return null;
                         return renderThreadRow(
-                          entry.thread,
+                          thread,
                           entry.section,
                           entry.folderRow,
-                          entry.outline,
+                          entry.folderRow ? undefined : outlines.get(entry.id),
                           entry.lastInGroup,
                         );
                       }
                       if (entry.kind === "group-header") {
-                        const { outline } = entry;
+                        const outline = groupOutlines.get(entry.id);
+                        if (!outline) return null;
                         const pinTargets = groupPinTargets(outline);
                         const allGroupMembers = threads.filter(
                           (t) => t.group?.id === outline.group.id && t.archivedAt === null,
@@ -4604,12 +4622,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         );
                       }
                       if (entry.kind === "folder-header") {
+                        const folder = projectFolders?.[entry.folderIndex];
+                        if (!folder) return null;
                         return (
                           <SidebarProjectFolderHeader
-                            key={`project-folder:${entry.folder.group.projectKey}`}
-                            group={entry.folder.group}
-                            collapsed={entry.folder.collapsed}
-                            hiddenThreads={entry.folder.hiddenThreads}
+                            key={`project-folder:${folder.group.projectKey}`}
+                            group={folder.group}
+                            collapsed={folder.collapsed}
+                            hiddenThreads={folder.hiddenThreads}
                             onToggle={toggleProjectFolder}
                             onNewThread={startThreadInProjectFolder}
                             onContextMenu={handleProjectFolderContextMenu}
@@ -4781,7 +4801,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default"
                       >
                         {/* Plus means "add", so revealing more uses a chevron. */}
-                        <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
+                        <CaretDownIcon aria-hidden className="size-4 shrink-0" />
                         {olderSettledShelf.loading
                           ? gt("Loading")
                           : olderSettledShelf.failed

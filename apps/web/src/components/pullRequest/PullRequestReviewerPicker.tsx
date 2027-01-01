@@ -16,7 +16,7 @@ import {
   selectionChanges,
   toggleSelection,
 } from "@kingscode/client-runtime/pull-request-selection";
-import { CheckIcon, UserPlusIcon } from "lucide-react";
+import { CheckIcon, UserPlusIcon } from "@phosphor-icons/react";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 

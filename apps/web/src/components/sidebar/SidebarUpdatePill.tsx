@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { managedUpdatesDenial } from "@kingscode/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@kingscode/contracts";
-import { TriangleAlertIcon } from "lucide-react";
+import { WarningIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -136,7 +136,7 @@ function SidebarUpdateArchitectureWarningContent() {
 
   return (
     <Alert variant="warning">
-      <TriangleAlertIcon />
+      <WarningIcon />
       <AlertTitle>
         <T>Intel build on Apple Silicon</T>
       </AlertTitle>

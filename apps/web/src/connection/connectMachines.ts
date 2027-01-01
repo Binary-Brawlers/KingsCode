@@ -116,7 +116,11 @@ export const reconcileConnectMachines = Effect.fn("web.connect.reconcileMachines
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const { applied, dismissed, removing } = input.ownership;
     const failed: string[] = [];
-    const listed = new Set(input.machines.map((machine) => machine.environmentId));
+    const listed = new Set(
+      input.machines
+        .filter((machine) => machine.environmentId !== input.localEnvironmentId)
+        .map((machine) => machine.environmentId),
+    );
 
     for (const [environmentId, entry] of yield* SubscriptionRef.get(registry.entries)) {
       if (!input.isCurrent()) return failed;

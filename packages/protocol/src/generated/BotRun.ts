@@ -14,6 +14,10 @@ automationId: string | null,
  */
 threadId: string | null, 
 /**
+ * The project that chat belongs to; null for a chat on the bot's own page.
+ */
+projectId: string | null, 
+/**
  * What the run is about, in the user's words.
  */
 subject: string | null, status: BotRunStatus, summary: string | null, error: string | null, 

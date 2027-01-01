@@ -42,10 +42,9 @@ import type {
   RuntimeRequestId,
   ScopedThreadRef,
   ServerProvider,
-  ThreadId,
 } from "@kingscode/contracts";
+import { ThreadId } from "@kingscode/contracts";
 import {
-  EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
   ProviderDriverKind,
@@ -54,9 +53,8 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@kingscode/contracts";
 import type { EnvironmentConnectionPresentation } from "@kingscode/client-runtime/connection";
-import { settlePromise, squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
+import { settlePromise } from "@kingscode/client-runtime/state/runtime";
 import type { ContextWindowSnapshot } from "@kingscode/client-runtime/state/context-window";
-import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@kingscode/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@kingscode/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@kingscode/client-runtime/environment";
@@ -165,7 +163,7 @@ import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmiss
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
 import type { Bot, BotAssignmentMode } from "@kingscode/protocol";
-import { PenToolIcon, ShieldIcon } from "lucide-react";
+import { PenNibIcon, ShieldIcon } from "@phosphor-icons/react";
 import {
   openExcalidrawSketchDialog,
   readRememberedSketch,
@@ -222,7 +220,7 @@ import {
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
-import { readThreadShell } from "~/state/entities";
+import { readThreadShell, useQuietThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@kingscode/shared/composerContextClipboard";
 import type {
@@ -231,6 +229,7 @@ import type {
   ThreadPullRequestLink,
 } from "@kingscode/contracts";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
+import { readWholeThread } from "~/threadExport";
 import { KnightManage, type ManageRequest } from "./KnightManage";
 import { prepareKnightWindow } from "../bots/openKnightWindow";
 import { KnightTask } from "./KnightTask";
@@ -238,7 +237,7 @@ import { creationName, recruitTeam, leadBrief, teamBrief, taskFiles } from "./kn
 import { prepareKnight } from "./knightCreation";
 import { NewBotDialog, type ChatKnightDraft } from "../bots/NewBotDialog";
 import { ComposerKnightAssignPanel } from "./ComposerKnightAssignPanel";
-import { useBotDirectory } from "../bots/BotDirectory";
+import { useBotCatalog } from "../bots/BotDirectory";
 import { useBotModelChoices } from "../bots/BotModelPicker";
 import { modelSelectionFromTask, taskModelSelection } from "../bots/botModel.logic";
 import { isKingsCodeDaemonActive } from "@kingscode/client/daemonBootstrap";
@@ -290,10 +289,9 @@ import { pendingDraftWork } from "./pendingDraftWork";
 import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
-const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { ArrowUpIcon, BuildingIcon, PlayIcon, ArrowBendUpLeftIcon } from "@phosphor-icons/react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@kingscode/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
@@ -1187,7 +1185,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
-  const { bots: directoryBots, showCompanion, environmentId: botEnvironmentId } = useBotDirectory();
+  const { bots: directoryBots, showCompanion, environmentId: botEnvironmentId } = useBotCatalog();
   const { entries: botModelEntries } = useBotModelChoices();
   const [dismissedSummonKey, setDismissedSummonKey] = useState<string | null>(null);
   const [manualSummonOverrides, setManualSummonOverrides] = useState<
@@ -1221,14 +1219,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     () => directoryBots.filter((bot) => !bot.paused),
     [directoryBots],
   );
+  // In a knight's own thread your messages already go to that knight.
+  const threadKnightId = useQuietThreadShell(routeKind === "server" ? routeThreadRef : null)
+    ?.lineage.botId;
   const { summoned: rawSummonedBots, cleanedPrompt: summonCleanedPrompt } = useMemo(() => {
     if (!canSummonAgents || !prompt.includes("@")) return { summoned: [], cleanedPrompt: "" };
     const { summoned, cleanedPrompt } = extractSummonedBots(prompt, directoryBots);
+    if (summoned.length === 1 && summoned[0]?.id === threadKnightId)
+      return { summoned: [], cleanedPrompt };
     return {
       summoned: recruitTeam(cleanedPrompt, summoned, directoryBots, pullRequestProjectId),
       cleanedPrompt,
     };
-  }, [canSummonAgents, prompt, directoryBots, pullRequestProjectId]);
+  }, [threadKnightId, canSummonAgents, prompt, directoryBots, pullRequestProjectId]);
   const summonKey =
     rawSummonedBots.length === 0
       ? ""
@@ -1787,7 +1790,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const copyComposerSnapshotStable = useStableCallback(copyComposerSnapshot);
   const buildContextClipboardFragmentStable = useStableCallback(buildContextClipboardFragment);
   const {
-    loadThreadTranscript,
     countReservedAttachments,
     countReservedAttachmentsStable,
     importContextRecords,
@@ -2615,23 +2617,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return hasMessageToSend;
   };
 
-  /** Replaces a summoned draft, unless it was edited since; it may no longer be the one shown. */
+  /**
+   * Replaces a summoned draft, unless it was edited since; it may no longer be the one shown.
+   * Returns whether it did.
+   */
   const settleSummonedDraft = (
     target: typeof composerDraftTarget,
     targetKey: string,
     submitted: string,
     remaining: string,
-  ) => {
+  ): boolean => {
     if (composerMountedRef.current && composerDraftTargetKey === targetKey) {
-      if (promptRef.current !== submitted) return;
+      if (promptRef.current !== submitted) return false;
       const replaced = applyPromptReplacement(0, submitted.length, remaining, {
         expectedText: submitted,
       });
       if (replaced) resetComposerTrigger(null);
-      return;
+      return replaced;
     }
     const drafts = useComposerDraftStore.getState();
-    if (drafts.getComposerDraft(target)?.prompt === submitted) drafts.setPrompt(target, remaining);
+    if (drafts.getComposerDraft(target)?.prompt !== submitted) return false;
+    drafts.setPrompt(target, remaining);
+    return true;
   };
   const settleSummonedDraftStable = useStableCallback(settleSummonedDraft);
   const submitComposerRef = useRef<
@@ -2881,6 +2888,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         summoningDraftsRef.current.add(submittedTargetKey);
         setSummoningDraft(submittedTargetKey);
         const openWindow = prepareKnightWindow(showCompanion);
+        const isDraft = routeKind === "draft";
         const references = taskFiles(composerFiles.map((f) => f.file));
         const freshSummonKey = `${submittedTargetKey}:${summoned.map((bot) => bot.id).join(",")}`;
         const {
@@ -2896,13 +2904,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           .then((refText) =>
             createBotAssignment({
               ...(subject ? { title: subject } : {}),
-              brief: (summoned.length === 1 ? taskPrompt : plain) + refText,
+              brief: plain,
               ...(criteria ? { acceptanceCriteria: criteria } : {}),
               mode: summoned.length === 1 ? "ordered" : effectiveMode,
               ...(resume && resolvedLead ? { leadBotId: resolvedLead.id } : {}),
               autoResumeLead: resume,
               ...(pullRequestProjectId ? { projectId: pullRequestProjectId } : {}),
-              ...(activeThreadId ? { sourceThreadId: activeThreadId } : {}),
+              ...(!isDraft && activeThreadId ? { sourceThreadId: activeThreadId } : {}),
               sourceScopeKey: submittedTargetKey,
               steps: participants.map((bot) => {
                 const chosen = chosenByBot.get(bot.id);
@@ -2942,8 +2950,40 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 s.runId ? [[s.botId, s.runId] as [string, string]] : [],
               ),
             );
-            settleSummonedDraftStable(submittedTarget, submittedTargetKey, rawPrompt, "");
-            clearFiles();
+            const failed = assignment.steps.filter((step) => step.status === "failed");
+            const remaining = failed.length
+              ? `${failed.map((step) => `@${step.botSlug}`).join(" ")} ${taskPrompt}`
+              : "";
+            const settled = settleSummonedDraftStable(
+              submittedTarget,
+              submittedTargetKey,
+              rawPrompt,
+              remaining,
+            );
+            if (settled && !failed.length) clearFiles();
+            const threadId = assignment.steps.find((step) => step.threadId)?.threadId ?? null;
+            const stillHere = composerDraftTargetKeyRef.current === submittedTargetKey;
+            if (isDraft && threadId !== null && stillHere) {
+              // Leave first: a draft that goes away while it is open makes the app open another.
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: { environmentId, threadId: ThreadId.make(threadId) },
+              }).then(() => {
+                // Text typed while the knights started, or since, keeps its draft.
+                if (failed.length > 0 || !settled) return;
+                const drafts = useComposerDraftStore.getState();
+                if (drafts.getComposerDraft(submittedTarget)?.prompt) return;
+                drafts.clearDraftThread(submittedTarget);
+              });
+            }
+            if (failed.length) {
+              toastManager.add({
+                type: "error",
+                title: gt("Could not summon {count} knights", { count: failed.length }),
+                description: failed.map((step) => step.error).join("\n"),
+              });
+              return;
+            }
             setManualModeChoice((current) => (current?.key === freshSummonKey ? null : current));
             setManualLeadChoice((current) => (current?.key === freshSummonKey ? null : current));
             setSummonLeadSummarizes((current) =>
@@ -3344,7 +3384,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         {
           id: "reply-to",
           variant: "default",
-          icon: <ReplyIcon />,
+          icon: <ArrowBendUpLeftIcon />,
           title: replyTo.subagents
             ? gt("Replying to {titles}", {
                 titles: replyTo.subagents.map((subagent) => subagent.title).join(", "),
@@ -3748,16 +3788,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           targetKey,
           pendingImports: pendingThreadImportsRef.current,
           countReservedAttachments: countReservedAttachmentsStable,
-          load: async () => {
-            const result = await loadThreadTranscript({
-              environmentId: ref.environmentId,
-              input: { threadId: ref.threadId },
-            });
-            if (result._tag !== "Success") {
-              throw squashAtomCommandFailure(result);
-            }
-            return threadContextAttachment(ref.environmentId, result.value);
-          },
+          load: async () =>
+            threadContextAttachment(ref.environmentId, await readWholeThread(ref, isActive)),
           isActive,
           attach: attachDroppedThreadFile,
           onLimitReached: () => {
@@ -3776,15 +3808,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }),
       );
       if (importResult._tag === "Failure" && isActive()) {
-        const error = squashAtomCommandFailure(importResult);
         toastManager.add({
           type: "error",
           title: gt("Unable to read the dropped thread"),
-          description:
-            isEnvironmentRequestInvalidError(error) &&
-            error.reason === "thread_transcript_too_large"
-              ? gt("This thread exceeds the attachment size limit. Try a shorter thread.")
-              : gt("Check that its environment is connected and up to date, then try again."),
+          description: gt(
+            "Check that its environment is connected and up to date, then try again.",
+          ),
         });
       }
       toastManager.close(loadingToast);
@@ -4463,23 +4492,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     {composerSendHeld || isSendBusy ? (
                       <Spinner size="sm" aria-hidden="true" />
                     ) : showResumeAction ? (
-                      <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+                      <PlayIcon weight="fill" className="size-4" aria-hidden="true" />
                     ) : (
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M8 3L8 13M8 3L4 7M8 3L12 7"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
+                      <ArrowUpIcon weight="bold" className="size-4" aria-hidden="true" />
                     )}
                   </button>
                 </CollapsedComposerStopAction>
@@ -4836,7 +4851,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         openExcalidrawSketchDialog({ mode: "sketch", onAttach: onAttachSketch })
                       }
                     >
-                      <PenToolIcon className="size-3.5" />
+                      <PenNibIcon className="size-3.5" />
                     </Button>
                     {canSummonAgents &&
                       availableDirectoryBots.length > 0 &&

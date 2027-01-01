@@ -3,7 +3,7 @@ import {
   type CodexFeedbackSubmission,
 } from "@kingscode/client-runtime/state/threads";
 import { msg } from "gt-react";
-import { MessageSquareIcon } from "lucide-react";
+import { ChatIcon } from "@phosphor-icons/react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -22,7 +22,7 @@ export function feedbackBannerItem(
     id: `feedback:${submission.id}`,
     variant:
       submission.status === "failed" ? "error" : submission.status === "sent" ? "success" : "info",
-    icon: <MessageSquareIcon />,
+    icon: <ChatIcon />,
     ...notice,
     actions:
       submission.status === "sent" ? (

@@ -16,24 +16,25 @@ import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
 import {
-  AlarmClockOffIcon,
-  ChevronDownIcon,
-  CircleCheckIcon,
+  BellSlashIcon,
+  CaretDownIcon,
+  CheckCircleIcon,
   ClockIcon,
-  Columns2Icon,
-  EllipsisIcon,
-  PencilIcon,
-  PinIcon,
-  PinOffIcon,
-  SquarePenIcon,
-  Undo2Icon,
-  UngroupIcon,
-} from "lucide-react";
-import { useLayoutEffect, useState } from "react";
+  ColumnsIcon,
+  DotsThreeIcon,
+  PencilSimpleIcon,
+  PushPinIcon,
+  PushPinSlashIcon,
+  NotePencilIcon,
+  ArrowUUpLeftIcon,
+  SubtractSquareIcon,
+} from "@phosphor-icons/react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { observeResize } from "~/lib/observeResize";
+import { isPanelResizeDragging, subscribePanelResizeDrag } from "~/lib/panelResizeDragState";
 import { cn } from "~/lib/utils";
 import { projectIconTintClassName } from "../../projectIconColors";
 import { textDirection } from "~/textDirection";
@@ -331,6 +332,30 @@ export function SidebarThreadGroup(props: {
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
   const [cutOffName, setCutOffName] = useState<string | null>(null);
+  const nameRef = useRef<HTMLSpanElement>(null);
+  const checkName = useCallback(() => {
+    const name = nameRef.current;
+    if (name) setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null);
+  }, [group.name]);
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- track tooltip overflow when the name resizes or a panel drag settles
+  useLayoutEffect(() => {
+    const name = nameRef.current;
+    if (!name) return;
+    let deferred = false;
+    const stopResize = observeResize(name, () => {
+      deferred = isPanelResizeDragging();
+      if (!deferred) checkName();
+    });
+    const unsubscribe = subscribePanelResizeDrag((dragging) => {
+      if (dragging || !deferred) return;
+      deferred = false;
+      checkName();
+    });
+    return () => {
+      stopResize();
+      unsubscribe();
+    };
+  }, [checkName]);
   const dragging = isDragging && !props.contextDrag;
   const offset = dragging ? (transform?.y ?? 0) : null;
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- publishes the lifted heading's offset to its member rows, so they move in the same frame
@@ -393,6 +418,8 @@ export function SidebarThreadGroup(props: {
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
+        onPointerEnter={checkName}
+        onFocus={checkName}
         className={cn(
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           active
@@ -400,19 +427,14 @@ export function SidebarThreadGroup(props: {
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
-        <ChevronDownIcon
+        <CaretDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
         {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
         <SharedTooltipTrigger
           render={
             <span
-              ref={(name) => {
-                if (name === null) return;
-                return observeResize(name, () =>
-                  setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
-                );
-              }}
+              ref={nameRef}
               className="min-w-0 flex-1 truncate"
               dir={textDirection(group.name)}
             />
@@ -490,7 +512,7 @@ export function SidebarThreadGroup(props: {
               />
             }
           >
-            <EllipsisIcon />
+            <DotsThreeIcon />
           </MenuTrigger>
         </span>
         <MenuPopup
@@ -508,7 +530,7 @@ export function SidebarThreadGroup(props: {
           {destinations.length > 1 ? (
             <MenuSub>
               <MenuSubTrigger>
-                <SquarePenIcon />
+                <NotePencilIcon />
                 <T>New thread in group</T>
               </MenuSubTrigger>
               <MenuSubPopup>
@@ -531,30 +553,30 @@ export function SidebarThreadGroup(props: {
                 if (destination) props.onNewThread(destination.projectRef);
               }}
             >
-              <SquarePenIcon />
+              <NotePencilIcon />
               <T>New thread in group</T>
             </MenuItem>
           )}
           {props.onCompare ? (
             <MenuItem onClick={props.onCompare}>
-              <Columns2Icon />
+              <ColumnsIcon />
               <T>Compare results</T>
             </MenuItem>
           ) : null}
           <MenuSeparator />
           {pinnable ? (
             <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
-              {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
+              {section === "pinned" ? <PushPinSlashIcon /> : <PushPinIcon />}
               {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}
             </MenuItem>
           ) : null}
           <MenuItem disabled={!props.canSettle} onClick={props.onSettle}>
-            {settled ? <Undo2Icon /> : <CircleCheckIcon />}
+            {settled ? <ArrowUUpLeftIcon /> : <CheckCircleIcon />}
             {settled ? <T>Reopen group</T> : <T>Settle group</T>}
           </MenuItem>
           {snoozed ? (
             <MenuItem disabled={!props.canSettle} onClick={props.onWake}>
-              <AlarmClockOffIcon />
+              <BellSlashIcon />
               <T>Wake group</T>
             </MenuItem>
           ) : (
@@ -599,11 +621,11 @@ export function SidebarThreadGroup(props: {
           )}
           <MenuSeparator />
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
-            <PencilIcon />
+            <PencilSimpleIcon />
             <T>Edit group</T>
           </MenuItem>
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
-            <UngroupIcon />
+            <SubtractSquareIcon />
             <T>Ungroup threads</T>
           </MenuItem>
         </MenuPopup>

@@ -5,12 +5,12 @@
  */
 import type { ClaudeSettingsSource, EnvHealth, ToolProbeStatus } from "@kingscode/protocol";
 import {
-  AlertTriangleIcon,
-  CheckCircle2Icon,
+  WarningIcon,
+  CheckCircleIcon,
   FileCodeIcon,
   TerminalIcon,
   XCircleIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { useCallback, useEffect, useState } from "react";
 import { useGT } from "gt-react";
 
@@ -35,7 +35,7 @@ function ToolStatusBadge({ tool }: { readonly tool: ToolProbeStatus }) {
   if (!tool.version && tool.error?.startsWith("timed out")) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-2xs font-medium text-warning-foreground">
-        <AlertTriangleIcon className="size-3" />
+        <WarningIcon className="size-3" />
         Timed out
       </span>
     );
@@ -51,7 +51,7 @@ function ToolStatusBadge({ tool }: { readonly tool: ToolProbeStatus }) {
   if (!tool.meetsMinimum) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-2xs font-medium text-warning-foreground">
-        <AlertTriangleIcon className="size-3" />
+        <WarningIcon className="size-3" />
         Outdated
       </span>
     );
@@ -59,14 +59,14 @@ function ToolStatusBadge({ tool }: { readonly tool: ToolProbeStatus }) {
   if (tool.error) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-2xs font-medium text-warning-foreground">
-        <AlertTriangleIcon className="size-3" />
+        <WarningIcon className="size-3" />
         Warning
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-2xs font-medium text-emerald-500">
-      <CheckCircle2Icon className="size-3" />
+      <CheckCircleIcon className="size-3" />
       Ready
     </span>
   );
@@ -323,7 +323,7 @@ export function EnvironmentHealthPanel() {
             role="alert"
             className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
           >
-            <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-amber-400" />
+            <WarningIcon className="mt-0.5 size-4 shrink-0 text-amber-400" />
             <div className="space-y-0.5">
               <div className="font-medium text-foreground">
                 {gt("ANTHROPIC_API_KEY is set in your login shell")}
@@ -342,7 +342,7 @@ export function EnvironmentHealthPanel() {
             role="alert"
             className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
           >
-            <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-amber-400" />
+            <WarningIcon className="mt-0.5 size-4 shrink-0 text-amber-400" />
             <div className="space-y-0.5">
               <div className="font-medium text-foreground">
                 {health.anthropicBaseUrl.host

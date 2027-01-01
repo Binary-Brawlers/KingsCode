@@ -1,7 +1,7 @@
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@kingscode/contracts";
-import { SendIcon } from "lucide-react";
+import { PaperPlaneTiltIcon } from "@phosphor-icons/react";
 import { msg, T, useGT } from "gt-react";
 import { useEffect, useState, type RefObject } from "react";
 
@@ -190,7 +190,7 @@ export function PullRequestCommentForm({
           disabled={submitDisabled}
           onClick={() => submitAfterDictation("comment")}
         >
-          <SendIcon className="size-3.5" />
+          <PaperPlaneTiltIcon className="size-3.5" />
           {submitting === "comment"
             ? gt("Posting...")
             : gt("Comment", { $context: "verb, submit button" })}

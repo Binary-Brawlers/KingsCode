@@ -20,12 +20,12 @@ import {
   CopyIcon,
   HammerIcon,
   LinkIcon,
-  MessageCircleQuestionIcon,
-  MoreHorizontalIcon,
-  RotateCcwIcon,
-  ScrollTextIcon,
-  Trash2Icon,
-} from "lucide-react";
+  ChatCircleDotsIcon,
+  DotsThreeIcon,
+  ArrowCounterClockwiseIcon,
+  ScrollIcon,
+  TrashIcon,
+} from "@phosphor-icons/react";
 import { Branch, msg, T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
@@ -237,7 +237,7 @@ export function PullRequestActionsMenu({
             {refreshing ? (
               <RefreshIcon refreshing size="md" />
             ) : (
-              <MoreHorizontalIcon className="size-4" />
+              <DotsThreeIcon className="size-4" />
             )}
           </MenuTrigger>
         }
@@ -267,7 +267,7 @@ export function PullRequestActionsMenu({
           <T context="verb, menu item">Refresh</T>
         </MenuItem>
         <MenuItem disabled={handoff !== null} onClick={askAboutPullRequest}>
-          <MessageCircleQuestionIcon className="mt-1 size-3.5 shrink-0 self-start" />
+          <ChatCircleDotsIcon className="mt-1 size-3.5 shrink-0 self-start" />
           <span className="flex min-w-0 flex-col">
             <span>{handoff === "ask" ? gt("Opening...") : gt("Ask a question")}</span>
             <span className="text-xs text-muted-foreground">
@@ -306,7 +306,7 @@ export function PullRequestActionsMenu({
         </MenuItem>
         {canWriteGuide ? (
           <MenuItem disabled={guideRunning} onClick={writeGuide}>
-            <ScrollTextIcon className="size-3.5" />
+            <ScrollIcon className="size-3.5" />
             {guideRunning
               ? gt("Writing guide...")
               : !guideWritten
@@ -539,7 +539,7 @@ export function PullRequestActionsMenu({
               disabled={actionPending}
               {...inlineConfirm.props("revert", () => void perform("revert"))}
             >
-              <RotateCcwIcon className="size-3.5" />
+              <ArrowCounterClockwiseIcon className="size-3.5" />
               {inlineConfirm.isArmed("revert") ? gt("Confirm revert?") : gt("Revert changes")}
             </MenuItem>
           </>
@@ -552,7 +552,7 @@ export function PullRequestActionsMenu({
               disabled={actionPending || !environmentConnected}
               onClick={() => void confirmDeleteBranch()}
             >
-              <Trash2Icon className="mt-1 size-3.5 shrink-0 self-start" />
+              <TrashIcon className="mt-1 size-3.5 shrink-0 self-start" />
               <span className="flex min-w-0 flex-col">
                 <span>
                   {pendingAction === "delete-branch"

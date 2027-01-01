@@ -1,0 +1,55 @@
+---
+title: Permissions and approvals
+description: Decide what an agent can do without asking, and answer when it asks.
+icon: ShieldCheck
+---
+
+## Choose a mode
+
+![KingsCode permission modes from Supervised to Full access](/docs/permission-modes.svg)
+
+| Mode | What happens |
+| --- | --- |
+| **Supervised** | The agent asks before commands and file changes |
+| **Auto-accept edits** | File edits go through. Other actions still ask |
+| **Auto** | Most commands and edits run without asking you. Changes inside `.git` still ask, and saved rules that deny an action still apply |
+| **Full access** | Commands and edits run without asking |
+
+<Callout type="warn" title="Full access is the default">
+  Choose another mode in the composer before you send if you want to approve actions. Change the default in **Settings → Threads → Permissions**, or set a different one for a project.
+</Callout>
+
+An agent may not support every mode, so you might see fewer choices. Edits inside a repository's `.git` folder always ask.
+
+Use Supervised for unfamiliar code, for production credentials and for anything you can't undo. Full access suits work that's easy to throw away, such as a task in a [worktree](/docs/threads/worktrees).
+
+A worktree keeps edits apart, but it is not a sandbox. An agent with full access can still reach the rest of your computer.
+
+## Answer an approval
+
+The thread shows what the agent wants to do. Read the whole command, then choose:
+
+- **Approve** to allow it once.
+- **Always allow this session** to stop asking about it in this session.
+- **Always allow ... in this project** to save a rule for later threads too. The button names exactly what the rule allows.
+- **Decline** to refuse. You can send a message to explain what to do instead.
+
+The sidebar marks threads that are waiting for you.
+
+## Manage saved rules
+
+Open **Settings → Chat → Approval rules** to see and delete rules. A rule for a command can match its beginning, so it may also allow extra arguments. Keep rules narrow: allowing `npm test` is safer than allowing `npm`.
+
+## If something ran without asking
+
+Check these in order:
+
+1. The thread's permission mode.
+2. Your saved approval rules.
+3. The agent's own settings. Claude Code's rules and hooks can approve an action before KingsCode sees it. **Diagnostics**, in **Settings → Maintenance**, lists what it found.
+
+## Share a secret safely
+
+An agent can ask for a password or API key on a private card. What you enter goes into a file only you can read, not into the chat. The agent can still use that file, so only give it keys that you'd trust it with. Don't paste secrets into a message.
+
+To connect 1Password for agent API keys, see [Secrets and 1Password](/docs/reference/secrets). For a complete checklist on team or production repositories, see [Safe setup for teams and production repos](/docs/guides/team-safety).

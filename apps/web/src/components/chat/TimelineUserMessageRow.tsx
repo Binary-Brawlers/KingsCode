@@ -32,16 +32,16 @@ import {
 } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import {
-  CalendarClockIcon,
-  ChevronDownIcon,
-  DownloadIcon,
+  CalendarDotsIcon,
+  CaretDownIcon,
+  DownloadSimpleIcon,
   EyeIcon,
-  type LucideIcon,
-  MessagesSquareIcon,
-  Redo2Icon,
-  PencilIcon,
+  type Icon as PhosphorIcon,
+  ChatsIcon,
+  ArrowUUpRightIcon,
+  PencilSimpleIcon,
   LinkIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { Button, InlineButton } from "../ui/button";
 import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -154,7 +154,7 @@ function UserFileCard({
             disabled
             aria-label={gt("Sending attachment")}
           >
-            <DownloadIcon />
+            <DownloadSimpleIcon />
           </Button>
         </>
       ) : (
@@ -184,7 +184,7 @@ function UserFileCard({
               </>
             }
           >
-            <DownloadIcon />
+            <DownloadSimpleIcon />
           </SharedTooltipTrigger>
         </>
       )}
@@ -333,7 +333,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
       >
         <MessageAuthorHeading>{gt("Automation")}</MessageAuthorHeading>
         <FoldedMessageHeader
-          icon={CalendarClockIcon}
+          icon={CalendarDotsIcon}
           label={gt("Automation")}
           fitLabel
           summary={summary}
@@ -404,7 +404,7 @@ export function useScheduledTaskTitle(
 }
 
 export function FoldedMessageHeader(props: {
-  icon: LucideIcon;
+  icon: PhosphorIcon;
   label: string;
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
   fitLabel?: boolean;
@@ -432,7 +432,7 @@ export function FoldedMessageHeader(props: {
       </span>
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
       <span className="min-w-0 flex-1 truncate">{props.summary.normalize("NFC")}</span>
-      <ChevronDownIcon
+      <CaretDownIcon
         className={cn(
           "size-3.5 shrink-0 text-muted-foreground transition-transform",
           props.expanded && "rotate-180",
@@ -964,7 +964,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         )}
         {folded ? (
           <FoldedMessageHeader
-            icon={MessagesSquareIcon}
+            icon={ChatsIcon}
             label={senderLabel}
             fitLabel={!senderTitle}
             summary={foldSummary}
@@ -1077,7 +1077,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                             </>
                           }
                         >
-                          <DownloadIcon />
+                          <DownloadSimpleIcon />
                         </SharedTooltipTrigger>
                       </div>
                     );
@@ -1171,7 +1171,7 @@ function UserMessageIntentMarker({
             : gt("Steered the active turn")
       }
     >
-      <Redo2Icon aria-hidden="true" className="size-3" />
+      <ArrowUUpRightIcon aria-hidden="true" className="size-3" />
       {unread
         ? gt("Steer · waiting to be read")
         : gt("Steer", { $context: "noun, a message that steers the running turn" })}
@@ -1208,7 +1208,7 @@ function RevertUserMessageButton({
         </>
       }
     >
-      <PencilIcon className="size-3" />
+      <PencilSimpleIcon className="size-3" />
     </SharedTooltipTrigger>
   );
 }

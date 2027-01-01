@@ -9,7 +9,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { msg, T, useGT, Var } from "gt-react";
-import { CheckIcon, ExternalLinkIcon, CopyIcon } from "lucide-react";
+import { CheckIcon, ArrowSquareOutIcon, CopyIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 
 import { KingsCodeAppIcon } from "~/components/KingsCodeAppIcon";
@@ -41,7 +41,7 @@ function ExternalLink(props: { readonly href: string; readonly children: ReactNo
   return (
     <InlineButton render={<a href={props.href} target="_blank" rel="noreferrer noopener" />}>
       {props.children}
-      <ExternalLinkIcon aria-hidden className="size-3" />
+      <ArrowSquareOutIcon aria-hidden className="size-3" />
     </InlineButton>
   );
 }
@@ -52,7 +52,7 @@ function AppMark(props: { readonly signedIn: boolean }) {
       <KingsCodeAppIcon className="size-full" />
       {props.signedIn ? (
         <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-success text-white ring-2 ring-card">
-          <CheckIcon aria-hidden className="size-2.5" strokeWidth={3} />
+          <CheckIcon aria-hidden className="size-2.5" weight="bold" />
         </span>
       ) : null}
     </div>
@@ -254,7 +254,7 @@ export function SourceControlAppSignInSettings({
               onClick={() => copyToClipboard(waiting.userCode, undefined)}
             >
               <T>Copy code & open GitHub</T>
-              <ExternalLinkIcon aria-hidden className="size-3.5" />
+              <ArrowSquareOutIcon aria-hidden className="size-3.5" />
             </Button>
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <span aria-hidden className="size-1.5 rounded-full bg-warning" />

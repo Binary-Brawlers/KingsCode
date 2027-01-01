@@ -1,0 +1,98 @@
+---
+title: Knights
+description: Create agents that specialize in one kind of work, give them tasks from any thread and run them on a schedule.
+icon: Bot
+---
+
+A knight is an agent that does one kind of work for you, such as reviewing pages or writing docs. It has its own instructions, notes, files, model and limits, and it keeps working when you leave the page. In 0.4.6 and earlier, knights were called specialist agents or bots. The ones you made are still there.
+
+![The Knights page, with a round table, a question waiting for an answer and a box for giving work](/docs/knights-page.webp)
+
+## Create a knight
+
+<Steps>
+<Step>
+
+Open **Knights** in the sidebar and choose **New knight**.
+
+</Step>
+<Step>
+
+Say what it should do in one sentence, such as "Check new pull requests every weekday at 9 and tell me what matters". You can also start from a template, or import a skill from a link, an installed skill or a file.
+
+</Step>
+<Step>
+
+Check the four rows. Open one to change it:
+
+| Row | What you choose |
+| --- | --- |
+| **Look** | Armour, colors and what it carries |
+| **Job** | What it's for, how it should work and what it should know |
+| **When** | Only when you ask, every day, weekdays, Fridays or when a pull request opens |
+| **Limits** | What it may do alone, which workspaces it sees, web and GitHub access, and its model |
+
+</Step>
+<Step>
+
+Choose **Send to the table**.
+
+</Step>
+</Steps>
+
+![Creating a knight, with its look on the left and the Look, Job, When and Limits rows on the right](/docs/knights-create.webp)
+
+A narrow job works best. "Review new UI changes against our design tokens and flag contrast or spacing issues" is easier to get right than "help with frontend".
+
+<Callout type="warn" title="Check Limits before you send it">
+  A new knight can see every workspace, use the web and read GitHub unless you change that.
+</Callout>
+
+## Give it work
+
+On the Knights page, choose one or more knights, write the task and choose **Give work**. The button beside it lets you use another model for this task only.
+
+From any thread, type `@` and the knight's name in the composer, then your task. To call a team, mention several:
+
+- They work at the same time, and the first one you mention leads.
+- Tick **In order** to have them work one after another. Each one gets the previous report.
+
+Work continues in the background and after a restart. When everyone in a team has finished, choose **Combine reports** in the thread.
+
+## See who needs you
+
+Permission requests and questions appear under the round table, and you can answer them there. Below that, each knight has a row with what it's doing and one next step, such as **Watch** or **Read**. The **…** menu has the rest: talk to it, run its usual job now, pause it, or change its schedule or model.
+
+Choose **Open in a window** on the round table to keep it beside your other work. To have knights float over other apps, see [Knights on your desktop](/docs/automate/companion).
+
+## When KingsCode can't tell if something worked
+
+If KingsCode closes while a knight is sending something to an outside service, such as an order or a deployment, the request may or may not have gone through. KingsCode doesn't let the knight simply send it again.
+
+A knight that runs on Claude may first look for proof, using checks that change nothing. If there is none, or the knight uses another agent, you're asked:
+
+![Knights asking whether to retry actions that may already have worked](/docs/knights-uncertain.webp)
+
+| Choice | What happens |
+| --- | --- |
+| **I'll verify manually** | You check the service yourself, then say whether it went through |
+| **Don't retry** | The knight leaves it and doesn't send it again |
+| **Retry anyway** | It may send it once more. It still needs any permission it normally needs |
+
+If you aren't sure, check the service first. **Retry anyway** can make the action happen twice. This protection covers work you give to knights, not ordinary threads.
+
+## Change a knight
+
+Open a knight and choose **Settings**. You get the same four rows, with more under each:
+
+- **Job → Skills, notes and files** holds its skills, the notes it keeps between runs and the path of its folder. You can edit the files there directly. Remove any note that's wrong.
+- **When → Every schedule, event and notification** adds more schedules, events and webhooks, and sets when it notifies you.
+- **Limits → Safety limits and developer tools** sets how often and how long it can run.
+
+**Try it once** runs it straight away. **Rest** pauses it and keeps its chats and notes.
+
+Under **Limits**, **Before changing something** uses the same levels as [permission modes](/docs/threads/permissions). If you choose **Only some** workspaces, the knight can't be called from other projects, and events there don't wake it.
+
+## Let a thread manage your knights
+
+Right-click a local thread and choose **Allow managing knights**. Its agent can then create, change, schedule and run knights. It asks you before creating or deleting one, or giving one more access than the thread has.

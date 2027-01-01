@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { ArrowUpRightIcon, PencilIcon, SquareIcon, Trash2Icon, Undo2Icon } from "lucide-react";
+import { ArrowUpRightIcon, PencilSimpleIcon, SquareIcon, TrashIcon, ArrowUUpLeftIcon } from "@phosphor-icons/react";
 import {
   type PointerEvent as ReactPointerEvent,
   useEffect,
@@ -262,7 +262,7 @@ export function ComposerImageMarkupDialog({
   const tools = [
     { tool: "rect", label: gt("Rectangle"), Icon: SquareIcon },
     { tool: "arrow", label: gt("Arrow"), Icon: ArrowUpRightIcon },
-    { tool: "freehand", label: gt("Freehand"), Icon: PencilIcon },
+    { tool: "freehand", label: gt("Freehand"), Icon: PencilSimpleIcon },
   ] as const;
   const colorLabels: Record<string, string> = {
     "#ef4444": gt("Red"),
@@ -362,7 +362,7 @@ export function ComposerImageMarkupDialog({
             disabled={isSaving || shapes.length === 0}
             onClick={() => setShapes(undoShape)}
           >
-            <Undo2Icon />
+            <ArrowUUpLeftIcon />
             <span className="hidden md:inline">{gt("Undo")}</span>
           </Button>
           <Button
@@ -372,7 +372,7 @@ export function ComposerImageMarkupDialog({
             disabled={isSaving || shapes.length === 0}
             onClick={() => setShapes(clearShapes())}
           >
-            <Trash2Icon />
+            <TrashIcon />
             <span className="hidden md:inline">{gt("Clear")}</span>
           </Button>
         </div>

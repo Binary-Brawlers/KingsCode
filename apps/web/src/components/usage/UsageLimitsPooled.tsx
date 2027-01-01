@@ -16,7 +16,7 @@ import {
 import { T, Var, useGT, useMessages } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@kingscode/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
+import { WarningIcon, ArrowSquareOutIcon, TicketIcon } from "@phosphor-icons/react";
 import {
   createContext,
   Fragment,
@@ -779,7 +779,7 @@ export function UsageLimitsPooled({
             onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
           >
             {gt("Manage usage")}
-            <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+            <ArrowSquareOutIcon className="size-3.5" aria-hidden="true" />
           </Button>
         </section>
       ))}
@@ -792,7 +792,7 @@ function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
   if (notices.length === 0) return null;
   return (
     <Alert variant="warning" controlAlignment="first-line">
-      <AlertTriangleIcon />
+      <WarningIcon />
       {notices.map((notice) => (
         <AlertTitle key={notice} className="break-words">
           {notice}

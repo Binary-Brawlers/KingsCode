@@ -9,7 +9,7 @@ import {
   type CustomSnoozeInput,
 } from "@kingscode/client-runtime/state/thread-settled";
 import { Button } from "./ui/button";
-import { CalendarIcon, Settings2Icon } from "lucide-react";
+import { CalendarBlankIcon, FadersHorizontalIcon } from "@phosphor-icons/react";
 import { Calendar } from "./ui/calendar";
 import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -155,7 +155,7 @@ function CustomSnoozeDialog() {
                             day: "numeric",
                             year: "numeric",
                           })}
-                          <CalendarIcon className="size-4 text-muted-foreground" />
+                          <CalendarBlankIcon className="size-4 text-muted-foreground" />
                         </PopoverTrigger>
                         <PopoverPopup align="start" aria-label={gt("Choose snooze date")}>
                           <Calendar
@@ -261,7 +261,7 @@ function CustomSnoozeDialog() {
                 });
               }}
             >
-              <Settings2Icon />
+              <FadersHorizontalIcon />
               <T>Edit snooze options</T>
             </Button>
             <Button type="button" variant="outline" onClick={() => finish(null)}>

@@ -48,17 +48,17 @@ import * as DateTime from "effect/DateTime";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowRightIcon,
-  BotIcon,
-  ChevronDownIcon,
-  CornerLeftUpIcon,
+  RobotIcon,
+  CaretDownIcon,
+  ArrowElbowLeftUpIcon,
   GitForkIcon,
-  MessagesSquareIcon,
-  MoreHorizontalIcon,
-  NetworkIcon,
+  ChatsIcon,
+  DotsThreeIcon,
+  ShareNetworkIcon,
   PlusIcon,
   SquareIcon,
-  UnplugIcon,
-} from "lucide-react";
+  PlugsIcon,
+} from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
@@ -190,7 +190,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
     <div>
       {props.label ? (
         <ThreadDetailsControl aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          <BotIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+          <RobotIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
           <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
             {props.label}
           </span>
@@ -206,7 +206,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
               {props.rows.length}
             </span>
           )}
-          <ChevronDownIcon
+          <CaretDownIcon
             aria-hidden
             className={cn(
               THREAD_DETAILS_PANEL_CHEVRON_CLASS,
@@ -342,7 +342,7 @@ function RemoteSubagentRow(props: {
             driver={props.provider?.driver}
             provider={props.provider}
             anyInstanceBadge={props.anyInstanceBadge}
-            fallbackIcon={BotIcon}
+            fallbackIcon={RobotIcon}
             status={status}
           />
           <span className="min-w-0 flex-1">
@@ -451,7 +451,7 @@ function DelegatedFromRow(props: {
         >
           <ThreadRelationshipIcon
             anyInstanceBadge={props.anyInstanceBadge}
-            fallbackIcon={CornerLeftUpIcon}
+            fallbackIcon={ArrowElbowLeftUpIcon}
             status={null}
           />
           <span className="min-w-0 flex-1">
@@ -824,11 +824,11 @@ export function ThreadRelationshipsPanel(props: {
         ? (node?.thread?.activityRunStatus ?? parentNativeStatus)
         : undefined) ?? threadRelationshipRowStatus(graph, { threadId, edge });
     const RelationshipIcon = isParent
-      ? CornerLeftUpIcon
+      ? ArrowElbowLeftUpIcon
       : isSubagent
-        ? BotIcon
+        ? RobotIcon
         : node?.thread?.lineage.sideChat === true
-          ? MessagesSquareIcon
+          ? ChatsIcon
           : GitForkIcon;
 
     const projectedAgent = isSubagent && !isParent ? subagentsByThreadId.get(threadId) : undefined;
@@ -1061,7 +1061,7 @@ export function ThreadRelationshipsPanel(props: {
               {stoppingId === threadId ? (
                 <Spinner aria-hidden size="xs" />
               ) : (
-                <SquareIcon aria-hidden className="size-3 fill-current" />
+                <SquareIcon aria-hidden weight="fill" className="size-3" />
               )}
             </SharedTooltipTrigger>
           </div>
@@ -1108,7 +1108,7 @@ export function ThreadRelationshipsPanel(props: {
                     label={gt("Show agent graph")}
                     side="left"
                   >
-                    <NetworkIcon aria-hidden className="size-3.5" />
+                    <ShareNetworkIcon aria-hidden className="size-3.5" />
                   </SharedTooltipTrigger>
                 ) : null}
                 {canDetach ? (
@@ -1124,11 +1124,11 @@ export function ThreadRelationshipsPanel(props: {
                         />
                       }
                     >
-                      <MoreHorizontalIcon className="size-3.5" />
+                      <DotsThreeIcon className="size-3.5" />
                     </MenuTrigger>
                     <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
                       <MenuItem onClick={() => void detach()}>
-                        <UnplugIcon className="size-3.5" />
+                        <PlugsIcon className="size-3.5" />
                         <T>Disconnect agent session</T>
                       </MenuItem>
                     </MenuPopup>

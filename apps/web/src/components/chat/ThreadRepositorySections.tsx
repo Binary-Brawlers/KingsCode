@@ -22,12 +22,12 @@ import type {
 } from "@kingscode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  FolderGitIcon,
-  PinOffIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  FolderSimpleIcon,
+  PushPinSlashIcon,
   PlusIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { msg, T, useGT } from "gt-react";
 import { memo, useState } from "react";
 
@@ -92,7 +92,7 @@ const RepositorySection = memo(function RepositorySection(props: {
     }),
   );
   const summary = repositorySectionSummary(status.data);
-  const Chevron = props.expanded ? ChevronDownIcon : ChevronRightIcon;
+  const Chevron = props.expanded ? CaretDownIcon : CaretRightIcon;
   const bodyId = `thread-repository-${props.sectionKey}`;
   const gt = useGT();
 
@@ -159,7 +159,7 @@ const RepositorySection = memo(function RepositorySection(props: {
               tone="muted"
               onClick={() => props.onRemove(props.sectionKey)}
             >
-              <PinOffIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+              <PushPinSlashIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
               <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
                 <T>Remove from this thread</T>
               </span>
@@ -216,7 +216,7 @@ function OtherRepositoryItems(props: {
   }
   return repositories.map((repository) => (
     <MenuItem key={repository.repositoryPath} onClick={() => props.onPick(repository)}>
-      <FolderGitIcon />
+      <FolderSimpleIcon />
       <MenuItemLabel>{repository.name}</MenuItemLabel>
     </MenuItem>
   ));

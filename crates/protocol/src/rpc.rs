@@ -1540,6 +1540,9 @@ pub struct AttachmentCreateAssetUrlParams {
     pub path: Option<String>,
     #[serde(default)]
     #[ts(optional)]
+    pub allow_host_media: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
     pub file_name: Option<String>,
     #[serde(default)]
     #[ts(optional)]
@@ -2805,6 +2808,9 @@ pub struct SystemBackgroundStatus {
     pub locked: bool,
     /// A sleep inhibitor is held because agents are working.
     pub keeping_awake: bool,
+    /// An agent turn is running, so work that would slow it down should wait.
+    #[serde(default)]
+    pub agents_working: bool,
     #[ts(type = "number")]
     pub git_fetch_interval_ms: i64,
     #[ts(type = "number")]

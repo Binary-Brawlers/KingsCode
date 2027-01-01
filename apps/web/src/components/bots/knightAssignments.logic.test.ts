@@ -33,6 +33,8 @@ it("preserves daemon order within active and recent assignments", () => {
 it("matches a draft scope or its saved thread without matching missing thread ids", () => {
   const scoped = { ...assignment("done"), sourceScopeKey: "draft" };
   const saved = { ...assignment("running"), sourceThreadId: "chat" };
+  const hosted = { ...scoped, steps: [{ threadId: "host" } as BotAssignmentStep] };
+  expect(matchAssignmentsForScope([hosted], "new-scope", "host")).toEqual([hosted]);
   const all = [scoped, saved, assignment("queued")];
   expect(matchAssignmentsForScope(all, "draft", "chat")).toEqual([scoped, saved]);
   expect(matchAssignmentsForScope(all, "draft")).toEqual([scoped]);

@@ -1,0 +1,33 @@
+---
+title: OpenCode
+description: Use OpenCode and the model providers you've connected to it.
+icon: Bot
+---
+
+## Set it up
+
+<Steps>
+<Step>
+
+Install OpenCode:
+
+```sh
+curl -fsSL https://opencode.ai/install | bash
+```
+
+</Step>
+<Step>
+
+Connect OpenCode to at least one model provider, following [its documentation](https://opencode.ai/docs).
+
+</Step>
+<Step>
+
+Refresh **Settings → Providers** in KingsCode, then choose one of its models in a new thread.
+
+</Step>
+</Steps>
+
+KingsCode starts OpenCode itself with `opencode acp`. You don't need to run an OpenCode server.
+
+The models you see come from OpenCode. If one is missing, check that it appears in OpenCode in your terminal, then refresh KingsCode.

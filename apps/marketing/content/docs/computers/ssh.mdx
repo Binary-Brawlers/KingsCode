@@ -1,0 +1,48 @@
+---
+title: SSH
+description: Connect to a Linux or macOS machine you already reach over SSH.
+icon: Terminal
+---
+
+The desktop app opens an SSH tunnel, installs KingsCode on the other machine if needed, and connects. You don't open any new ports. This works from the macOS and Linux apps, not from Windows.
+
+## Connect
+
+<Steps>
+<Step>
+
+Check that `ssh your-server` works in a terminal without problems.
+
+</Step>
+<Step>
+
+Open **Settings → Environments → Add environment → SSH**.
+
+</Step>
+<Step>
+
+Enter the same host or alias, user and port that you use in the terminal. If you see a host key you don't recognize, check it before you accept.
+
+</Step>
+</Steps>
+
+Agents run on the server, so install them there and sign in there too.
+
+## Keep it running
+
+KingsCode on the server can stop when you log out. On the active SSH route, choose **Check service & Tailscale**, then **Install service**. Finish running work first, because this restarts it.
+
+On Linux, the service may also need lingering turned on for your user so that it starts at boot. On macOS, it runs while your user is logged in to the desktop.
+
+## Update it
+
+The update button in the sidebar updates your servers and the app together. If the new version doesn't start, the server goes back to the old one. You can also choose **Update to ...** on the SSH route.
+
+## If it doesn't connect
+
+Open **Details** on the environment to see what failed.
+
+- Test the same `ssh` command in a terminal.
+- On the server, run `kingscode doctor`.
+- Check the service with `kingscode service status` and `kingscode service logs`.
+- Choose **Retry now**.

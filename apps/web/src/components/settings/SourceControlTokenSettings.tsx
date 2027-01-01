@@ -5,7 +5,7 @@ import {
   type SettingsSecretValue,
 } from "@kingscode/contracts";
 import { T, useGT, Var } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
+import { ArrowSquareOutIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -118,7 +118,7 @@ export function SourceControlTokenSettings({
               }
             >
               <T>Create a token</T>
-              <ExternalLinkIcon aria-hidden className="size-3" />
+              <ArrowSquareOutIcon aria-hidden className="size-3" />
             </InlineButton>
           ) : null}
         </p>

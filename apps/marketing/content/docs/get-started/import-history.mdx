@@ -1,0 +1,28 @@
+---
+title: Import conversations
+description: Bring in conversations you had with Claude Code or Codex in a terminal.
+icon: Import
+---
+
+KingsCode can read the conversations that the Claude Code and Codex command-line tools save on your computer, and turn them into threads.
+
+## During setup
+
+The welcome screen lists projects where it found conversations. Select the ones you want and choose **Import**. You can see this screen again from **Settings → About → Welcome page**.
+
+## For one project
+
+Open the project's menu in the sidebar and choose **Import CLI sessions**.
+
+## What gets imported
+
+| Tool | Where KingsCode looks |
+| --- | --- |
+| Claude Code | `~/.claude/projects` |
+| Codex | `~/.codex/sessions` |
+
+- Threads that already started in KingsCode are skipped, so you don't get duplicates.
+- Very long command output is shortened.
+- Transcripts larger than 256 MB are skipped. With a very long history, only the most recent files are scanned.
+
+If something is missing, check that the conversation happened on the same computer and under the same user account.

@@ -6,12 +6,14 @@ import type {
   PreviewAnnotationPayload,
   ProjectId,
   ResolvedKeybindingsConfig,
+  ScopedProjectRef,
   ScopedThreadRef,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
 } from "@kingscode/contracts";
 import { scopedThreadKey } from "@kingscode/client-runtime/environment";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
+import { useThreadShellsForProjectRefs } from "../../state/entities";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -40,9 +42,8 @@ const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const BoardPanel = lazy(() =>
   import("../excalidraw/BoardPanel").then((module) => ({ default: module.BoardPanel })),
 );
-import type { BoardStartThreadPayload } from "../excalidraw/BoardPanel";
+import type { BoardPanelProps } from "../excalidraw/BoardPanel";
 import type { BoardLinkThreadOption } from "../excalidraw/BoardLinkPopover";
-import type { SketchAttachHandler } from "../excalidraw/excalidrawSketchBus";
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -69,14 +70,43 @@ interface RightPanelFileProps {
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
-interface RightPanelBoardProps {
-  readonly projectId: ProjectId | null;
-  readonly cwd?: string | undefined;
-  readonly projectThreads?: ReadonlyArray<BoardLinkThreadOption>;
-  readonly onAttachToComposer?: SketchAttachHandler;
-  readonly onStartThreadFromSelection?: (
-    payload: BoardStartThreadPayload,
-  ) => Promise<string | null> | void;
+interface RightPanelBoardProps extends Pick<
+  BoardPanelProps,
+  "cwd" | "onAttachToComposer" | "onStartThreadFromSelection"
+> {
+  readonly projectRef: ScopedProjectRef | null;
+}
+
+function MountedBoardPanel(props: Omit<BoardPanelProps, "projectThreads">) {
+  const gt = useGT();
+  const { environmentId, projectId } = props;
+  const refs = useMemo(() => [{ environmentId, projectId }], [environmentId, projectId]);
+  const threads = useThreadShellsForProjectRefs(refs);
+  const options = useMemo(() => {
+    const result: BoardLinkThreadOption[] = [];
+    for (const thread of threads) {
+      if (
+        thread.archivedAt ||
+        thread.environmentId !== environmentId ||
+        thread.projectId !== projectId
+      ) {
+        continue;
+      }
+      result.push({ id: thread.id, title: thread.title || gt("Untitled thread") });
+      if (result.length === 20) break;
+    }
+    return result;
+  }, [threads, environmentId, projectId, gt]);
+
+  // Streaming timestamps change shells without changing any link options.
+  const [stable, setStable] = useState(options);
+  if (
+    stable.length !== options.length ||
+    options.some(({ id, title }, i) => id !== stable[i]?.id || title !== stable[i]?.title)
+  ) {
+    setStable(options);
+  }
+  return <BoardPanel {...props} projectThreads={stable} />;
 }
 
 export function RightPanelSurfaceContent(props: {
@@ -258,25 +288,21 @@ export function RightPanelSurfaceContent(props: {
           />
         );
       }
+      const { projectRef, ...boardProps } = props.board;
+      const boardEnvironmentId = props.environmentId;
       const boardProjectId =
-        (surface.projectId as ProjectId | undefined) || props.board.projectId || null;
+        (surface.projectId as ProjectId | undefined) || projectRef?.projectId || null;
       if (!boardProjectId) return null;
       return (
         <Suspense fallback={null}>
-          <BoardPanel
+          <MountedBoardPanel
             key={`${scopedThreadKey(threadRef)}:${boardProjectId}:${surface.boardId}`}
-            environmentId={props.environmentId}
+            {...boardProps}
+            environmentId={boardEnvironmentId}
             projectId={boardProjectId}
             threadRef={threadRef}
             boardId={surface.boardId === "new" ? null : surface.boardId}
-            cwd={props.board.cwd ?? props.files.workspaceRoot}
-            {...(props.board.projectThreads ? { projectThreads: props.board.projectThreads } : {})}
-            {...(props.board.onAttachToComposer
-              ? { onAttachToComposer: props.board.onAttachToComposer }
-              : {})}
-            {...(props.board.onStartThreadFromSelection
-              ? { onStartThreadFromSelection: props.board.onStartThreadFromSelection }
-              : {})}
+            cwd={boardProps.cwd ?? props.files.workspaceRoot}
           />
         </Suspense>
       );

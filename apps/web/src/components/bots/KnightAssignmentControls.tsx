@@ -1,6 +1,6 @@
 import type { Bot, BotAssignmentMode } from "@kingscode/protocol";
 import { useGT, useLocale } from "gt-react";
-import { CrownIcon } from "lucide-react";
+import { CrownIcon } from "@phosphor-icons/react";
 import { memo, useMemo } from "react";
 import { cn } from "../../lib/utils";
 import type { InferredLeadKnight } from "../chat/composerBotMentions";

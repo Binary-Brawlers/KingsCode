@@ -1,0 +1,46 @@
+---
+title: Core concepts
+description: The words KingsCode uses, and how the pieces fit together.
+icon: Shapes
+---
+
+## Project
+
+A folder on a computer, usually a Git repository. A project holds its threads and its own settings, such as a default model, environment variables and saved commands.
+
+## Agent and provider
+
+An **agent** is the program that does the work, such as Claude Code or Codex. A **provider** is an agent as you've set it up in KingsCode. You can add the same agent more than once, for example with a work and a personal account.
+
+## Thread
+
+One conversation with an agent about one piece of work. A thread keeps its messages, commands, approvals and changes, and it's still there after a restart. Use a new thread for each unrelated task.
+
+## Turn
+
+Everything the agent does in response to one message. A turn can include many commands and edits. While it runs you can stop it, steer it or [queue your next message](/docs/threads/composer#send-a-message-while-the-agent-works).
+
+## Workspace
+
+Where a thread's files are:
+
+- **The project folder** is your normal checkout. Threads that use it share the same files.
+- **A worktree** is a separate copy on its own Git branch. [Worktrees](/docs/threads/worktrees) let several agents edit at once.
+
+## Permission mode
+
+How much an agent may do before it has to ask you. Each thread has [its own mode](/docs/threads/permissions).
+
+## Environment
+
+A computer that runs KingsCode. Your desktop is one, and you can add servers and other computers. Threads, files and agents belong to the environment they run on. See [Your other computers](/docs/computers).
+
+## Knight, scheduled task and automation
+
+Three ways to start work without typing a message each time. The [automation overview](/docs/automate) explains which to pick.
+
+## What runs where
+
+KingsCode has two parts. A background service called the **daemon** starts agents, runs terminals and stores your threads. The **app** is the window you see. They normally run together on your desktop, but the app can also connect to a daemon on another computer.
+
+Agents connect in one of two ways. KingsCode runs Claude Code directly, and most others through the [Agent Client Protocol](https://agentclientprotocol.com), an open standard. That's why you can add [any agent that supports it](/docs/agents/more-agents#add-any-acp-agent).

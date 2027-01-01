@@ -1,10 +1,10 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  CalendarClockIcon,
-  ChartNoAxesColumnIcon,
-  SettingsIcon,
-} from "lucide-react";
+  CalendarDotsIcon,
+  ChartBarIcon,
+  GearSixIcon,
+} from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -256,7 +256,7 @@ function SidebarScheduledRow() {
             });
           }}
         >
-          <CalendarClockIcon />
+          <CalendarDotsIcon />
           <span className="min-w-0 flex-1 truncate">
             <T context="sidebar link to scheduled messages">Scheduled</T>
           </span>
@@ -337,7 +337,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       ) : (
         <>
           <SidebarUtilityItem
-            icon={<SettingsIcon />}
+            icon={<GearSixIcon />}
             label={gt("Settings")}
             onClick={handleSettingsClick}
           />
@@ -359,7 +359,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           ) : null}
           {KINGSCODE_SUPPORTS.usage ? (
             <SidebarUtilityItem
-              icon={<ChartNoAxesColumnIcon />}
+              icon={<ChartBarIcon />}
               label={gt("Usage")}
               onClick={handleUsageClick}
             />

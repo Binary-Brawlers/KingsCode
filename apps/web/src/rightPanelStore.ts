@@ -4,9 +4,10 @@ import {
   scopeThreadRef,
 } from "@kingscode/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@kingscode/contracts";
+import { Debouncer } from "@tanstack/react-pacer";
 import { msg } from "gt-react";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
@@ -309,7 +310,14 @@ const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
 const singletonSurface = (
   kind: Exclude<
     RightPanelKind,
-    "file" | "preview" | "terminal" | "pull-request" | "issue" | "board" | "thread" | "linked-thread"
+    | "file"
+    | "preview"
+    | "terminal"
+    | "pull-request"
+    | "issue"
+    | "board"
+    | "thread"
+    | "linked-thread"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -793,6 +801,117 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
         )
       : {};
   return { byThreadKey, threadPanelVisibilityByThreadKey };
+}
+
+function projectRightPanelState(state: RightPanelStoreData): RightPanelStoreData {
+  return {
+    byThreadKey: Object.fromEntries(
+      Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
+        isPullRequestsPanelKey(threadKey)
+          ? []
+          : [[threadKey, { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) }]],
+      ),
+    ),
+    threadPanelVisibilityByThreadKey: Object.fromEntries(
+      Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(([threadKey, visibility]) =>
+        visibility.inlineOpen ? [] : [[threadKey, { inlineOpen: false, popoverOpen: false }]],
+      ),
+    ),
+  };
+}
+
+function panelBaseStorage() {
+  try {
+    return resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined);
+  } catch {
+    // Some webviews deny access to the localStorage property itself.
+    return resolveStorage(undefined);
+  }
+}
+
+const baseStorage = panelBaseStorage();
+let lastPanelInput: RightPanelStoreData | undefined;
+// A missing key is null. After an external change, read a new baseline on the next edit.
+let lastPanelText: string | null | undefined;
+
+function readPanelText(name: string) {
+  const raw = baseStorage.getItem(name);
+  return typeof raw === "string" ? raw : null;
+}
+
+const deferredPanelWrite = new Debouncer(
+  (name: string, { state, version }: StorageValue<RightPanelStoreData>) => {
+    try {
+      const text = JSON.stringify({ state: projectRightPanelState(state), version });
+      // A lifecycle flush can run before the other window's storage event arrives.
+      const current = readPanelText(name);
+      if (current !== lastPanelText) {
+        lastPanelText = current;
+        return;
+      }
+      if (text === current) return;
+      baseStorage.setItem(name, text);
+      lastPanelText = text;
+    } catch (error) {
+      lastPanelInput = undefined;
+      console.error("Could not save right panel state", error);
+    }
+  },
+  { wait: 300 },
+);
+
+function invalidatePanelStorage() {
+  deferredPanelWrite.cancel();
+  // Release the cancelled snapshot retained in Pacer's lastArgs.
+  deferredPanelWrite.reset();
+  lastPanelText = undefined;
+}
+
+const rightPanelStorage: PersistStorage<RightPanelStoreData> = {
+  getItem: (name) => {
+    // An explicit rehydrate must also see actions still waiting for the debounce.
+    deferredPanelWrite.flush();
+    lastPanelText = readPanelText(name);
+    return lastPanelText === null ? null : JSON.parse(lastPanelText);
+  },
+  setItem: (name, value) => {
+    const { state } = value;
+    if (
+      lastPanelInput?.byThreadKey === state.byThreadKey &&
+      lastPanelInput.threadPanelVisibilityByThreadKey === state.threadPanelVisibilityByThreadKey
+    )
+      return;
+    // The text this edit replaces. An edit made after another window's write starts from that
+    // write, even while its storage event is still on the way.
+    lastPanelText = readPanelText(name);
+    lastPanelInput = state;
+    deferredPanelWrite.maybeExecute(name, value);
+  },
+  removeItem: (name) => {
+    invalidatePanelStorage();
+    baseStorage.removeItem(name);
+    lastPanelInput = undefined;
+  },
+};
+
+export function flushRightPanelStorePersistence() {
+  deferredPanelWrite.flush();
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (event) => {
+    if (event.storageArea && event.storageArea !== baseStorage) return;
+    if (event.key !== RIGHT_PANEL_STORAGE_KEY && event.key !== null) return;
+    // A pending edit already made on top of this change is the newer one.
+    if (readPanelText(RIGHT_PANEL_STORAGE_KEY) !== lastPanelText) invalidatePanelStorage();
+  });
+  window.addEventListener("pagehide", flushRightPanelStorePersistence);
+  window.addEventListener("beforeunload", flushRightPanelStorePersistence);
+}
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushRightPanelStorePersistence();
+  });
 }
 
 export const useRightPanelStore = create<RightPanelStoreState>()(
@@ -1448,29 +1567,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
     {
       name: RIGHT_PANEL_STORAGE_KEY,
       version: RIGHT_PANEL_STORAGE_VERSION,
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
-      partialize: (state) => ({
-        byThreadKey: Object.fromEntries(
-          Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
-            isPullRequestsPanelKey(threadKey)
-              ? []
-              : [
-                  [
-                    threadKey,
-                    { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
-                  ],
-                ],
-          ),
-        ),
-        threadPanelVisibilityByThreadKey: Object.fromEntries(
-          Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
-            ([threadKey, visibility]) =>
-              visibility.inlineOpen ? [] : [[threadKey, { inlineOpen: false, popoverOpen: false }]],
-          ),
-        ),
+      storage: rightPanelStorage,
+      // Capture just the immutable map references. Projection runs once per burst.
+      partialize: ({ byThreadKey, threadPanelVisibilityByThreadKey }) => ({
+        byThreadKey,
+        threadPanelVisibilityByThreadKey,
       }),
+      onRehydrateStorage: () => (state) => {
+        if (state) lastPanelInput = state;
+      },
       migrate: migratePersistedRightPanelState,
     },
   ),

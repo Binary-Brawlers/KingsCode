@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { docsSource } from "@/lib/docs";
 import { OG_IMAGE_URL, SITE_URL } from "@/lib/seo";
 
 export const dynamic = "force-static";
@@ -20,5 +21,11 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.8,
       images: [OG_IMAGE_URL],
     },
+    ...docsSource.getPages().map(({ url }) => ({
+      url: `${SITE_URL}${url}`,
+      lastModified,
+      changeFrequency: "weekly" as const,
+      priority: 0.6,
+    })),
   ];
 }

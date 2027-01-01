@@ -5,14 +5,14 @@ import type {
 } from "@kingscode/contracts";
 import {
   ArrowRightIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  ChevronUpIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  CaretUpIcon,
   EyeIcon,
   FileIcon,
-  MessageCircleQuestionIcon,
-  MessageSquareIcon,
-} from "lucide-react";
+  ChatCircleDotsIcon,
+  ChatIcon,
+} from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -102,7 +102,7 @@ export function GuideStop({
                   Stop <Var>{index + 1}</Var> of <Var>{stopCount}</Var>
                 </T>
               </span>
-              <ChevronDownIcon aria-hidden className={cn(railOpen && "rotate-180")} />
+              <CaretDownIcon aria-hidden className={cn(railOpen && "rotate-180")} />
             </CollapsibleTrigger>
             <div className="flex items-center gap-1">
               <Button
@@ -112,7 +112,7 @@ export function GuideStop({
                 disabled={index === 0}
                 onClick={() => onStep(-1)}
               >
-                <ChevronUpIcon aria-hidden />
+                <CaretUpIcon aria-hidden />
               </Button>
               <Button
                 size="icon-xs"
@@ -121,7 +121,7 @@ export function GuideStop({
                 disabled={index === stopCount - 1}
                 onClick={() => onStep(1)}
               >
-                <ChevronDownIcon aria-hidden />
+                <CaretDownIcon aria-hidden />
               </Button>
               <span
                 aria-hidden
@@ -192,7 +192,7 @@ export function GuideStop({
                     <li key={file.path} className="border-border/60 not-first:border-t">
                       <Collapsible>
                         <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
-                          <ChevronRightIcon
+                          <CaretRightIcon
                             aria-hidden
                             className="size-3.5 shrink-0 text-muted-foreground group-data-panel-open:rotate-90"
                           />
@@ -261,7 +261,7 @@ export function GuideStop({
                     onClick={() => onAsk(question)}
                     className="flex min-w-0 items-start gap-2 rounded-lg border border-border/60 px-3 py-1.5 text-left text-sm text-foreground outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   >
-                    <MessageCircleQuestionIcon
+                    <ChatCircleDotsIcon
                       aria-hidden
                       className="size-3.5 h-lh shrink-0 text-muted-foreground"
                     />
@@ -274,7 +274,7 @@ export function GuideStop({
               )}
               {onAsk !== null ? (
                 <Button size="sm" variant="ghost-muted" onClick={() => onAsk("")}>
-                  <MessageCircleQuestionIcon aria-hidden />
+                  <ChatCircleDotsIcon aria-hidden />
                   <T>Ask about this stop</T>
                 </Button>
               ) : null}
@@ -294,7 +294,7 @@ export function GuideStop({
             </Button>
           ) : onFinish !== null ? (
             <Button onClick={onFinish}>
-              <MessageSquareIcon aria-hidden />
+              <ChatIcon aria-hidden />
               <T>Finish review</T>
             </Button>
           ) : null}

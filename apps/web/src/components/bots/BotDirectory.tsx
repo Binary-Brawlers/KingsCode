@@ -37,11 +37,12 @@ import {
   useState,
 } from "react";
 import { useGT, useMessages } from "gt-react";
+import { useShallow } from "zustand/react/shallow";
 
 import type { EnvironmentId, ProjectId } from "@kingscode/contracts";
 import { isTauriRuntime } from "../../bridge/tauriNative";
-import { useStableCallback } from "../../hooks/useStableCallback";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import {
@@ -124,7 +125,13 @@ interface BotDirectoryValue extends BotsState {
   readonly setZenMode?: (enabled: boolean) => void;
 }
 
-const BotDirectory = createContext<BotDirectoryValue>({
+type BotCatalogValue = Pick<BotDirectoryValue, keyof BotsState | "environmentId" | "showCompanion">;
+type BotPetControlsValue = Pick<
+  BotDirectoryValue,
+  "petTarget" | "showThreadPet" | "pet" | "showPet" | "pinnedBotIds" | "togglePinAgent"
+>;
+
+const emptyDirectory: BotDirectoryValue = {
   petTarget: null,
   bots: [],
   offline: false,
@@ -138,16 +145,56 @@ const BotDirectory = createContext<BotDirectoryValue>({
   autoFloat: false,
   pinnedBotIds: [],
   zenMode: false,
-});
+};
+const BotDirectory = createContext(emptyDirectory);
+const BotCatalog = createContext<BotCatalogValue>(emptyDirectory);
+const BotPetControls = createContext<BotPetControlsValue>(emptyDirectory);
+
+export function useBotCatalog() {
+  return use(BotCatalog);
+}
+
+export function useBotPetControls() {
+  return use(BotPetControls);
+}
+
+// Either input invalidates the clock sample. A run can finish between minute ticks.
+function resolveBotDirectoryNowMs(
+  _minuteTick: string,
+  _summaries: ReadonlyMap<string, BotSummary>,
+) {
+  return Date.now();
+}
+
+// Keep the live subscriptions below the catalog and pet controls. In particular, a
+// minute tick must not re-decode local storage and recreate the pet actions.
+function LiveBotDirectory({
+  directory,
+  children,
+}: {
+  directory: Omit<
+    BotDirectoryValue,
+    "botAssignments" | "summaries" | "botMessages" | "nowMs" | "voice"
+  >;
+  children: ReactNode;
+}) {
+  const botAssignments = useBotAssignments(30);
+  const botMessages = useBotMessages(40);
+  const summaries = useBotSummaries(directory.bots);
+  const voice = useBotVoice();
+  const nowMs = resolveBotDirectoryNowMs(useNowMinute(), summaries);
+  return (
+    <BotDirectory value={{ ...directory, botAssignments, summaries, botMessages, voice, nowMs }}>
+      {voice.settings.size > 0 && <ReplyListener speak={voice.speak} />}
+      {children}
+    </BotDirectory>
+  );
+}
 
 /** Keep live updates and speech running when navigating away from Agents. */
 export function BotDirectoryProvider({ children }: { readonly children: ReactNode }) {
   const snapshot = useBots();
-  const botMessages = useBotMessages(40);
-  const botAssignments = useBotAssignments(30);
   const environmentId = usePrimaryEnvironmentId();
-  const summaries = useBotSummaries(snapshot.bots);
-  const voice = useBotVoice();
   const [companion, setCompanion] = useState<string | null>();
   const restored = useRef(false);
   const showCompanion = useCallback((id: string | null | undefined) => {
@@ -200,7 +247,7 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
     false,
     Schema.Boolean,
   );
-  const [pinnedBotIds, setPinnedBotIds] = useLocalStorage(
+  const [storedPins, setPinnedBotIds] = useLocalStorage(
     "kingscode:bots:pinnedStage",
     EMPTY_PINS,
     PinnedIdsSchema,
@@ -213,7 +260,9 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   const [zenMode, setZenMode] = useState(false);
   const [hiddenAgentIds, setHiddenAgentIds] = useState<ReadonlySet<string>>(() => new Set());
   const desktop = isTauriRuntime() && typeof BroadcastChannel !== "undefined";
-  const saved = useMemo(() => (desktop ? decodePetTarget(savedPet) : null), [desktop, savedPet]);
+  // Local storage decodes fresh arrays and objects even on unrelated catalog updates.
+  const pinnedBotIds = useShallow((ids: readonly string[]) => ids)(storedPins);
+  const saved = useShallow(decodePetTarget)(desktop ? savedPet : null);
   const missing =
     saved?.kind === "bot" &&
     snapshot.loaded &&
@@ -248,7 +297,7 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
     setSavedPet(next);
     if (!next && pinnedBotIds.length === 0) void invoke("close_bot_pet").catch(() => undefined);
   }
-  function showPet(botId: string | null) {
+  const showPet = useStableCallback((botId: string | null) => {
     if (botId === null) {
       setPinnedBotIds([]);
       setSavedPet(null);
@@ -262,8 +311,8 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
       return next;
     });
     setZenMode(false);
-  }
-  function togglePinAgent(botId: string) {
+  });
+  const togglePinAgent = useStableCallback((botId: string) => {
     if (pinnedBotIds.includes(botId)) {
       setPinnedBotIds(pinnedBotIds.filter((id) => id !== botId));
     } else {
@@ -275,108 +324,78 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
         return next;
       });
     }
-  }
-  function showThreadPet(ref: ScopedThreadRef | null, botId: string | null = null) {
-    selectPet(
-      ref
-        ? { kind: "thread", environmentId: ref.environmentId, threadId: ref.threadId, botId }
-        : null,
-    );
-  }
+  });
+  const showThreadPet = useStableCallback(
+    (ref: ScopedThreadRef | null, botId: string | null = null) => {
+      selectPet(
+        ref
+          ? { kind: "thread", environmentId: ref.environmentId, threadId: ref.threadId, botId }
+          : null,
+      );
+    },
+  );
   const clearMissing = useEffectEvent(() => selectPet(null));
   useEffect(() => {
     if (missing) clearMissing();
   }, [missing]);
-  const minute = useNowMinute();
-  const nowMs = useMemo(() => {
-    void minute;
-    void summaries;
-    return Date.now();
-  }, [minute, summaries]);
-  const showPetStable = useStableCallback(showPet);
-  const showThreadPetStable = useStableCallback(showThreadPet);
-  const togglePinStable = useStableCallback(togglePinAgent);
-  const setAutoFloatStable = useStableCallback(setAutoFloat);
-  const value = useMemo<BotDirectoryValue>(
+  const { bots, loaded, offline, error } = snapshot;
+  const catalog = useMemo(
+    () => ({ bots, loaded, offline, error, environmentId, showCompanion }),
+    [bots, loaded, offline, error, environmentId, showCompanion],
+  );
+  const petControls = useMemo(
     () => ({
-      botAssignments,
-      ...snapshot,
-      environmentId,
-      summaries,
-      botMessages,
-      nowMs,
-      voice,
-      companion,
-      showCompanion,
       pet,
       petTarget,
-      autoFloat,
       pinnedBotIds,
-      zenMode,
-      ...(desktop
-        ? {
-            showPet: showPetStable,
-            showThreadPet: showThreadPetStable,
-            setAutoFloat: setAutoFloatStable,
-            togglePinAgent: togglePinStable,
-            setZenMode,
-          }
-        : {}),
+      ...(desktop ? { showPet, showThreadPet, togglePinAgent } : {}),
     }),
-    [
-      snapshot,
-      botAssignments,
-      environmentId,
-      summaries,
-      botMessages,
-      nowMs,
-      voice,
-      companion,
-      showCompanion,
-      pet,
-      petTarget,
-      autoFloat,
-      pinnedBotIds,
-      zenMode,
-      desktop,
-      showPetStable,
-      showThreadPetStable,
-      setAutoFloatStable,
-      togglePinStable,
-    ],
+    [pet, petTarget, pinnedBotIds, desktop, showPet, showThreadPet, togglePinAgent],
   );
   return (
-    <BotDirectory value={value}>
-      {voice.settings.size > 0 && <ReplyListener speak={voice.speak} />}
-      {companion !== undefined && (
-        <CompanionPublisher
-          key={companion}
-          botId={companion}
-          onClosed={() => showCompanion(undefined)}
-        />
-      )}
-      {desktop && (
-        <StagePublisher
-          target={target}
-          watchedTarget={petTarget?.kind === "thread" ? petTarget : null}
-          autoFloat={autoFloat}
-          pinnedBotIds={pinnedBotIds}
-          hiddenAgentIds={hiddenAgentIds}
-          setHiddenAgentIds={setHiddenAgentIds}
-          stagePositions={stagePositions}
-          setStagePositions={setStagePositions}
-          zenMode={zenMode}
-          setZenMode={setZenMode}
-          onTogglePin={togglePinAgent}
-          onClearWatched={() => selectPet(null)}
-        />
-      )}
-      <PetThreadContext
-        value={pinnedBotIds.length > 0 || petTarget?.kind === "bot" ? setTarget : null}
-      >
-        {children}
-      </PetThreadContext>
-    </BotDirectory>
+    <BotCatalog value={catalog}>
+      <BotPetControls value={petControls}>
+        <LiveBotDirectory
+          directory={{
+            ...catalog,
+            ...petControls,
+            companion,
+            autoFloat,
+            zenMode,
+            ...(desktop ? { setAutoFloat, setZenMode } : {}),
+          }}
+        >
+          {companion !== undefined && (
+            <CompanionPublisher
+              key={companion}
+              botId={companion}
+              onClosed={() => showCompanion(undefined)}
+            />
+          )}
+          {desktop && (
+            <StagePublisher
+              target={target}
+              watchedTarget={petTarget?.kind === "thread" ? petTarget : null}
+              autoFloat={autoFloat}
+              pinnedBotIds={pinnedBotIds}
+              hiddenAgentIds={hiddenAgentIds}
+              setHiddenAgentIds={setHiddenAgentIds}
+              stagePositions={stagePositions}
+              setStagePositions={setStagePositions}
+              zenMode={zenMode}
+              setZenMode={setZenMode}
+              onTogglePin={togglePinAgent}
+              onClearWatched={() => selectPet(null)}
+            />
+          )}
+          <PetThreadContext
+            value={pinnedBotIds.length > 0 || petTarget?.kind === "bot" ? setTarget : null}
+          >
+            {children}
+          </PetThreadContext>
+        </LiveBotDirectory>
+      </BotPetControls>
+    </BotCatalog>
   );
 }
 

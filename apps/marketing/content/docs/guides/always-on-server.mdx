@@ -1,0 +1,75 @@
+---
+title: Control a 24/7 coding server
+description: Run KingsCode on an always-on Linux or macOS machine and reach your agents from your laptop or phone.
+icon: ServerCog
+---
+
+A laptop sleeps when you close the lid. Running KingsCode on a small VPS, home server or always-on Mac lets scheduled tasks, knights and long runs keep going around the clock—while you check in from your desktop or an assistant on your phone.
+
+<Steps>
+<Step>
+
+### Install the headless server
+
+On your Linux or macOS server, install KingsCode and start its background service:
+
+```sh
+curl -fsSL https://kingscode.dev/install.sh | sh
+kingscode start
+```
+
+Install the coding agents you want to use on the server itself (for example Claude Code or Codex) and sign in to them there. See [Headless server](/docs/computers/headless-server) for details.
+
+</Step>
+<Step>
+
+### Link it with KingsCode Connect
+
+On the server, sign in to [KingsCode Connect](/docs/computers/connect):
+
+```sh
+kingscode connect sign-in
+```
+
+Then sign in to the same KingsCode Cloud account on your laptop under **Settings → Environments → KingsCode Connect**. Confirm that the 8-digit codes match and approve the server.
+
+No open firewall ports or port-forwarding rules are needed, and traffic stays end-to-end encrypted.
+
+</Step>
+<Step>
+
+### Move or clone your projects
+
+Either clone repositories directly on the server from **Add project**, or use [Move a project](/docs/computers/move-projects) to copy a local folder—including uncommitted work and `.env` files—straight to the server.
+
+</Step>
+<Step>
+
+### Forward remote dev server ports when needed
+
+When an agent starts a web server on the remote machine, press <kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd>, open **Forwarded ports**, and pick the port. KingsCode tunnels it to `localhost` on your laptop so you can open it in your local browser. See [Port forwarding, load balancing and routing](/docs/computers/networking-and-routing).
+
+</Step>
+<Step>
+
+### Set up phone alerts with ntfy
+
+Open **Settings → Sharing & access → Outbound notifications** with your server selected, and add a private `ntfy.sh` topic URL (or your own ntfy server). Turn on alerts for **Approval requested**, **Input requested**, **Run finished** and **Run failed**.
+
+Now your phone pings whenever an agent on the server needs you. See [Outbound notifications](/docs/computers/notifications).
+
+</Step>
+<Step>
+
+### Optional: check in from Claude, Grok or ChatGPT
+
+Run `kingscode connect assistant` on the server (or use **Settings → Environments → Connect an assistant** from your desktop app) to share chosen projects with an assistant on your phone. You can ask for progress updates or start supervised threads from anywhere. See [Connect an assistant](/docs/computers/assistants).
+
+</Step>
+</Steps>
+
+## Keep it reliable
+
+- Turn on **Continue threads after restarts** in **Settings → Maintenance** so active runs recover after a server update or reboot.
+- Use the sidebar update button to update your connected servers alongside the desktop app.
+- Run `kingscode doctor` on the server if it ever looks offline.

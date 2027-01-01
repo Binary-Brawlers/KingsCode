@@ -1,0 +1,40 @@
+---
+title: Browser preview
+description: Open your app next to the thread, point at problems and let the agent test it.
+icon: Globe
+---
+
+Press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>J</kbd> or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>J</kbd> to open the browser. Local servers started by the thread appear in it, so you can usually select yours instead of typing its address.
+
+## Stop a local server
+
+On macOS and Linux, a thread's details list the servers that its terminals and agent started, under **Servers**. New ones usually appear within a few seconds. Point at one and choose **Stop server**.
+
+This ends the server and the command that started it, such as `npm run dev`. KingsCode refuses when stopping it would also end an agent or a terminal. Stop it in the terminal instead.
+
+If the server runs on another computer, that computer needs KingsCode 0.4.7 or later.
+
+## Show the agent what you mean
+
+Choose **Annotate preview**, then select an element, mark an area or draw on the page. Your note goes into the composer with a screenshot and details about the element.
+
+## Let the agent test
+
+Agents can use the same browser to open pages, click, type and take screenshots. Ask for a specific check:
+
+```text
+Open the signup page at phone width. Submit the empty form, then a valid one.
+Show me a screenshot of each result.
+```
+
+Screenshots appear in the thread. You can watch the agent work, and use the page yourself too.
+
+## Test different sizes and settings
+
+The browser menu lets you change the size, zoom and light or dark mode. It can also clear cookies, clear the cache and open developer tools.
+
+## Sign in to sites
+
+A **profile** keeps its own cookies and sign-ins, so you can test as two different users. Incognito data is cleared when you close the app. You can import cookies from another browser in **Settings → Browser**. On a Mac this may need Full Disk Access, which you can turn off afterwards.
+
+An agent can act as you on any site where the profile is signed in. Use test accounts, and don't import cookies you don't need.

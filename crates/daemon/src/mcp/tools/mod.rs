@@ -85,6 +85,30 @@ impl ToolSpec {
     }
 }
 
+/// The names of all tools, whoever may use them, to recognize their calls in a thread's history.
+pub(crate) fn names() -> Vec<&'static str> {
+    [
+        secrets::specs(),
+        user::specs(),
+        html_render::specs(),
+        board::specs(),
+        preview::specs(),
+        threads::specs(),
+        delegation::specs(),
+        background_tasks::specs(),
+        cloud::specs(),
+        bots::specs(),
+        bot_admin::specs(true),
+        computer::specs(),
+        peers::outbound_specs(true, true),
+        vec![threads::group_spec(), projects::spec()],
+    ]
+    .into_iter()
+    .flatten()
+    .map(|spec| spec.name)
+    .collect()
+}
+
 /// Every tool the calling session may use, for `tools/list`.
 pub async fn list(ctx: &ToolContext) -> Vec<Value> {
     let mut specs: Vec<ToolSpec> = [

@@ -41,6 +41,7 @@ export function Footer({ page = "home" }: { page?: "home" | "cloud" }) {
             <strong>Product</strong>
             <a href="/">Desktop</a>
             <a href="/cloud">Cloud</a>
+            <a href="/docs">Docs</a>
             <a href={STATS_URL}>Stats<ArrowUpRight size={14} aria-hidden="true" /></a>
           </nav>
           <nav aria-label="Features" className="site-footer-tour">

@@ -1,6 +1,6 @@
 import type { ScopedThreadRef, SourceControlProviderKind } from "@kingscode/contracts";
 import { T, useMessages, Var } from "gt-react";
-import { ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowSquareOutIcon, WarningIcon } from "@phosphor-icons/react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
@@ -37,7 +37,7 @@ export function PullRequestDiffUnavailableState({
   return (
     <Empty size="compact" className="min-h-full" role="status">
       <div className="flex size-11 items-center justify-center rounded-full bg-warning-surface text-warning">
-        <TriangleAlertIcon aria-hidden className="size-5" />
+        <WarningIcon aria-hidden className="size-5" />
       </div>
       <EmptyHeader>
         <EmptyTitle>{title}</EmptyTitle>
@@ -57,7 +57,7 @@ export function PullRequestDiffUnavailableState({
             void openLink(url, { event }).catch(console.error);
           }}
         >
-          <ExternalLinkIcon aria-hidden />
+          <ArrowSquareOutIcon aria-hidden />
           <T>
             Open on <Var>{providerName}</Var>
           </T>

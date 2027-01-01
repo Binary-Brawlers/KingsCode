@@ -1,7 +1,7 @@
 import type { PullRequestContextMetadata } from "@kingscode/contracts";
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
 import { useGT, useMessages } from "gt-react";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowRightIcon } from "@phosphor-icons/react";
 
 import { cn } from "~/lib/utils";
 

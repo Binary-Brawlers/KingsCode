@@ -2518,6 +2518,7 @@ dependencies = [
  "kingscode-pty",
  "kingscode-test-fixtures",
  "kingscode-usage",
+ "nix 0.29.0",
  "parking_lot",
  "qrcode",
  "reqwest",

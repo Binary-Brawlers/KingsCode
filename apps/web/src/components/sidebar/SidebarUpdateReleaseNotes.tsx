@@ -1,6 +1,6 @@
 import type { DesktopBridge, DesktopUpdateState } from "@kingscode/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
+import { ArrowSquareOutIcon } from "@phosphor-icons/react";
 
 import {
   getDesktopUpdateReleaseHistoryUrl,
@@ -52,7 +52,7 @@ function ReleaseLink({
       }}
     >
       {children}
-      <ExternalLinkIcon aria-hidden className="size-3 shrink-0" strokeWidth={2} />
+      <ArrowSquareOutIcon aria-hidden className="size-3 shrink-0" />
     </a>
   );
 }

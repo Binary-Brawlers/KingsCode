@@ -1,5 +1,5 @@
 import { KINGSCODE_CHAT_PLAN_TUNNEL_LIMITS } from "@kingscode/contracts/relay";
-import { TriangleAlertIcon } from "lucide-react";
+import { WarningIcon } from "@phosphor-icons/react";
 import { msg, T, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -134,7 +134,7 @@ export function TunnelLimitAlert({
     ) : null;
   return (
     <Alert variant="warning">
-      <TriangleAlertIcon />
+      <WarningIcon />
       <AlertTitle>
         <T>You&apos;re out of tunnels (they cost us money).</T>
       </AlertTitle>

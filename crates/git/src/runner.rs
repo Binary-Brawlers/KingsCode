@@ -447,23 +447,73 @@ pub(crate) async fn wait_for_cancel(cancel: &mut CancelSignal) {
 struct RunControl {
     stderr_observer: Option<StderrObserver>,
     cancel: Option<CancelSignal>,
+    /// The repository's shared Git folder, checked for locks before the command is stopped.
+    git_dir: Option<PathBuf>,
+}
+
+/// Whether a lock on the repository's refs or config exists.
+#[cfg(unix)]
+fn has_repo_lock(git_dir: &Path) -> bool {
+    if git_dir.join("packed-refs.lock").exists() || git_dir.join("config.lock").exists() {
+        return true;
+    }
+    let mut folders = vec![git_dir.join("refs")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "lock") {
+                return true;
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(path);
+            }
+        }
+    }
+    false
+}
+
+/// Pauses a process group at a moment when the repository has no locks. Git makes a lock file
+/// before it notes that it must remove it, so a signal in between leaves the lock behind and
+/// blocks later changes to the repository. Gives up after two seconds, as the lock can be
+/// another command's.
+#[cfg(unix)]
+async fn pause_without_locks(group: nix::unistd::Pid, git_dir: &Path) {
+    use nix::sys::signal::{Signal, killpg};
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while killpg(group, Signal::SIGSTOP).is_ok() {
+        // The signal takes a moment to reach a process that is busy in the kernel.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        if !has_repo_lock(git_dir) || tokio::time::Instant::now() >= deadline {
+            return;
+        }
+        let _ = killpg(group, Signal::SIGCONT);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 /// Stops a `git` started in its own process group, along with everything it started. SIGTERM
 /// first, so Git removes its lock files.
-async fn terminate_git_tree(child: &mut tokio::process::Child) {
+async fn terminate_git_tree(child: &mut tokio::process::Child, git_dir: Option<&Path>) {
     #[cfg(unix)]
     if let Some(pid) = child.id()
         && let Ok(raw) = i32::try_from(pid)
     {
         let group = nix::unistd::Pid::from_raw(raw);
+        if let Some(git_dir) = git_dir {
+            pause_without_locks(group, git_dir).await;
+        }
         let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGTERM);
+        let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGCONT);
         let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
         let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
     }
     #[cfg(windows)]
-    if let Some(pid) = child.id() {
-        kill_windows_process_tree(pid).await;
+    {
+        let _ = git_dir;
+        if let Some(pid) = child.id() {
+            kill_windows_process_tree(pid).await;
+        }
     }
     let _ = child.kill().await;
 }
@@ -689,8 +739,7 @@ impl GitRunner {
         }
     }
 
-    async fn lock_for_repo(&self, cwd: &Path) -> Arc<AsyncMutex<()>> {
-        let key = self.repo_lock_key(cwd).await;
+    fn lock_for_key(&self, key: PathBuf) -> Arc<AsyncMutex<()>> {
         let mut guard = self.repo_locks.lock();
         if let Some(lock) = guard.get(&key).cloned() {
             if guard.len() >= REPO_LOCKS_PRUNE_THRESHOLD {
@@ -712,7 +761,8 @@ impl GitRunner {
     /// rollback). While held, issue commands only via `run_raw_unlocked`: `run` with
     /// `read_only == false` would wait on this same lock and deadlock.
     pub async fn lock_repo(&self, cwd: &Path) -> OwnedMutexGuard<()> {
-        self.lock_for_repo(cwd).await.lock_owned().await
+        let key = self.repo_lock_key(cwd).await;
+        self.lock_for_key(key).lock_owned().await
     }
 
     /// Runs `git` without taking the repository mutex and returns raw bytes plus exit code.
@@ -904,7 +954,7 @@ impl GitRunner {
         stdin_bytes: Option<&[u8]>,
         max_stdout_bytes: usize,
         stop_on_stdout_limit: bool,
-        control: RunControl,
+        mut control: RunControl,
     ) -> Result<GitOutput, GitError> {
         // Git holds progress back for two seconds unless told otherwise.
         let progress_env = [("GIT_PROGRESS_DELAY", OsStr::new("0"))];
@@ -916,7 +966,9 @@ impl GitRunner {
         let repo_lock = if read_only {
             None
         } else {
-            Some(self.lock_for_repo(cwd).await)
+            let key = self.repo_lock_key(cwd).await;
+            control.git_dir = Some(key.clone());
+            Some(self.lock_for_key(key))
         };
         let mut waiting_cancel = control.cancel.clone();
         let _write_guard = match (&repo_lock, waiting_cancel.as_mut()) {
@@ -1003,6 +1055,7 @@ impl GitRunner {
         let RunControl {
             stderr_observer,
             mut cancel,
+            git_dir,
         } = control;
         let mut cmd = Command::new("git");
         hide_console_window(&mut cmd);
@@ -1096,8 +1149,7 @@ impl GitRunner {
                     status = child.wait() => status,
                     () = wait_for_cancel(cancel) => {
                         was_cancelled = true;
-                        terminate_git_tree(&mut child).await;
-                        child.wait().await
+                        Ok(std::process::ExitStatus::default())
                     }
                 }
             } else if stop_on_stdout_limit {
@@ -1120,6 +1172,8 @@ impl GitRunner {
         })
         .await;
         if was_cancelled {
+            // Outside the timeout above, which could otherwise expire and leave Git paused.
+            terminate_git_tree(&mut child, git_dir.as_deref()).await;
             return Err(GitError::Cancelled);
         }
         let status = match wait_res {
@@ -1127,7 +1181,7 @@ impl GitRunner {
             Ok(Err(err)) => return Err(GitError::Io(format!("wait git: {err}"))),
             Err(_) => {
                 if cancel.is_some() {
-                    terminate_git_tree(&mut child).await;
+                    terminate_git_tree(&mut child, git_dir.as_deref()).await;
                 }
                 #[cfg(windows)]
                 if let Some(pid) = child.id() {
@@ -1183,8 +1237,8 @@ impl GitRunner {
             MAX_GIT_OUTPUT_BYTES,
             false,
             RunControl {
-                stderr_observer: None,
                 cancel,
+                ..RunControl::default()
             },
         )
         .await
@@ -1214,6 +1268,7 @@ impl GitRunner {
                 RunControl {
                     stderr_observer: Some(checkout_percent_observer(on_percent)),
                     cancel,
+                    ..RunControl::default()
                 },
             )
             .await
@@ -1520,6 +1575,40 @@ mod tests {
                 Err(err) => Poll::Ready(Err(err)),
             }
         }
+    }
+
+    /// Stands in for a Git that is told to stop just after it made a lock.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_git_waits_until_it_holds_no_lock() {
+        let dir = match tempfile::tempdir() {
+            Ok(dir) => dir,
+            Err(err) => panic!("create folder: {err}"),
+        };
+        let lock = dir.path().join("packed-refs.lock");
+        let spawned = Command::new("sh")
+            .args([
+                "-c",
+                "touch packed-refs.lock; sleep 0.3; rm packed-refs.lock; sleep 60",
+            ])
+            .current_dir(dir.path())
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(err) => panic!("start command: {err}"),
+        };
+        for _ in 0..500 {
+            if lock.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(lock.exists());
+
+        terminate_git_tree(&mut child, Some(dir.path())).await;
+        assert!(!lock.exists());
     }
 
     #[tokio::test]

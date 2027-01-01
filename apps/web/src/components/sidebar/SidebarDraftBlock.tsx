@@ -5,7 +5,7 @@ import { assistantCitationsToPlainText } from "@kingscode/shared/assistantCitati
 import { replaceComposerContextReferences } from "@kingscode/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@kingscode/shared/composerInlineTokens";
 import { T, useGT, useMessages } from "gt-react";
-import { SquarePenIcon, XIcon } from "lucide-react";
+import { NotePencilIcon, XIcon } from "@phosphor-icons/react";
 import {
   memo,
   useState,
@@ -166,7 +166,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
       >
         <div className="relative z-10 h-[4.875rem] px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)">
           <div className="flex h-5 min-w-0 items-center gap-1.5">
-            <SquarePenIcon aria-hidden className={draftPenClassName} />
+            <NotePencilIcon aria-hidden className={draftPenClassName} />
             {props.project ? (
               <ProjectFavicon project={props.project} className="size-4 shrink-0" />
             ) : null}

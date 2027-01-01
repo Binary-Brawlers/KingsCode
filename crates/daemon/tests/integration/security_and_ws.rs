@@ -503,6 +503,49 @@ async fn ws_rpc(
     }
 }
 
+async fn ws_rpc_err(
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    req_id: &str,
+    method: &str,
+    params: Value,
+    buffered_events: &mut Vec<(i64, DurableEvent)>,
+) -> (String, String) {
+    let frame = ClientFrame::Req {
+        id: req_id.to_string(),
+        method: method.to_string(),
+        params,
+    };
+    let raw = ok_or_panic(serde_json::to_string(&frame), "serialize req");
+    ok_or_panic(ws.send(WsMessage::Text(raw.into())).await, "send req");
+
+    loop {
+        let msg = ok_or_panic(some_or_panic(ws.next().await, "ws next"), "ws msg");
+        let WsMessage::Text(txt) = msg else {
+            continue;
+        };
+        let parsed: ServerFrame = ok_or_panic(serde_json::from_str(&txt), "parse frame");
+        match parsed {
+            ServerFrame::Res {
+                id,
+                ok,
+                result,
+                error,
+            } if id == req_id => {
+                if ok {
+                    panic!("expected RPC {method} error, got success: {result:?}");
+                }
+                let err = some_or_panic(error, "rpc error payload");
+                return (err.code, err.message);
+            }
+            ServerFrame::Event { seq, event, .. } => buffered_events.push((seq, *event)),
+            ServerFrame::Delta { .. } | ServerFrame::Res { .. } => continue,
+            other => panic!("unexpected server frame: {other:?}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn ws_auth_timeout_and_full_e2e_turn_approval_reconnect() {
     let (_data_dir, proj_dir, handle) = start_test_daemon(200).await;
@@ -1095,6 +1138,81 @@ async fn workspace_git_worktree_and_asset_file_rpcs_work_end_to_end() {
     assert_eq!(asset_res.status(), StatusCode::OK);
     let readme_bytes = ok_or_panic(to_bytes(asset_res.into_body(), 1024).await, "readme body");
     assert_eq!(readme_bytes.as_ref(), b"# KingsCode\n");
+
+    // Host media asset outside workspace: rejected without allowHostMedia, served with it,
+    // and non-previewable host files are rejected even with allowHostMedia.
+    let outside_dir = ok_or_panic(tempfile::tempdir(), "outside media dir");
+    let host_png = outside_dir.path().join("01-services-list.png");
+    let host_png_bytes = b"\x89PNG\r\n\x1a\nhost-preview";
+    ok_or_panic(std::fs::write(&host_png, host_png_bytes), "write host png");
+    let host_txt = outside_dir.path().join("secret.txt");
+    ok_or_panic(std::fs::write(&host_txt, "secret"), "write host txt");
+
+    let (outside_code, _) = ws_rpc_err(
+        &mut ws,
+        "git-4a",
+        "attachment.create_asset_url",
+        json!({ "cwd": cwd, "path": host_png.to_string_lossy().into_owned() }),
+        &mut events,
+    )
+    .await;
+    assert_eq!(outside_code, "outside_root");
+
+    let (unsupported_code, _) = ws_rpc_err(
+        &mut ws,
+        "git-4b",
+        "attachment.create_asset_url",
+        json!({
+            "cwd": cwd,
+            "path": host_txt.to_string_lossy().into_owned(),
+            "allowHostMedia": true,
+        }),
+        &mut events,
+    )
+    .await;
+    assert_eq!(unsupported_code, "invalid_params");
+
+    let host_asset = ws_rpc(
+        &mut ws,
+        "git-4c",
+        "attachment.create_asset_url",
+        json!({
+            "cwd": cwd,
+            "path": host_png.to_string_lossy().into_owned(),
+            "allowHostMedia": true,
+        }),
+        &mut events,
+    )
+    .await;
+    let host_asset_url = some_or_panic(
+        host_asset.get("relativeUrl").and_then(Value::as_str),
+        "host asset url",
+    );
+    let host_asset_res = ok_or_panic(
+        app.clone()
+            .oneshot(ok_or_panic(
+                Request::builder()
+                    .uri(host_asset_url)
+                    .header(header::HOST, &expected_host)
+                    .body(Body::empty()),
+                "host asset req",
+            ))
+            .await,
+        "host asset get",
+    );
+    assert_eq!(host_asset_res.status(), StatusCode::OK);
+    assert_eq!(
+        host_asset_res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/png")
+    );
+    let served_png = ok_or_panic(
+        to_bytes(host_asset_res.into_body(), 1024).await,
+        "host png body",
+    );
+    assert_eq!(served_png.as_ref(), host_png_bytes);
 
     // Git status & diff preview show untracked notes/hello.txt.
     let st = ws_rpc(
@@ -1750,6 +1868,195 @@ async fn cancelling_worktree_setup_during_checkout_undoes_it() {
     assert_eq!(git(&["branch", "--format=%(refname:short)"]), "main\n");
     assert_eq!(git(&["worktree", "list"]).lines().count(), 1);
     assert!(state.store.get_thread(thread_id).await.is_err());
+
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn websocket_supports_frame_parts_and_gzip_encoding_opt_ins() {
+    use std::io::Read;
+
+    let (_data_dir, proj_dir, handle) = start_test_daemon(5_000).await;
+    let state = handle.state().clone();
+
+    let project = ok_or_panic(
+        state
+            .store
+            .add_project(kingscode_protocol::ProjectAddParams {
+                id: None,
+                root_path: proj_dir.path().to_string_lossy().into_owned(),
+                name: Some("CompressTest".to_string()),
+                setup_script: None,
+            })
+            .await,
+        "add project",
+    );
+    let thread_params: kingscode_protocol::ThreadCreateParams = ok_or_panic(
+        serde_json::from_value(json!({
+            "id": "ws-large-thread",
+            "projectId": project.id,
+            "title": "Large WS payload thread",
+        })),
+        "thread params",
+    );
+    let thread = ok_or_panic(
+        state.store.create_thread(thread_params, "opencode").await,
+        "create thread",
+    );
+    let turn = ok_or_panic(
+        state.store.create_turn(&thread.id, None).await,
+        "create turn",
+    );
+    // Append three 24 KiB events (each below the 64 KiB blob spill threshold) so `thread.subscribe`
+    // produces > 72 KiB of JSON — large enough to trigger both 48 KiB chunking and gzip.
+    for idx in 0..3 {
+        let output = format!("chunk-{idx}-{}", "x".repeat(24 * 1024));
+        ok_or_panic(
+            state
+                .store
+                .append_durable_event(
+                    &thread.id,
+                    Some(&turn.id),
+                    DurableEvent::ToolCallFinished {
+                        thread_id: thread.id.clone(),
+                        turn_id: turn.id.clone(),
+                        call_id: format!("call-{idx}"),
+                        status: "completed".to_string(),
+                        output: Some(output),
+                        raw_output: None,
+                        images: Vec::new(),
+                    },
+                )
+                .await,
+            "append tool_call_finished",
+        );
+    }
+
+    // 1. `frameParts=1` only -> split `\u001e`-prefixed text frames that reassemble to valid JSON.
+    let parts_url = format!("ws://{}/ws?frameParts=1", state.expected_host);
+    let mut parts_req = ok_or_panic(parts_url.into_client_request(), "parts ws req");
+    parts_req.headers_mut().insert(
+        header::ORIGIN,
+        ok_or_panic("tauri://localhost".parse(), "origin"),
+    );
+    let (mut parts_ws, _) = ok_or_panic(
+        tokio_tungstenite::connect_async(parts_req).await,
+        "connect parts ws",
+    );
+    let auth_text = ok_or_panic(
+        serde_json::to_string(&ClientFrame::Auth {
+            token: state.token.as_str().to_string(),
+        }),
+        "serialize auth",
+    );
+    ok_or_panic(
+        parts_ws
+            .send(WsMessage::Text(auth_text.clone().into()))
+            .await,
+        "send auth",
+    );
+    let auth_reply = ok_or_panic(
+        some_or_panic(parts_ws.next().await, "auth_ok"),
+        "read auth_ok",
+    );
+    assert!(matches!(auth_reply, WsMessage::Text(_)));
+
+    let sub_req = ok_or_panic(
+        serde_json::to_string(&ClientFrame::Req {
+            id: "sub-parts".to_string(),
+            method: "thread.subscribe".to_string(),
+            params: json!({ "threadId": thread.id, "afterSeq": 0 }),
+        }),
+        "serialize sub",
+    );
+    ok_or_panic(
+        parts_ws.send(WsMessage::Text(sub_req.clone().into())).await,
+        "send sub",
+    );
+
+    let mut collected = String::new();
+    let mut part_count = 0usize;
+    loop {
+        let next = ok_or_panic(
+            tokio::time::timeout(Duration::from_secs(5), parts_ws.next()).await,
+            "recv text part",
+        );
+        let WsMessage::Text(chunk) = ok_or_panic(some_or_panic(next, "part msg"), "ws err") else {
+            continue;
+        };
+        part_count += 1;
+        if let Some(stripped) = chunk.strip_prefix('\u{001e}') {
+            collected.push_str(stripped);
+        } else {
+            collected.push_str(&chunk);
+            break;
+        }
+    }
+    assert!(part_count >= 2, "expected >1 text parts, got {part_count}");
+    let parsed_parts: ServerFrame =
+        ok_or_panic(serde_json::from_str(&collected), "parse reassembled");
+    assert!(matches!(
+        parsed_parts,
+        ServerFrame::Res { ref id, ok: true, .. } if id == "sub-parts"
+    ));
+
+    // 2. `frameParts=1&frameEncoding=gzip` -> binary gzip frame(s) decompressing to exact JSON.
+    let gzip_url = format!(
+        "ws://{}/ws?frameParts=1&frameEncoding=gzip",
+        state.expected_host
+    );
+    let mut gzip_req = ok_or_panic(gzip_url.into_client_request(), "gzip ws req");
+    gzip_req.headers_mut().insert(
+        header::ORIGIN,
+        ok_or_panic("tauri://localhost".parse(), "origin"),
+    );
+    let (mut gzip_ws, _) = ok_or_panic(
+        tokio_tungstenite::connect_async(gzip_req).await,
+        "connect gzip ws",
+    );
+    ok_or_panic(
+        gzip_ws.send(WsMessage::Text(auth_text.into())).await,
+        "send gzip auth",
+    );
+    let _ = ok_or_panic(
+        some_or_panic(gzip_ws.next().await, "gzip auth_ok"),
+        "read gzip auth_ok",
+    );
+    ok_or_panic(
+        gzip_ws.send(WsMessage::Text(sub_req.into())).await,
+        "send gzip sub",
+    );
+
+    let mut gzip_bytes = Vec::new();
+    loop {
+        let next = ok_or_panic(
+            tokio::time::timeout(Duration::from_secs(5), gzip_ws.next()).await,
+            "recv gzip frame",
+        );
+        let WsMessage::Binary(bytes) = ok_or_panic(some_or_panic(next, "gzip msg"), "ws err")
+        else {
+            continue;
+        };
+        let tag = bytes.first().copied();
+        if let Some(chunk) = bytes.get(1..) {
+            gzip_bytes.extend_from_slice(chunk);
+        }
+        if tag == Some(2) {
+            break;
+        }
+        assert_eq!(tag, Some(3));
+    }
+    assert!(
+        gzip_bytes.len() < collected.len() / 5,
+        "expected strong gzip compression: {} vs {}",
+        gzip_bytes.len(),
+        collected.len()
+    );
+    let mut decoder = flate2::read::GzDecoder::new(gzip_bytes.as_slice());
+    let mut gunzipped = String::new();
+    ok_or_panic(decoder.read_to_string(&mut gunzipped), "gunzip");
+    let parsed_gzip: ServerFrame = ok_or_panic(serde_json::from_str(&gunzipped), "parse gunzipped");
+    assert_eq!(parsed_gzip, parsed_parts);
 
     handle.shutdown().await;
 }

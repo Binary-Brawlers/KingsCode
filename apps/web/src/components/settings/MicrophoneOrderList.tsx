@@ -10,7 +10,7 @@ import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifi
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { T, useGT } from "gt-react";
-import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, DotsSixVerticalIcon, XIcon } from "@phosphor-icons/react";
 
 import { cn } from "~/lib/utils";
 import { type BrowserMicrophone, updateMicrophoneOrder } from "../../speech/browserMicrophones";
@@ -135,7 +135,7 @@ function MicrophoneRow(props: {
         aria-hidden
         className="hidden size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/70 hover:text-foreground active:cursor-grabbing @min-[32rem]/settings-row:flex"
       >
-        <GripVerticalIcon className="size-3.5" />
+        <DotsSixVerticalIcon className="size-3.5" />
       </span>
       <span className="flex items-center gap-0.5">
         <Button

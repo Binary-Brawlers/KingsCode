@@ -31,19 +31,20 @@ struct EnvState {
     health: EnvHealth,
 }
 
-type InFlightRefresh = Option<(u64, watch::Receiver<Option<EnvHealth>>)>;
-
 /// Manages cached and live-refreshed login-shell environment variables and CLI probes.
 pub struct EnvResolver {
     data_dir: PathBuf,
     acp_agents: RwLock<Vec<AcpAgentConfig>>,
     acp_agents_generation: AtomicU64,
-    in_flight_refresh: Mutex<InFlightRefresh>,
+    in_flight_refresh: InFlightRefresh,
     state: RwLock<EnvState>,
 }
 
+/// The refresh that runs now, for the agent settings of that generation.
+type InFlightRefresh = Mutex<Option<(u64, watch::Receiver<Option<EnvHealth>>)>>;
+
 struct InFlightRefreshGuard<'a> {
-    slot: &'a Mutex<InFlightRefresh>,
+    slot: &'a InFlightRefresh,
     generation: u64,
 }
 

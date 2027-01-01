@@ -3,7 +3,8 @@ import { EnvironmentId, ThreadId, type RunId } from "@kingscode/contracts";
 import { Stack, useIsFocused, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { HeaderAction } from "./HeaderAction.tsx";
-import { SymbolView, type SymbolName } from "./SymbolView.tsx";
+import { nativeToolbarIcon, type NativeToolbarIconName } from "./nativeToolbarIcons.ts";
+import { SymbolView } from "./SymbolView.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -244,7 +245,7 @@ function ThreadDetail({
   }
 
   const title = headerMetadata?.title ?? "Thread";
-  const tools: { id: string; title: string; icon: SymbolName; open: () => void }[] = [
+  const tools: { id: string; title: string; icon: NativeToolbarIconName; open: () => void }[] = [
     {
       id: "terminal",
       title: "Terminal",
@@ -324,11 +325,16 @@ function ThreadDetail({
                 />
               ) : (
                 <Stack.Toolbar placement="right">
-                  <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="Thread tools">
+                  <Stack.Toolbar.Menu
+                    icon={nativeToolbarIcon("ellipsis")}
+                    iconRenderingMode="template"
+                    accessibilityLabel="Thread tools"
+                  >
                     {tools.map((tool) => (
                       <Stack.Toolbar.MenuAction
                         key={tool.id}
-                        icon={tool.icon}
+                        icon={nativeToolbarIcon(tool.icon)}
+                        iconRenderingMode="template"
                         disabled={!actionSession}
                         onPress={tool.open}
                       >

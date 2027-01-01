@@ -31,12 +31,12 @@ import { Link, useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
   CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
+  CaretDownIcon,
+  CaretRightIcon,
   PlusIcon,
-  SmartphoneIcon,
+  DeviceMobileIcon,
   TerminalIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
@@ -692,7 +692,7 @@ function AgentsSection({
             {found.length > 0 ? gt("Add more agents") : gt("Set up an agent")}
           </span>
           {showMore ? null : <AgentLogoStack providers={available} acp={acpAllowed} />}
-          <ChevronDownIcon className="ml-auto size-4 text-muted-foreground group-data-panel-open:rotate-180" />
+          <CaretDownIcon className="ml-auto size-4 text-muted-foreground group-data-panel-open:rotate-180" />
         </CollapsibleTrigger>
         <CollapsiblePanel>
           <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
@@ -912,7 +912,7 @@ function ProjectsSection({
               : gt("{count, plural, one {Review all {count}} other {Review all {count}}}", {
                   count: candidates.length,
                 })}
-            <ChevronDownIcon className={cn("size-3.5", reviewing && "rotate-180")} />
+            <CaretDownIcon className={cn("size-3.5", reviewing && "rotate-180")} />
           </Button>
         ) : null}
       </div>
@@ -988,14 +988,14 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
       <Collapsible open={open} onOpenChange={setOpen}>
         <div className="flex min-h-10 items-center gap-3 py-1">
           <RowIcon>
-            <SmartphoneIcon className="size-4" />
+            <DeviceMobileIcon className="size-4" />
           </RowIcon>
           <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
             <T>Use KingsCode on your phone</T>
           </span>
           <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
             {open ? gt("Hide") : gt("Set up")}
-            <ChevronDownIcon className={cn("size-3.5", open && "rotate-180")} />
+            <CaretDownIcon className={cn("size-3.5", open && "rotate-180")} />
           </CollapsibleTrigger>
         </div>
         <CollapsiblePanel>
@@ -1798,7 +1798,7 @@ function ImportCandidateList({
               }
             />
             <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-1.5 text-left">
-              <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
+              <CaretRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
               <span className="truncate text-sm text-muted-foreground">
                 <T>Other folders</T>
               </span>
@@ -1860,7 +1860,7 @@ function ImportRepositoryGroup({
           onCheckedChange={(checked) => onToggle(keys, checked === true)}
         />
         <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-1.5 text-left">
-          <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
+          <CaretRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
           <span className="truncate text-sm font-medium">{group.label}</span>
           <ImportRowMeta
             sources={[...new Set(group.candidates.flatMap((c) => c.sources))]}

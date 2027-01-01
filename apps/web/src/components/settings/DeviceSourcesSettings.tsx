@@ -17,7 +17,7 @@ import {
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
 } from "@kingscode/contracts";
-import { ChevronDownIcon, MoreVertical, PlusIcon } from "lucide-react";
+import { CaretDownIcon, DotsThreeVerticalIcon, PlusIcon } from "@phosphor-icons/react";
 
 import { cn, randomUUID } from "../../lib/utils";
 import { deviceEnvironment } from "../../state/device";
@@ -377,7 +377,7 @@ export function DeviceSourcesSettings(props: {
             />
           }
         >
-          <MoreVertical />
+          <DotsThreeVerticalIcon />
         </MenuTrigger>
         <MenuPopup align="end">
           {extra}
@@ -570,7 +570,7 @@ export function DeviceSourcesSettings(props: {
         render={<Button size="sm" variant="outline" disabled={disabled || editing !== null} />}
       >
         <PlusIcon className="size-3.5" /> <T>Add source</T>
-        <ChevronDownIcon className="size-3.5" />
+        <CaretDownIcon className="size-3.5" />
       </MenuTrigger>
       <MenuPopup align="end">
         <MenuItem

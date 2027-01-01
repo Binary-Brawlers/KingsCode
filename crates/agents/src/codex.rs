@@ -1462,6 +1462,17 @@ impl CodexActor {
         self.send_pending_prompt().await;
     }
 
+    /// The pre-turn checkpoint is over, so the prompt it held back may go out.
+    async fn finish_pre_checkpoint(&mut self, sha: Option<String>) {
+        self.pending_pre_checkpoint = None;
+        if let Some(turn) = self.turn.as_mut() {
+            turn.pre_commit_sha = sha;
+        }
+        if self.thread_ready {
+            self.send_pending_prompt().await;
+        }
+    }
+
     async fn send_pending_prompt(&mut self) {
         if self.pending_pre_checkpoint.is_some() {
             return;
@@ -2711,6 +2722,13 @@ impl CodexActor {
                 None
             }
             SessionCommand::Interrupt => {
+                // A checkpoint that just ended has released the prompt; a steering message
+                // counts on the agent having read it before it is interrupted.
+                if let Some(rx) = self.pending_pre_checkpoint.as_mut()
+                    && let Ok(sha) = rx.try_recv()
+                {
+                    self.finish_pre_checkpoint(sha).await;
+                }
                 self.cancel_pending_requests().await;
                 self.request_interrupt().await;
                 None
@@ -2918,15 +2936,7 @@ impl CodexActor {
                         None => std::future::pending().await,
                     }
                 }, if has_pending_pre_checkpoint => {
-                    self.pending_pre_checkpoint = None;
-                    if let Ok(sha) = pre_res
-                        && let Some(turn) = self.turn.as_mut()
-                    {
-                        turn.pre_commit_sha = sha;
-                    }
-                    if self.thread_ready {
-                        self.send_pending_prompt().await;
-                    }
+                    self.finish_pre_checkpoint(pre_res.ok().flatten()).await;
                 }
             }
         }

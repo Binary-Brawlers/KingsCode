@@ -5,7 +5,7 @@ import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { getActiveLocale, type MessageResolver } from "~/i18n/messages";
-import { CalendarClockIcon, PencilIcon, PlayIcon, Settings2Icon } from "lucide-react";
+import { CalendarDotsIcon, PencilSimpleIcon, PlayIcon, FadersHorizontalIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import {
   AuthOrchestrationOperateScope,
@@ -174,7 +174,7 @@ export function ThreadAutomationsPanel(props: {
                 })
               }
             >
-              <Settings2Icon className="size-3.5" />
+              <FadersHorizontalIcon className="size-3.5" />
             </ThreadDetailsControl>
           }
           label={
@@ -195,7 +195,7 @@ export function ThreadAutomationsPanel(props: {
             )}
           >
             <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
-              <CalendarClockIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+              <CalendarDotsIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
               <span
                 className={cn(
                   "absolute -right-1 -top-1 size-1.5 rounded-full",
@@ -237,7 +237,7 @@ export function ThreadAutomationsPanel(props: {
                     })
                   }
                 >
-                  <PencilIcon className="size-3.5" />
+                  <PencilSimpleIcon className="size-3.5" />
                 </ThreadDetailsControl>
               }
               label={

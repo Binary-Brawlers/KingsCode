@@ -2,19 +2,19 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { m, type MessageResolver } from "../i18n/messages";
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
-import { scopeThreadRef } from "@kingscode/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@kingscode/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@kingscode/client-runtime/state/shell";
 import {
-  useProjects,
+  useProject,
   useQuietThreadShell,
   useServerConfigs,
   useThreadShells,
 } from "~/state/entities";
 import {
-  threadPullRequestKeysEqual,
+  threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "@kingscode/client-runtime/thread-pull-requests";
 import type {
@@ -26,6 +26,8 @@ import type {
   PullRequestState,
   ResolvedKeybindingsConfig,
   ThreadId,
+  ThreadPullRequestKey,
+  ThreadPullRequestLink,
 } from "@kingscode/contracts";
 import { getTerminalLabel } from "@kingscode/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@kingscode/client-runtime/state/subagent-display";
@@ -41,33 +43,37 @@ import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dn
 import { horizontalListSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  Bot,
-  CircleDotIcon,
-  LayoutDashboard,
-  Smartphone,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  FileDiff,
-  Files,
-  Globe2,
-  MessagesSquare,
-  Plus,
-  TerminalSquare,
-  Volume2Icon,
-  VolumeOffIcon,
-} from "lucide-react";
+  RobotIcon,
+  RecordIcon,
+  SquaresFourIcon,
+  DeviceMobileIcon,
+  CaretDownIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
+  GitDiffIcon,
+  FilesIcon,
+  GlobeHemisphereWestIcon,
+  ChatsIcon,
+  PlusIcon,
+  TerminalWindowIcon,
+  SpeakerHighIcon,
+  SpeakerSlashIcon,
+} from "@phosphor-icons/react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type ReactNode,
+  createContext,
+  use,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
 } from "react";
 
+import { useShallow } from "zustand/react/shallow";
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
@@ -382,7 +388,7 @@ function RightPanelEmptyState(props: {
   const actions = [
     {
       label: msg("Browser"),
-      icon: Globe2,
+      icon: GlobeHemisphereWestIcon,
       shortcut: "B",
       available: props.browserAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
@@ -390,7 +396,7 @@ function RightPanelEmptyState(props: {
     },
     {
       label: msg("Terminal"),
-      icon: TerminalSquare,
+      icon: TerminalWindowIcon,
       shortcut: "T",
       available: props.terminalAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.terminal),
@@ -398,7 +404,7 @@ function RightPanelEmptyState(props: {
     },
     {
       label: msg("Files"),
-      icon: Files,
+      icon: FilesIcon,
       shortcut: "F",
       available: props.filesAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
@@ -408,7 +414,7 @@ function RightPanelEmptyState(props: {
       ? [
           {
             label: msg("Board"),
-            icon: LayoutDashboard,
+            icon: SquaresFourIcon,
             shortcut: "W",
             available: props.boardAvailable !== false,
             disabledReason: messages(msg("Open a project to use Excalidraw boards.")),
@@ -418,7 +424,7 @@ function RightPanelEmptyState(props: {
       : []),
     {
       label: msg("Diff"),
-      icon: FileDiff,
+      icon: GitDiffIcon,
       shortcut: "D",
       available: props.diffAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.diff),
@@ -443,7 +449,7 @@ function RightPanelEmptyState(props: {
     {
       label: msg("Device"),
       description: msg("Watch an iOS Simulator or Android Emulator."),
-      icon: Smartphone,
+      icon: DeviceMobileIcon,
       shortcut: "M",
       available: props.deviceAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
@@ -454,7 +460,7 @@ function RightPanelEmptyState(props: {
           {
             label: msg("Side chat"),
             description: msg("Ask a side question while this thread keeps working."),
-            icon: MessagesSquare,
+            icon: ChatsIcon,
             shortcut: "S",
             available: props.sideChatAvailable && !props.sideChatDisabledReason,
             disabledReason:
@@ -586,7 +592,7 @@ function RightPanelEmptyState(props: {
                         />
                       }
                     >
-                      <ChevronDown className="size-3.5" />
+                      <CaretDownIcon className="size-3.5" />
                     </MenuTrigger>
                     <MenuPopup align="end" side="bottom" sideOffset={6} className="max-w-56">
                       {props.browserProfiles.map((profile) => (
@@ -682,7 +688,7 @@ function PreviewFavicon({ capturedUrl, url }: { capturedUrl: string | null; url:
   return (
     <FaviconImage
       sources={[capturedUrl, publicProviderUrl]}
-      fallback={<Globe2 className="size-3 shrink-0" />}
+      fallback={<GlobeHemisphereWestIcon className="size-3 shrink-0" />}
       className="size-3 shrink-0 rounded-sm object-contain"
     />
   );
@@ -728,9 +734,9 @@ function SurfaceIcon({
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
-      return <FileDiff className="size-3 shrink-0" />;
+      return <GitDiffIcon className="size-3 shrink-0" />;
     case "files":
-      return <Files className="size-3 shrink-0" />;
+      return <FilesIcon className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
@@ -741,7 +747,7 @@ function SurfaceIcon({
         />
       );
     case "terminal":
-      return <TerminalSquare className="size-3 shrink-0" />;
+      return <TerminalWindowIcon className="size-3 shrink-0" />;
     case "pull-request":
       return (
         <PullRequestSurfaceIcon
@@ -755,18 +761,18 @@ function SurfaceIcon({
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "board":
-      return <LayoutDashboard className="size-3 shrink-0" />;
+      return <SquaresFourIcon className="size-3 shrink-0" />;
     case "thread":
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":
-      return <MessagesSquare className="size-3 shrink-0" />;
+      return <ChatsIcon className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
       ) : surface.target?.platform === "android" ? (
         <AndroidIcon className="size-3 shrink-0" />
       ) : (
-        <Smartphone className="size-3 shrink-0" />
+        <DeviceMobileIcon className="size-3 shrink-0" />
       );
   }
 }
@@ -795,7 +801,7 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
     props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
   );
   const state = sideChatTabState(shell);
-  const Icon = shell !== null && shell.lineage.sideChat !== true ? Bot : MessagesSquare;
+  const Icon = shell !== null && shell.lineage.sideChat !== true ? RobotIcon : ChatsIcon;
   return (
     <>
       <Icon className="size-3 shrink-0" />
@@ -812,28 +818,55 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
   );
 }
 
-export function resolvePullRequestTabLink(
+type TabLinks = ReadonlyMap<string, ThreadPullRequestLink>;
+const PullRequestTabLinks = createContext<TabLinks>(new Map());
+
+function tabLinkKey(environmentId: EnvironmentId, request: ThreadPullRequestKey) {
+  return JSON.stringify([environmentId, threadPullRequestKeyOf(request)]);
+}
+
+// A PR can be linked from multiple projects in the same environment.
+export function indexPullRequestTabLinks(
   threads: readonly Pick<EnvironmentThreadShell, "environmentId" | "pullRequests">[],
+): TabLinks {
+  const links = new Map<string, ThreadPullRequestLink>();
+  for (const thread of threads) {
+    if (thread.pullRequests.length === 0) continue;
+    for (const link of visibleThreadPullRequests(thread.pullRequests)) {
+      const key = tabLinkKey(thread.environmentId, link);
+      const newest = links.get(key);
+      if (!newest || (link.snapshot?.syncedAt ?? "") > (newest.snapshot?.syncedAt ?? "")) {
+        links.set(key, link);
+      }
+    }
+  }
+  return links;
+}
+
+export function resolvePullRequestTabLink(
+  links: TabLinks,
   environmentId: EnvironmentId | null,
   host: string | null,
   reference: { repository: string; number: number },
 ) {
   if (environmentId === null || host === null) return undefined;
-  // Keys are cached per object, so one target normalizes once instead of once per link.
-  const target = { host, repository: reference.repository, number: reference.number };
-  let newest: EnvironmentThreadShell["pullRequests"][number] | undefined;
-  for (const thread of threads) {
-    if (thread.environmentId !== environmentId) continue;
-    for (const link of visibleThreadPullRequests(thread.pullRequests)) {
-      if (!threadPullRequestKeysEqual(link, target)) continue;
-      if (
-        newest === undefined ||
-        (link.snapshot?.syncedAt ?? "") > (newest.snapshot?.syncedAt ?? "")
-      )
-        newest = link;
-    }
-  }
-  return newest;
+  return links.get(
+    tabLinkKey(environmentId, { host, repository: reference.repository, number: reference.number }),
+  );
+}
+
+function PullRequestTabLinkProvider({
+  enabled,
+  children,
+}: {
+  enabled: boolean;
+  children: ReactNode;
+}) {
+  const threads = useThreadShells(enabled);
+  const links = useMemo(() => indexPullRequestTabLinks(threads), [threads]);
+  // Retain the context across shell updates unrelated to linked PRs.
+  const stableLinks = useShallow((value: TabLinks) => value)(links);
+  return <PullRequestTabLinks value={stableLinks}>{children}</PullRequestTabLinks>;
 }
 
 /** The issue's own state mark, from the detail its panel already reads; a plain dot until then. */
@@ -860,7 +893,7 @@ function IssueSurfaceIcon({
           },
         }),
   ).data;
-  if (detail === null) return <CircleDotIcon className="size-3 shrink-0" />;
+  if (detail === null) return <RecordIcon className="size-3 shrink-0" />;
   const presentation = issueStatePresentation(detail.state);
   return (
     <presentation.Icon
@@ -882,10 +915,11 @@ function PullRequestSurfaceIcon({
 }) {
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
-  const projects = useProjects();
-  const threads = useThreadShells();
-  const project = projects.find(
-    (entry) => entry.environmentId === resolvedEnvironmentId && entry.id === surface.projectId,
+  const links = use(PullRequestTabLinks);
+  const project = useProject(
+    resolvedEnvironmentId === null
+      ? null
+      : scopeProjectRef(resolvedEnvironmentId, surface.projectId as ProjectId),
   );
   const identity = project?.repositoryIdentity;
   const host =
@@ -900,7 +934,7 @@ function PullRequestSurfaceIcon({
       : configs.get(resolvedEnvironmentId)?.environment.capabilities;
   const linkedSnapshot =
     capabilities !== undefined
-      ? (resolvePullRequestTabLink(threads, resolvedEnvironmentId, host, surface)?.snapshot ?? null)
+      ? (resolvePullRequestTabLink(links, resolvedEnvironmentId, host, surface)?.snapshot ?? null)
       : null;
   const detail = useEnvironmentQuery(
     resolvedEnvironmentId === null || capabilities === undefined || linkedSnapshot !== null
@@ -956,7 +990,11 @@ function SortableTabList(props: {
       onDragEnd={handleDragEnd}
     >
       <SortableContext items={surfaceIds} strategy={horizontalListSortingStrategy}>
-        {props.children}
+        <PullRequestTabLinkProvider
+          enabled={surfaces.some((surface) => surface.kind === "pull-request")}
+        >
+          {props.children}
+        </PullRequestTabLinkProvider>
       </SortableContext>
     </DndContext>
   );
@@ -1061,9 +1099,9 @@ function RightPanelTab(
               }}
             >
               {audio === "muted" ? (
-                <VolumeOffIcon className="size-3" />
+                <SpeakerSlashIcon className="size-3" />
               ) : (
-                <Volume2Icon className="size-3" />
+                <SpeakerHighIcon className="size-3" />
               )}
             </button>
           }
@@ -1199,7 +1237,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   const addSurfaceActions = [
     {
       label: msg("Browser"),
-      icon: Globe2,
+      icon: GlobeHemisphereWestIcon,
       shortcut: "B",
       available: props.browserAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
@@ -1207,7 +1245,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     },
     {
       label: msg("Terminal"),
-      icon: TerminalSquare,
+      icon: TerminalWindowIcon,
       shortcut: "T",
       available: props.terminalAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.terminal),
@@ -1215,7 +1253,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     },
     {
       label: msg("Files"),
-      icon: Files,
+      icon: FilesIcon,
       shortcut: "F",
       available: props.filesAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.files),
@@ -1225,7 +1263,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       ? [
           {
             label: msg("Board"),
-            icon: LayoutDashboard,
+            icon: SquaresFourIcon,
             shortcut: "W",
             available: props.boardAvailable !== false,
             disabledReason: messages(msg("Open a project to use Excalidraw boards.")),
@@ -1235,7 +1273,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       : []),
     {
       label: msg("Diff"),
-      icon: FileDiff,
+      icon: GitDiffIcon,
       shortcut: "D",
       available: props.diffAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.diff),
@@ -1259,7 +1297,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     },
     {
       label: msg("Device"),
-      icon: Smartphone,
+      icon: DeviceMobileIcon,
       shortcut: "M",
       available: props.deviceAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
@@ -1269,7 +1307,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       ? [
           {
             label: msg("Side chat"),
-            icon: MessagesSquare,
+            icon: ChatsIcon,
             shortcut: "S",
             available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
             disabledReason:
@@ -1607,7 +1645,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                     />
                   }
                 >
-                  <Plus className="size-3.5" />
+                  <PlusIcon className="size-3.5" />
                 </MenuTrigger>
                 <MenuPopup
                   align="start"
@@ -1686,7 +1724,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                     size="icon-xs"
                     variant="ghost"
                   >
-                    <ChevronLeft />
+                    <CaretLeftIcon />
                   </Button>
                 </span>
               }
@@ -1706,7 +1744,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                     size="icon-xs"
                     variant="ghost"
                   >
-                    <ChevronRight />
+                    <CaretRightIcon />
                   </Button>
                 </span>
               }

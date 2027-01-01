@@ -1,7 +1,12 @@
 import { mediaFileReference, mediaUrlReference } from "@kingscode/client-runtime/media-reference";
-import type { AssetResource, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@kingscode/contracts";
+import type {
+  AssetResource,
+  EnvironmentId,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@kingscode/contracts";
+import { isHostPath } from "@kingscode/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
-import { TriangleAlertIcon } from "lucide-react";
+import { WarningIcon } from "@phosphor-icons/react";
 import {
   createContext,
   memo,
@@ -144,7 +149,7 @@ function ChatMarkdownMediaUnavailableLabel(props: {
         : gt("Image unavailable");
   return (
     <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
-      <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+      <WarningIcon aria-hidden className="size-3.5 shrink-0" />
       {[label, props.alt, props.detail].filter(Boolean).join(" · ")}
     </span>
   );
@@ -385,7 +390,10 @@ export function assetMediaActionsSource(input: {
     : input.originalUrl
       ? mediaUrlReference(input.originalUrl)
       : undefined;
-  const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
+  const openFilePath =
+    reference?.kind === "file"
+      ? (reference.relativePath ?? (isHostPath(reference.path) ? reference.path : undefined))
+      : undefined;
   return {
     kind: input.kind,
     name: input.name,
@@ -394,14 +402,14 @@ export function assetMediaActionsSource(input: {
       ? {}
       : { asset: { environmentId, resource } }),
     ...(reference ? { reference } : {}),
-    ...(relativePath &&
+    ...(openFilePath &&
     !input.pending &&
     (resource._tag === "media-file" || resource._tag === "workspace-file")
       ? {
           onOpenFile: () =>
             useRightPanelStore
               .getState()
-              .openFile({ environmentId, threadId: resource.threadId }, relativePath),
+              .openFile({ environmentId, threadId: resource.threadId }, openFilePath),
         }
       : {}),
   };

@@ -1,5 +1,5 @@
 import { Dialog as CommandDialogPrimitive } from "@base-ui/react/dialog";
-import { SearchIcon } from "lucide-react";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { useRef } from "react";
 import type * as React from "react";
 import { cn } from "~/lib/utils";
@@ -118,7 +118,7 @@ function CommandInput({
         )}
         placeholder={placeholder}
         size="lg"
-        startAddon={<SearchIcon className="translate-x-0.5 text-icon-muted" />}
+        startAddon={<MagnifyingGlassIcon className="translate-x-0.5 text-icon-muted" />}
         {...props}
       />
     </div>

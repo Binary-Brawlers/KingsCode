@@ -15,7 +15,7 @@ import {
 } from "@kingscode/client-runtime/work-log/item-detail";
 import { formatDiffCount } from "@kingscode/client-runtime/diff-count";
 import { isJavaScriptReplTool } from "@kingscode/shared/toolActivity";
-import { ExternalLinkIcon } from "lucide-react";
+import { ArrowSquareOutIcon } from "@phosphor-icons/react";
 import { memo, type ReactNode, Suspense, use } from "react";
 
 import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
@@ -233,7 +233,7 @@ function WebSearchResultLink(props: {
       }}
     >
       {props.children}
-      <ExternalLinkIcon className="size-3" />
+      <ArrowSquareOutIcon className="size-3" />
     </a>
   );
 }

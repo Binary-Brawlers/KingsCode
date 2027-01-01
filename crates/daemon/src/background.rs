@@ -431,6 +431,10 @@ impl SleepInhibitor {
         self.update();
     }
 
+    pub fn agents_working(&self) -> bool {
+        *self.active_turns.lock() > 0
+    }
+
     pub fn is_holding(&self) -> bool {
         #[cfg(windows)]
         {
@@ -625,6 +629,7 @@ impl BackgroundState {
             low_power: power.low_power,
             locked: power.locked,
             keeping_awake: inhibitor.is_holding(),
+            agents_working: inhibitor.agents_working(),
             git_fetch_interval_ms: duration_ms(policy.git_fetch_interval),
             provider_health_interval_ms: duration_ms(policy.provider_health_interval),
             last_git_fetch_at_ms,
@@ -1166,8 +1171,9 @@ mod tests {
         assert_eq!(updated.last_git_fetch_at_ms, Some(1_700_000_000_000));
     }
 
-    #[test]
-    fn sleep_inhibitor_toggles_holding_state_with_active_turns() {
+    // The inhibitor is a child process, which Tokio can start only inside a runtime.
+    #[tokio::test]
+    async fn sleep_inhibitor_toggles_holding_state_with_active_turns() {
         let inhibitor = SleepInhibitor::new();
         assert!(!inhibitor.is_holding());
         inhibitor.set_active_turns(1);

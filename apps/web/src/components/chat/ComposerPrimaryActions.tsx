@@ -8,13 +8,14 @@ import {
 } from "react";
 import { msg, useGT, useMessages } from "gt-react";
 import {
+  ArrowUpIcon,
   CheckIcon,
-  ChevronLeftIcon,
-  Minimize2Icon,
+  CaretLeftIcon,
+  ArrowsInSimpleIcon,
   PlayIcon,
-  CornerUpRightIcon,
+  ArrowElbowUpRightIcon,
   ListPlusIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
@@ -320,7 +321,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               disabled={pendingAction.isResponding}
               aria-label={gt("Previous question")}
             >
-              <ChevronLeftIcon className="size-3.5" />
+              <CaretLeftIcon className="size-3.5" />
             </Button>
           ) : (
             <Button
@@ -474,23 +475,15 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       {isBusyOrHeld ? (
         <Spinner size="sm" aria-hidden="true" />
       ) : showResume ? (
-        <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+        <PlayIcon weight="fill" className="size-4" aria-hidden="true" />
       ) : isEditingQueuedMessage ? (
         <CheckIcon className="size-4" aria-hidden="true" />
       ) : isRunning && isQueuing ? (
         <ListPlusIcon className="size-4" aria-hidden="true" />
       ) : isRunning ? (
-        <CornerUpRightIcon className="size-4" aria-hidden="true" />
+        <ArrowElbowUpRightIcon className="size-4" aria-hidden="true" />
       ) : (
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-          <path
-            d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <ArrowUpIcon weight="bold" className="size-3.5" aria-hidden="true" />
       )}
     </button>
   );
@@ -540,7 +533,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           </>
         }
       >
-        <Minimize2Icon aria-hidden="true" />
+        <ArrowsInSimpleIcon aria-hidden="true" />
         <span className="@max-[480px]/composer-surface:hidden">
           {keepFullHistory
             ? gt("Keep", { $context: "keep full history instead of compacting" })

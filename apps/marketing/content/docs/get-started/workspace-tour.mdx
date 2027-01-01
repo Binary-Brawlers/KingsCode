@@ -1,0 +1,55 @@
+---
+title: Workspace tour
+description: Find your way around the sidebar, composer, command palette and right-hand panels.
+icon: LayoutDashboard
+---
+
+KingsCode puts your threads, diffs, files, browser, boards and terminal in one window so you rarely have to jump between tools while reviewing an agent's work.
+
+![KingsCode workspace layout showing the sidebar, thread timeline, composer and right-hand panels](/docs/workspace-layout.svg)
+
+## Command palette
+
+Press <kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd> from anywhere to jump to a thread, open a project, search for a setting, switch themes or forward a port from a remote machine.
+
+If you forget where something lives, start with the command palette.
+
+## Sidebar
+
+The left sidebar shows everything that needs your attention across your projects and connected machines:
+
+- **Knights:** shortcuts to your [knights](/docs/automate/bots) above your threads. Hide them in **Settings → Knights**.
+- **Pinned, Working, Snoozed and Settled:** threads grouped by status so active approvals stand out. Turn on **Boring sidebar** in [Labs](/docs/reference/labs) if you prefer threads grouped inside project folders instead.
+- **Projects and machines:** your local folders plus any [connected servers or computers](/docs/computers).
+- **Pull requests, Issues, Scheduled and Usage:** dedicated views for GitHub PRs and issues, queued messages and tasks, and your usage limits.
+
+## Thread timeline and composer
+
+The center pane is where you talk to your agent:
+
+- **Timeline:** shows plans, questions, approval cards, tool activity, inline HTML renders and media thumbnails. Hover over any message to [rewind or fork](/docs/threads/forks-and-side-chats).
+- **Composer:** type `@` for files or knights, `#` for pull requests, `$` for skills and `/` for commands. Pick the model, reasoning effort, [permission mode](/docs/threads/permissions) and Local vs. [Worktree](/docs/threads/worktrees) before sending.
+- **Progress bar:** when an agent is working through a checklist or running subagents, its steps appear right above the composer.
+
+## Right panel
+
+Open the tools you need beside the thread without losing your place:
+
+| Panel | Shortcut | What it's for |
+| --- | --- | --- |
+| **Changes** | <kbd>⌘</kbd> <kbd>D</kbd> / <kbd>Ctrl</kbd> <kbd>D</kbd> | Compare edits turn by turn or across the branch, and leave [diff comments](/docs/code/review-changes) |
+| **Files** | <kbd>⌘</kbd> <kbd>P</kbd> / <kbd>Ctrl</kbd> <kbd>P</kbd> | Open and edit code, `.excalidraw` drawings, PDFs, Office files, audio and video |
+| **Browser** | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>J</kbd> / <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>J</kbd> | Preview local dev servers, [annotate elements](/docs/code/browser) and let agents test your UI |
+| **Boards** | Panel button | Co-edit [shared Excalidraw boards](/docs/threads/boards-and-sketching) with your agents |
+| **Terminal** | <kbd>⌘</kbd> <kbd>J</kbd> / <kbd>Ctrl</kbd> <kbd>J</kbd> | Run commands, dev servers and saved [project actions](/docs/code/terminal-and-actions) |
+| **Thread details** | Header toggle | Inspect branch, PR, running servers, subagents, automations and usage limits |
+
+You can choose which cards appear in **Thread details** under **Settings → Appearance → Thread details**.
+
+## Where to go next
+
+<Cards>
+  <Card title="Finish your first task" description="Walk through one change from prompt to commit." href="/docs/get-started/quickstart" />
+  <Card title="Ship a feature end to end" description="Combine plans, worktrees, preview and PR review." href="/docs/guides/ship-a-feature" />
+  <Card title="Keyboard shortcuts" description="Move around the workspace without touching the mouse." href="/docs/reference/keyboard-shortcuts" />
+</Cards>

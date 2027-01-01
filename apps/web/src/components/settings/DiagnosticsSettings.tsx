@@ -8,13 +8,13 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { AuthEnvironmentMaintainScope } from "@kingscode/contracts";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
-  AlertTriangleIcon,
+  WarningIcon,
   CopyIcon,
   FolderOpenIcon,
   InfoIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-} from "lucide-react";
+  CaretDownIcon,
+  CaretRightIcon,
+} from "@phosphor-icons/react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -276,9 +276,9 @@ function ProcessNameCell({
           onClick={() => onToggle(process.pid)}
         >
           {isExpanded ? (
-            <ChevronDownIcon className="size-3.5" />
+            <CaretDownIcon className="size-3.5" />
           ) : (
-            <ChevronRightIcon className="size-3.5" />
+            <CaretRightIcon className="size-3.5" />
           )}
         </Button>
       ) : (
@@ -1026,13 +1026,13 @@ function DiagnosticsSettingsBody() {
           <div className="space-y-2 border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
             {processDiagnosticsError ? (
               <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
+                <WarningIcon className="size-3.5 h-lh shrink-0" />
                 <span>{processDiagnosticsError.message}</span>
               </div>
             ) : null}
             {processError ? (
               <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
+                <WarningIcon className="size-3.5 h-lh shrink-0" />
                 <span>{processError}</span>
               </div>
             ) : null}
@@ -1102,13 +1102,13 @@ function DiagnosticsSettingsBody() {
           <div className="space-y-2 border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
             {processResourceError ? (
               <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
+                <WarningIcon className="size-3.5 h-lh shrink-0" />
                 <span>{processResourceError.message}</span>
               </div>
             ) : null}
             {resourceError ? (
               <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
+                <WarningIcon className="size-3.5 h-lh shrink-0" />
                 <span>{resourceError}</span>
               </div>
             ) : null}
@@ -1189,7 +1189,7 @@ function DiagnosticsSettingsBody() {
           <div className="space-y-2 border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
             {openLogsDirectoryError ? (
               <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
+                <WarningIcon className="size-3.5 h-lh shrink-0" />
                 <span>{openLogsDirectoryError}</span>
               </div>
             ) : null}
@@ -1200,7 +1200,7 @@ function DiagnosticsSettingsBody() {
                   traceDiagnosticsPartialFailure ? "text-warning-foreground" : "text-destructive",
                 )}
               >
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
+                <WarningIcon className="size-3.5 h-lh shrink-0" />
                 <span>
                   {traceDiagnosticsPartialFailure
                     ? gt(
@@ -1213,7 +1213,7 @@ function DiagnosticsSettingsBody() {
             ) : null}
             {error ? (
               <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
+                <WarningIcon className="size-3.5 h-lh shrink-0" />
                 <span>{error}</span>
               </div>
             ) : null}

@@ -16,14 +16,14 @@ import {
   type ServerProviderSlashCommand,
 } from "@kingscode/contracts";
 import {
-  BlocksIcon,
+  SquaresFourIcon,
   FolderIcon,
-  MessagesSquareIcon,
+  ChatsIcon,
   PackageIcon,
-  SettingsIcon,
-  UserRoundIcon,
-  type LucideIcon,
-} from "lucide-react";
+  GearSixIcon,
+  UserCircleIcon,
+  type Icon as PhosphorIcon,
+} from "@phosphor-icons/react";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 
@@ -273,7 +273,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       {props.item.type === "thread" ? (
-        <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+        <ChatsIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon
@@ -354,12 +354,12 @@ const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   skill: msg("Skills"),
 };
 
-const SKILL_SOURCE_ICON_BY_KIND: Record<ProviderSkillSourceKind, LucideIcon> = {
-  app: BlocksIcon,
+const SKILL_SOURCE_ICON_BY_KIND: Record<ProviderSkillSourceKind, PhosphorIcon> = {
+  app: SquaresFourIcon,
   repo: FolderIcon,
   project: FolderIcon,
-  personal: UserRoundIcon,
-  system: SettingsIcon,
+  personal: UserCircleIcon,
+  system: GearSixIcon,
   other: PackageIcon,
 };
 

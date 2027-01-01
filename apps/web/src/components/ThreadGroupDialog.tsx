@@ -9,7 +9,7 @@ import {
 import type { ThreadGroup } from "@kingscode/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
-import { ListTreeIcon } from "lucide-react";
+import { TreeStructureIcon } from "@phosphor-icons/react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
@@ -244,7 +244,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
           <DialogHeader>
             <DialogTitle>
               <span className="flex items-center gap-2">
-                <ListTreeIcon className="size-4" />
+                <TreeStructureIcon className="size-4" />
                 {title}
               </span>
             </DialogTitle>

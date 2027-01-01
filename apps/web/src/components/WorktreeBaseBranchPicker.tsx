@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@kingscode/contracts";
 import { useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
+import { CaretDownIcon, GitBranchIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { usePaginatedBranches } from "../state/queries";
@@ -135,7 +135,7 @@ export function WorktreeBaseBranchPicker({
       >
         <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <MiddleTruncate value={label} className="flex-1 text-left" />
-        <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <CaretDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
       </ComboboxTrigger>
     </BranchPicker>
   );

@@ -1,11 +1,11 @@
 /**
- * Where you give knights work: pick who, say what. More than one knight works together, the same
- * way as when you mention them in a thread.
+ * Where you give knights work: pick who, say what and in which project. The work is a thread of
+ * that project, the same as when you mention them in a new chat.
  */
-import type { ModelSelection } from "@kingscode/contracts";
+import { type ModelSelection, ThreadId } from "@kingscode/contracts";
 import type { Bot, BotAssignmentMode } from "@kingscode/protocol";
 import { useGT, useMessages } from "gt-react";
-import { SlidersHorizontalIcon } from "lucide-react";
+import { SlidersHorizontalIcon } from "@phosphor-icons/react";
 import { type Ref, useEffect, useId, useRef, useState } from "react";
 
 import { isKingsCodeDaemonActive } from "@kingscode/client/daemonBootstrap";
@@ -14,9 +14,15 @@ import { cn } from "../../lib/utils";
 import { inferLeadKnight, inferSummonMode } from "../chat/composerBotMentions";
 import { KnightCrown, KnightExecutionSummary, KnightModeSwitch } from "./KnightAssignmentControls";
 import { leadBrief, recordableSubject, teamBrief } from "../chat/knightTasks";
+import { useNavigate } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useProjects } from "../../state/entities";
 import { BotKnight } from "../knights/BotKnight";
 import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { useBotDirectory } from "./BotDirectory";
 import { BotQuickModelButton } from "./BotQuickModelButton";
 import { modelSelectionFromTask, taskModelSelection } from "./botModel.logic";
 import { exampleTasks } from "./knightDesk.logic";
@@ -49,7 +55,15 @@ export function GiveWork({
   const [models, setModels] = useState<ReadonlyMap<string, ModelSelection>>(() => new Map());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [given, setGiven] = useState<string | null>(null);
+  const [given, setGiven] = useState<{ message: string; threadId: string | null } | null>(null);
+  const navigate = useNavigate();
+  const { environmentId } = useBotDirectory();
+  const everyProject = useProjects();
+  const [savedProject, setSavedProject] = useLocalStorage(
+    "kingscode:knights:project",
+    null,
+    Schema.NullOr(Schema.String),
+  );
   const [criteria, setCriteria] = useState("");
   const [mode, setMode] = useState<BotAssignmentMode>();
   const [manualLead, setManualLead] = useState<string>();
@@ -60,6 +74,16 @@ export function GiveWork({
   const effectiveMode = team.length > 1 && mode ? mode : inferredMode.mode;
   const lead = team.find((bot) => bot.id === manualLead) ?? inferredLead?.bot ?? team[0];
   const names = team.map((bot) => bot.name).join(gt(" and "));
+  const projects = everyProject.filter(
+    (project) =>
+      project.environmentId === environmentId &&
+      !project.isScratch &&
+      team.every((bot) => bot.projectIds.length === 0 || bot.projectIds.includes(project.id)),
+  );
+  // Until you choose, your only project is the obvious one. An empty choice means no project.
+  const wantedProject = savedProject ?? (projects.length === 1 ? projects[0]!.id : null);
+  const projectId = projects.some(({ id }) => id === wantedProject) ? wantedProject : null;
+  const mustChoose = projectId === null && team.some((bot) => bot.projectIds.length > 0);
 
   const lastWarmedRef = useRef<string | null>(null);
   const target = effectiveMode === "lead" ? lead : team[0];
@@ -73,19 +97,20 @@ export function GiveWork({
       lastWarmedRef.current = null;
       return;
     }
-    if (lastWarmedRef.current === agentId) return;
+    const key = [agentId, projectId].join(":");
+    if (lastWarmedRef.current === key) return;
     const timer = window.setTimeout(() => {
-      lastWarmedRef.current = agentId;
+      lastWarmedRef.current = key;
       void getKingsCodeDaemonClient()
-        .request("agent.warm", { agentId })
+        .request("agent.warm", { agentId, ...(projectId ? { projectId } : {}) })
         .catch(() => undefined);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [agentId, hasTask, offline]);
+  }, [agentId, hasTask, offline, projectId]);
 
   const give = async () => {
     const wanted = task.trim();
-    if (!wanted || busy || offline || team.length === 0) return;
+    if (!wanted || busy || offline || team.length === 0 || mustChoose) return;
     setBusy(true);
     setError(null);
     setGiven(null);
@@ -104,6 +129,7 @@ export function GiveWork({
       const assignment = await createBotAssignment({
         title: recordableSubject(wanted),
         brief: wanted,
+        ...(projectId ? { projectId } : {}),
         ...(criteria.trim() ? { acceptanceCriteria: criteria.trim() } : {}),
         mode: effectiveMode,
         ...(resume && lead ? { leadBotId: lead.id } : {}),
@@ -125,11 +151,13 @@ export function GiveWork({
         return;
       }
       const started = participants.map((bot) => bot.name).join(gt(" and "));
-      setGiven(
-        assignment.steps.some((s) => s.status === "queued") || assignment.status === "queued"
-          ? gt("{names} queued — will start when free", { names: started })
-          : gt("{names} started", { names: started }),
-      );
+      setGiven({
+        threadId: projectId ? (assignment.steps.find((s) => s.threadId)?.threadId ?? null) : null,
+        message:
+          assignment.steps.some((s) => s.status === "queued") || assignment.status === "queued"
+            ? gt("{names} queued — will start when free", { names: started })
+            : gt("{names} started", { names: started }),
+      });
       setTask("");
       setCriteria("");
       setMode(undefined);
@@ -262,7 +290,10 @@ export function GiveWork({
         >
           <SlidersHorizontalIcon />
         </Button>
-        <Button type="submit" disabled={busy || offline || team.length === 0 || !task.trim()}>
+        <Button
+          type="submit"
+          disabled={busy || offline || team.length === 0 || mustChoose || !task.trim()}
+        >
           {busy ? gt("Starting…") : gt("Give work")}
         </Button>
       </div>
@@ -316,9 +347,49 @@ export function GiveWork({
           ))}
         </div>
       ) : null}
+      {team.length === 0 ? null : (
+        <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground">
+          {gt("Project")}
+          <Select value={projectId ?? ""} onValueChange={(value) => setSavedProject(value)}>
+            <SelectTrigger size="sm" className="w-48" disabled={busy}>
+              <SelectValue>
+                {(value: string | null) =>
+                  projects.find(({ id }) => id === value)?.title ?? gt("Choose a project")
+                }
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="start" alignItemWithTrigger={false}>
+              {projects.map((project) => (
+                <SelectItem key={project.id} value={project.id}>
+                  {project.title}
+                </SelectItem>
+              ))}
+              <SelectItem value="">{gt("No project")}</SelectItem>
+            </SelectPopup>
+          </Select>
+        </label>
+      )}
       <p className="text-xs text-muted-foreground" aria-live="polite">
         {given !== null ? (
-          given
+          <>
+            {given.message}{" "}
+            {given.threadId !== null && environmentId !== null ? (
+              <button
+                type="button"
+                className="rounded underline underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() =>
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: { environmentId, threadId: ThreadId.make(given.threadId!) },
+                  })
+                }
+              >
+                {gt("Open the thread")}
+              </button>
+            ) : null}
+          </>
+        ) : projectId === null ? (
+          gt("Without a project, the work shows on the knight's page only.")
         ) : lead ? (
           team.length > 1 ? (
             <KnightExecutionSummary

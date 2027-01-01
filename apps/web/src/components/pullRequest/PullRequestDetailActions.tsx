@@ -4,7 +4,7 @@ import type {
   PullRequestMergeMethod,
   PullRequestUpdateMethod,
 } from "@kingscode/contracts";
-import { CheckIcon, ChevronDownIcon, FolderGit2Icon, GitBranchIcon, PlayIcon } from "lucide-react";
+import { CheckIcon, CaretDownIcon, FolderDashedIcon, GitBranchIcon, PlayIcon } from "@phosphor-icons/react";
 import { Branch, T, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -115,7 +115,7 @@ export function PullRequestCheckoutMenu({
                 <span className="@max-[35rem]/pr-header:hidden">
                   {handoff?.startsWith("checkout") ? gt("Checking out...") : gt("Check out")}
                 </span>
-                <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                <CaretDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
               </Button>
             }
           />
@@ -144,7 +144,7 @@ export function PullRequestCheckoutMenu({
           </span>
         </MenuItem>
         <MenuItem disabled={!canCheckoutHere} onClick={() => onCheckout("local")}>
-          <FolderGit2Icon className="mt-1 size-3.5 shrink-0 self-start" />
+          <FolderDashedIcon className="mt-1 size-3.5 shrink-0 self-start" />
           <span className="flex min-w-0 flex-col">
             <span>
               <T>In this repository</T>

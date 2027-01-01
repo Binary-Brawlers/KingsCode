@@ -39,24 +39,24 @@ import {
   type SpeechRecommendationRole,
 } from "@kingscode/shared/speech";
 import {
-  ArrowDownUpIcon,
-  AudioLinesIcon,
+  ArrowsDownUpIcon,
+  WaveformIcon,
   CheckIcon,
-  DownloadIcon,
-  LanguagesIcon,
-  KeyRoundIcon,
+  DownloadSimpleIcon,
+  TranslateIcon,
+  KeyIcon,
   LaptopIcon,
   MonitorIcon,
-  MicOffIcon,
-  MicIcon,
+  MicrophoneSlashIcon,
+  MicrophoneIcon,
   PlusIcon,
-  RefreshCwIcon,
-  SearchIcon,
+  ArrowsClockwiseIcon,
+  MagnifyingGlassIcon,
   StarIcon,
-  Trash2Icon,
-  UnlinkIcon,
+  TrashIcon,
+  LinkBreakIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 
@@ -264,7 +264,7 @@ function ModelCard(props: ModelCardProps) {
             ) : null}
             {model.supportsStreaming ? (
               <ModelBadge
-                icon={<AudioLinesIcon className="mr-1 size-3" />}
+                icon={<WaveformIcon className="mr-1 size-3" />}
                 label={gt("Live preview")}
                 tooltip={gt(
                   "Shows words in your draft as you speak, before the recording finishes.",
@@ -273,7 +273,7 @@ function ModelCard(props: ModelCardProps) {
             ) : null}
             {model.supportsTranslation ? (
               <ModelBadge
-                icon={<LanguagesIcon className="mr-1 size-3" />}
+                icon={<TranslateIcon className="mr-1 size-3" />}
                 label={gt("Translate")}
                 tooltip={gt(
                   "Can write English text from speech in another language. Turn on Translate to English to use it.",
@@ -347,7 +347,7 @@ function ModelCard(props: ModelCardProps) {
             </Button>
           ) : model.state === "downloadable" ? (
             <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onDownload}>
-              <DownloadIcon />
+              <DownloadSimpleIcon />
               <T>Download</T>
             </Button>
           ) : model.active ? (
@@ -372,7 +372,7 @@ function ModelCard(props: ModelCardProps) {
               }
               onClick={props.onDelete}
             >
-              {model.linkedFrom ? <UnlinkIcon /> : <Trash2Icon />}
+              {model.linkedFrom ? <LinkBreakIcon /> : <TrashIcon />}
             </Button>
           ) : null}
         </div>
@@ -1002,7 +1002,7 @@ function SpeechModelBrowser(props: {
       <div className="mt-3 flex min-w-0 gap-2">
         <InputGroup className="min-w-0 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
           <InputGroupAddon>
-            <SearchIcon aria-hidden />
+            <MagnifyingGlassIcon aria-hidden />
           </InputGroupAddon>
           {/* Native search inputs clear on Escape even during IME composition. */}
           <InputGroupInput
@@ -1029,7 +1029,7 @@ function SpeechModelBrowser(props: {
             render={<Button variant="outline" className="max-w-56" />}
             aria-label={gt("Filter by language: {languagesLabel}", { languagesLabel })}
           >
-            <LanguagesIcon />
+            <TranslateIcon />
             <span className="hidden truncate @min-[34rem]/voice-models:inline">
               {languagesLabel}
             </span>
@@ -1087,7 +1087,7 @@ function SpeechModelBrowser(props: {
                 : gt("Sort and filter models: {sort}", { sort: sortLabels[sort] })
             }
           >
-            <ArrowDownUpIcon />
+            <ArrowsDownUpIcon />
             <span className="hidden @min-[34rem]/voice-models:inline">{sortLabels[sort]}</span>
           </MenuTrigger>
           <MenuPopup align="end">
@@ -1264,7 +1264,7 @@ function TranscriptionTest(props: {
                     void speech.start();
                   }}
                 >
-                  <MicIcon />
+                  <MicrophoneIcon />
                   <T>Test model</T>
                 </Button>
               ) : null
@@ -1469,7 +1469,7 @@ export function VoiceSettingsPanel() {
                   aria-label={gt("Refresh microphones")}
                   onClick={() => void refreshMicrophones()}
                 >
-                  <RefreshCwIcon />
+                  <ArrowsClockwiseIcon />
                 </Button>
               }
               label={
@@ -1573,7 +1573,7 @@ export function VoiceSettingsPanel() {
                       ) : destination.environmentId ? (
                         <MonitorIcon aria-hidden className="size-4" />
                       ) : (
-                        <MicOffIcon aria-hidden className="size-4" />
+                        <MicrophoneSlashIcon aria-hidden className="size-4" />
                       )}
                       <span className="truncate">
                         {destination.device
@@ -1596,7 +1596,7 @@ export function VoiceSettingsPanel() {
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   <SelectItem value={OFF}>
                     <span className="flex items-center gap-2">
-                      <MicOffIcon aria-hidden className="size-4" />
+                      <MicrophoneSlashIcon aria-hidden className="size-4" />
                       <T>Off</T>
                     </span>
                   </SelectItem>
@@ -1677,7 +1677,7 @@ export function VoiceSettingsPanel() {
                             });
                         }}
                       >
-                        <KeyRoundIcon aria-hidden className="size-4" />
+                        <KeyIcon aria-hidden className="size-4" />
                       </Button>
                     }
                     label={manageLabel}

@@ -1,4 +1,4 @@
-import { FileIcon, FolderIcon } from "lucide-react";
+import { FileIcon, FolderIcon } from "@phosphor-icons/react";
 import { memo } from "react";
 
 import { ensurePierreIconSprite, resolvePierreIconForEntry } from "../../pierre-icons";

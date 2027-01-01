@@ -18,15 +18,15 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
-  ExternalLinkIcon,
-  ChevronRightIcon,
-  BotIcon,
+  ArrowSquareOutIcon,
+  CaretRightIcon,
+  RobotIcon,
   CheckIcon,
-  CircleAlertIcon,
+  WarningCircleIcon,
   HourglassIcon,
   MoonIcon,
   SquareIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { secondTick } from "@kingscode/client-runtime/clock";
 import {
   createContext,
@@ -491,7 +491,7 @@ export function WorkflowRunFeed({
                 title={gt("Cancel run")}
                 onClick={() => void cancelRun()}
               >
-                <SquareIcon className="size-2.5 fill-current" />
+                <SquareIcon weight="fill" className="size-2.5" />
                 {gt("Stop")}
               </Button>
             )}
@@ -856,7 +856,7 @@ function TimelineRow({
       {/* Points at the pane beside the timeline; no background moves on its own. */}
       <span aria-hidden className="relative hidden w-3 shrink-0 place-items-center @2xl/feed:grid">
         {selected || current ? (
-          <ChevronRightIcon
+          <CaretRightIcon
             className={cn("size-3", selected ? "text-foreground" : "text-muted-foreground")}
           />
         ) : null}
@@ -1758,7 +1758,7 @@ function WorkflowAgentCard({
       <CardHead
         mark={
           provider === undefined ? (
-            <BotIcon
+            <RobotIcon
               aria-hidden
               className={cn("size-4", under ? "text-info-foreground" : "text-muted-foreground")}
             />
@@ -1797,7 +1797,7 @@ function WorkflowAgentCard({
       />
       {beat.status === "failed" && beat.detail ? (
         <p className="mt-3 flex gap-1.5 text-sm text-destructive">
-          <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+          <WarningCircleIcon className="mt-0.5 size-3.5 shrink-0" />
           <span className="break-words whitespace-pre-wrap">{beat.detail}</span>
         </p>
       ) : null}
@@ -1860,7 +1860,7 @@ function WorkflowPauseCard({
   return (
     <FeedCard tone="failed" label={gt("Why it paused")} reveal>
       <CardHead
-        mark={<CircleAlertIcon className="size-3.5 text-destructive" />}
+        mark={<WarningCircleIcon className="size-3.5 text-destructive" />}
         name={
           name === null
             ? gt("Paused", { $context: "a workflow run is paused" })
@@ -1978,7 +1978,7 @@ function WorkflowQuestionCard({
               render={<a href={link.url} target="_blank" rel="noreferrer" />}
             >
               {link.label}
-              <ExternalLinkIcon aria-hidden />
+              <ArrowSquareOutIcon aria-hidden />
             </Button>
           ))}
         </div>

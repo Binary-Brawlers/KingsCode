@@ -24,7 +24,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@kingscode/client-runtime/state/runtime";
-import { CircleArrowUpIcon } from "lucide-react";
+import { ArrowCircleUpIcon } from "@phosphor-icons/react";
 import { type ComponentProps, useRef, useState } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -376,7 +376,7 @@ export function ServerUpdateAction({
     return appearance === "icon" ? (
       <ManagedControl reason={updatesDenial}>
         <Button size="icon-xs" variant="ghost-muted" aria-label={updatesDenial} disabled>
-          <CircleArrowUpIcon className="size-3.5" />
+          <ArrowCircleUpIcon className="size-3.5" />
         </Button>
       </ManagedControl>
     ) : (
@@ -424,7 +424,7 @@ export function ServerUpdateAction({
         }
         label={actionLabel}
       >
-        <CircleArrowUpIcon className="size-3.5" />
+        <ArrowCircleUpIcon className="size-3.5" />
       </SharedTooltipTrigger>
     );
   }

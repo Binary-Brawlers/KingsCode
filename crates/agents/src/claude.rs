@@ -1409,7 +1409,8 @@ impl ClaudeActor {
         };
         self.initialized = false;
         self.pending_frames.clear();
-        self.pending_pre_checkpoint = None;
+        // `pending_pre_checkpoint` stays: it belongs to the turn, which a restart for another
+        // model carries on. `end_turn` clears it.
         self.launched_settings = None;
         self.current_permission_mode = "default".to_string();
         // The CLI's background tasks end with it; a new process reports its own from scratch.
@@ -2195,13 +2196,9 @@ impl ClaudeActor {
                 if reply.is_closed() {
                     return None;
                 }
-                let active_turn_id = match (
-                    &self.active_turn,
-                    &self.process,
-                    &self.pending_retry,
-                    &self.pending_pre_checkpoint,
-                ) {
-                    (Some(turn), Some(_), None, None) => Some(turn.turn_id.clone()),
+                // Before the turn's first prompt is out, `send_user_frame` lines this up behind it.
+                let active_turn_id = match (&self.active_turn, &self.process, &self.pending_retry) {
+                    (Some(turn), Some(_), None) => Some(turn.turn_id.clone()),
                     _ => None,
                 };
                 let Some(active_turn_id) = active_turn_id else {

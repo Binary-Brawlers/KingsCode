@@ -3,15 +3,15 @@
  * both use, so a level reads the same everywhere.
  */
 import type { NotificationLevel } from "@kingscode/protocol";
-import { CircleAlertIcon, CircleCheckIcon, InfoIcon, TriangleAlertIcon } from "lucide-react";
+import { WarningCircleIcon, CheckCircleIcon, InfoIcon, WarningIcon } from "@phosphor-icons/react";
 
 import { cn } from "../../lib/utils";
 
 const LEVEL_ICONS = {
   info: InfoIcon,
-  success: CircleCheckIcon,
-  attention: TriangleAlertIcon,
-  error: CircleAlertIcon,
+  success: CheckCircleIcon,
+  attention: WarningIcon,
+  error: WarningCircleIcon,
 } as const;
 
 const LEVEL_COLORS: Readonly<Record<NotificationLevel, string>> = {

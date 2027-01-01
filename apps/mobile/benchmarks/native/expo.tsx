@@ -62,6 +62,18 @@ export const GlassView = SafeAreaView;
 export const isLiquidGlassAvailable = () => true;
 export const SymbolView = (props: any) =>
   createElement("SymbolModule", { ...props, style: [{ height: props.size }, props.style] });
+export const Svg = (props: any) => createElement("RNSVGSvgView", props);
+export const Path = (props: any) => createElement("RNSVGPath", props);
+export const G = (props: any) => createElement("RNSVGGroup", props);
+export const Circle = (props: any) => createElement("RNSVGCircle", props);
+export const Rect = (props: any) => createElement("RNSVGRect", props);
+export const Line = (props: any) => createElement("RNSVGLine", props);
+export const Polygon = (props: any) => createElement("RNSVGPolygon", props);
+export const Polyline = (props: any) => createElement("RNSVGPolyline", props);
+export const Ellipse = (props: any) => createElement("RNSVGEllipse", props);
+export const Defs = nothing;
+export const ClipPath = nothing;
+export const Mask = nothing;
 export const WebView = (props: any) => createElement("RNCWebView", props);
 
 export const addListener = () => subscription;

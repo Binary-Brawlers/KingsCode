@@ -50,7 +50,7 @@ import {
 } from "@kingscode/client-runtime/state/runtime";
 import { useUiStateStore } from "../../uiStateStore";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
-import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
+import { AlarmIcon, CheckCircleIcon } from "@phosphor-icons/react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
@@ -661,7 +661,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const threadStatusLine = activeThreadSnoozed ? (
     limitRecoveryHoldsSnooze ? null : (
       <ThreadStatusLine
-        icon={<AlarmClockIcon />}
+        icon={<AlarmIcon />}
         label={
           snoozeWake
             ? gt("Snoozed, {remaining} left", { remaining: snoozeWake })
@@ -675,7 +675,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     )
   ) : activeThreadSettled ? (
     <ThreadStatusLine
-      icon={<CheckCircle2Icon />}
+      icon={<CheckCircleIcon />}
       label={
         settledAt
           ? gt("Settled {time}", { time: formatRelativeTimeLabel(settledAt, undefined, messages) })
@@ -688,7 +688,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     />
   ) : activeThreadWokeVisible ? (
     <ThreadStatusLine
-      icon={<AlarmClockIcon />}
+      icon={<AlarmIcon />}
       label={gt("Woke from snooze")}
       actionLabel={gt("Dismiss")}
       onAction={acknowledgeActiveThreadWokeStable}

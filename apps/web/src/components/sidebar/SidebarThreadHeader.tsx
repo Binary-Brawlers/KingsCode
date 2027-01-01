@@ -1,5 +1,5 @@
 import { T, useGT } from "gt-react";
-import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { MagnifyingGlassIcon, NotePencilIcon, XIcon } from "@phosphor-icons/react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -69,7 +69,7 @@ export function SidebarThreadHeader({
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-1">
         <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
-          <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+          <MagnifyingGlassIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
           <SidebarInput
             ref={searchInputRef}
             nativeInput
@@ -129,7 +129,7 @@ export function SidebarThreadHeader({
             disabled={newThreadDisabled}
             onClick={onNewThread}
           >
-            <SquarePenIcon />
+            <NotePencilIcon />
           </SidebarHeaderIconButton>
         </div>
       </div>

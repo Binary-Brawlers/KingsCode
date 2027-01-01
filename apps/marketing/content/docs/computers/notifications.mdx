@@ -1,0 +1,59 @@
+---
+title: Outbound notifications
+description: Send alerts to your phone or desktop via ntfy or a push gateway when an agent needs approval or finishes a run.
+icon: BellRing
+---
+
+Desktop alerts only help while you're sitting in front of KingsCode. **Outbound notifications** let any KingsCode computer or headless server notify you externally—even when you're away from your desk.
+
+## Set up ntfy alerts
+
+[ntfy](https://ntfy.sh) is a simple, free push notification service with iOS, Android and web apps (and you can self-host it).
+
+<Steps>
+<Step>
+
+Install the ntfy app on your phone and subscribe to a long, random topic name—for example `kc-alerts-8f2a9c4e1b`.
+
+</Step>
+<Step>
+
+In KingsCode, open **Settings → Sharing & access → Outbound notifications** with the computer you want alerts from selected.
+
+</Step>
+<Step>
+
+Paste your topic URL into **ntfy topic URL** (for example `https://ntfy.sh/kc-alerts-8f2a9c4e1b`, or your own self-hosted server URL).
+
+</Step>
+<Step>
+
+Choose which events should trigger a notification and click **Save**.
+
+</Step>
+</Steps>
+
+<Callout type="warn" title="Treat your ntfy topic URL like a password">
+  Anyone who knows the topic name on a public ntfy server can read its alerts. Use a long, unguessable topic name or a private self-hosted ntfy server.
+</Callout>
+
+## Phone push gateway
+
+If you run or connect to a KingsCode push gateway, enter its HTTPS origin (without a path or query string) in **Phone push (KingsCode gateway)**. The gateway sends content-free notifications with a generic title and link through Apple or Google push services.
+
+Leave either URL blank and save to turn that channel off.
+
+## Events you can watch
+
+Toggle alerts independently for each event:
+
+| Event | When it fires |
+| --- | --- |
+| **Approval requested** | An agent paused and needs you to approve or decline a command or edit |
+| **Input requested** | An agent asked a question and is waiting for your answer |
+| **Secret requested** | An agent opened a private secret card for a credential |
+| **Run finished** | A turn completed |
+| **Run failed** | A turn ended with an error |
+| **Knight notification** | A knight posted an alert |
+
+To get notified only when something blocks progress, turn on **Approval requested**, **Input requested**, **Secret requested** and **Run failed**, and leave **Run finished** off.

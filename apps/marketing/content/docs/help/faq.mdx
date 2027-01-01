@@ -1,0 +1,41 @@
+---
+title: Questions
+description: Short answers about cost, privacy and what KingsCode can do.
+icon: MessageCircle
+---
+
+## Is KingsCode free?
+
+Yes. The app is free and open source under the MIT License. You pay your agent's provider for models. [KingsCode Cloud](/cloud) is an optional paid service.
+
+## Do I need an API key?
+
+Usually not. Agents such as Claude Code and Codex can sign in with a subscription account. [KingsCode Cloud models](/docs/agents/kingscode-cloud) need no key either.
+
+## Does my code go to KingsCode?
+
+Not in normal use. It goes from your computer to the agent's provider. It reaches a KingsCode service only when you choose one that needs it, such as deploying. See [Data and privacy](/docs/reference/data-and-privacy).
+
+## Can I use several agents at once?
+
+Yes. Give each its own thread, and its own [worktree](/docs/threads/worktrees) if they edit the same project.
+
+## Can I switch agents partway through?
+
+Yes. Choose another agent's model in the same thread, and the conversation carries over.
+
+## Can I undo what an agent did?
+
+You can [rewind a thread](/docs/threads/forks-and-side-chats#rewind) and restore the files. That can't undo things outside the project, such as a push, a sent message or a deleted database. Use Supervised mode for that kind of work.
+
+## Does it work without Git?
+
+Yes, but you lose worktrees, branches and pull requests. Undoing mistakes is much easier with Git.
+
+## Can I use it from my phone?
+
+There's no app in the stores yet. You can [connect an assistant](/docs/computers/assistants) such as Claude or ChatGPT to check on your agents and start work.
+
+## Does it work offline?
+
+The app opens, and you can read threads and files. Agents need a connection to their provider, unless you've set one up with a local model.

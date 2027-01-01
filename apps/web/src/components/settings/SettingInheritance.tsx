@@ -6,7 +6,7 @@ import {
   type ServerSettings,
   type WorktreeSubmodules,
 } from "@kingscode/contracts";
-import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
+import { CheckIcon, CaretRightIcon, StackIcon } from "@phosphor-icons/react";
 import * as Equal from "effect/Equal";
 import { msg, T, useGT, useMessages } from "gt-react";
 
@@ -296,7 +296,7 @@ export function SettingInheritance({
         }
         label={overrideSummary}
       >
-        <LayersIcon
+        <StackIcon
           className={cn(
             "size-3",
             state === "overridden" && "text-primary",
@@ -382,7 +382,7 @@ export function SettingInheritance({
                               ? gt("Environment")
                               : winningLayer?.label}
                           </span>
-                          <ChevronRightIcon
+                          <CaretRightIcon
                             aria-hidden
                             className="size-3 shrink-0 text-muted-foreground [[data-panel-open]_&]:rotate-90"
                           />
@@ -428,7 +428,7 @@ export function SettingInheritance({
                     <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground">
                       {foldOverrides ? (
                         <CollapsibleTrigger render={<InlineButton tone="muted" />}>
-                          <ChevronRightIcon
+                          <CaretRightIcon
                             aria-hidden
                             className="size-3 [[data-panel-open]_&]:rotate-90"
                           />

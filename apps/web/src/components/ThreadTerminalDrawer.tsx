@@ -17,13 +17,13 @@ import {
   type TerminalSessionState,
 } from "@kingscode/client-runtime/state/terminal";
 import {
-  Plus,
-  Square,
-  SquareSplitHorizontal,
-  SquareSplitVertical,
-  TerminalSquare,
-  Trash2,
-} from "lucide-react";
+  PlusIcon,
+  SquareIcon,
+  SquareSplitHorizontalIcon,
+  SquareSplitVerticalIcon,
+  TerminalWindowIcon,
+  TrashIcon,
+} from "@phosphor-icons/react";
 import {
   AuthPreviewOperateScope,
   AuthFilesystemReadScope,
@@ -1521,10 +1521,10 @@ function TerminalSidebarGroup({
       ? gt("Stacked", { $context: "terminals split vertically" })
       : gt("Side by side", { $context: "terminals split horizontally" });
   const GroupIcon = !isSplitGroup
-    ? Square
+    ? SquareIcon
     : terminalGroup.splitDirection === "vertical"
-      ? SquareSplitVertical
-      : SquareSplitHorizontal;
+      ? SquareSplitVerticalIcon
+      : SquareSplitHorizontalIcon;
 
   return (
     <div className="pb-0.5">
@@ -1571,10 +1571,10 @@ function TerminalSidebarGroup({
                   onClick={() => onCloseTerminal(terminalId)}
                   tooltip={closeTerminalLabel}
                 >
-                  <TerminalSquare className="size-3 shrink-0" />
+                  <TerminalWindowIcon className="size-3 shrink-0" />
                 </PanelTabCloseButton>
               ) : (
-                <TerminalSquare className="size-3 shrink-0" />
+                <TerminalWindowIcon className="size-3 shrink-0" />
               )}
               <button
                 type="button"
@@ -1976,7 +1976,7 @@ export default function ThreadTerminalDrawer({
               onClick={onSplitTerminalAction}
               label={splitTerminalActionLabel}
             >
-              <SquareSplitHorizontal className="size-3.25" />
+              <SquareSplitHorizontalIcon className="size-3.25" />
             </TerminalActionButton>
             <div className="h-4 w-px bg-border/80" />
             <TerminalActionButton
@@ -1989,7 +1989,7 @@ export default function ThreadTerminalDrawer({
               onClick={onSplitTerminalVerticalAction}
               label={splitTerminalVerticalActionLabel}
             >
-              <SquareSplitVertical className="size-3.25" />
+              <SquareSplitVerticalIcon className="size-3.25" />
             </TerminalActionButton>
             <div className="h-4 w-px bg-border/80" />
             <TerminalActionButton
@@ -1998,7 +1998,7 @@ export default function ThreadTerminalDrawer({
               onClick={onNewTerminalAction}
               label={newTerminalActionLabel}
             >
-              <Plus className="size-3.25" />
+              <PlusIcon className="size-3.25" />
             </TerminalActionButton>
             <div className="h-4 w-px bg-border/80" />
             <TerminalActionButton
@@ -2007,7 +2007,7 @@ export default function ThreadTerminalDrawer({
               onClick={() => confirmCloseTerminal(resolvedActiveTerminalId)}
               label={closeTerminalActionLabel}
             >
-              <Trash2 className="size-3.25" />
+              <TrashIcon className="size-3.25" />
             </TerminalActionButton>
           </div>
         </div>
@@ -2053,7 +2053,7 @@ export default function ThreadTerminalDrawer({
                     onClick={onSplitTerminalAction}
                     label={splitTerminalActionLabel}
                   >
-                    <SquareSplitHorizontal className="size-3.25" />
+                    <SquareSplitHorizontalIcon className="size-3.25" />
                   </TerminalActionButton>
                   <TerminalActionButton
                     disabled={!canOperateTerminal}
@@ -2065,7 +2065,7 @@ export default function ThreadTerminalDrawer({
                     onClick={onSplitTerminalVerticalAction}
                     label={splitTerminalVerticalActionLabel}
                   >
-                    <SquareSplitVertical className="size-3.25" />
+                    <SquareSplitVerticalIcon className="size-3.25" />
                   </TerminalActionButton>
                   <TerminalActionButton
                     disabled={!canOperateTerminal}
@@ -2073,7 +2073,7 @@ export default function ThreadTerminalDrawer({
                     onClick={onNewTerminalAction}
                     label={newTerminalActionLabel}
                   >
-                    <Plus className="size-3.25" />
+                    <PlusIcon className="size-3.25" />
                   </TerminalActionButton>
                   <TerminalActionButton
                     disabled={!canOperateTerminal}
@@ -2081,7 +2081,7 @@ export default function ThreadTerminalDrawer({
                     onClick={() => confirmCloseTerminal(resolvedActiveTerminalId)}
                     label={closeTerminalActionLabel}
                   >
-                    <Trash2 className="size-3.25" />
+                    <TrashIcon className="size-3.25" />
                   </TerminalActionButton>
                 </div>
               </div>

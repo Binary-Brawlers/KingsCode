@@ -8,7 +8,8 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
-import { useChatCanvas } from "./ChatCanvasContext";
+import { createStore, useStore, type StoreApi } from "zustand";
+import { useChatCanvasRegisterTimeline, useChatCanvasTimelineEndInset } from "./ChatCanvasContext";
 import { WorkLogBlock } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@kingscode/contracts";
@@ -43,10 +44,12 @@ import {
   use,
   useContext,
   useLayoutEffect,
+  useMemo,
   useEffect,
   useEffectEvent,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
   type SyntheticEvent,
 } from "react";
@@ -60,13 +63,13 @@ import type { CodexArtifactTemplate } from "@kingscode/shared/codexArtifactTempl
 import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
 import {
   ArrowRightIcon,
-  BotIcon,
-  CircleAlertIcon,
-  MessagesSquareIcon,
-  Minimize2Icon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-} from "lucide-react";
+  RobotIcon,
+  WarningCircleIcon,
+  ChatsIcon,
+  ArrowsInSimpleIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+} from "@phosphor-icons/react";
 import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { buildThreadMediaGallery } from "./threadMediaGallery";
@@ -153,6 +156,8 @@ import {
 } from "./timelineViewport";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
+import { KnightWorkRow } from "./KnightWorkRow";
+import { type KnightWorkGroup, placeKnightWork } from "./knightWork.logic";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
 
@@ -176,21 +181,28 @@ const TIMELINE_LIST_HEADER = <div className="h-3 sm:h-4" />;
 const TIMELINE_LIST_FADE_HEADER = (
   <div className="h-[var(--workspace-titlebar-scroll-fade-height)]" />
 );
-// A floating preview over the lower half of a narrow chat covers the timeline's last rows,
-// so the end must scroll them above it as it does for the composer.
-function resolveTimelineEndInset(composerInset: number, canvas: ReturnType<typeof useChatCanvas>) {
-  const frame = canvas?.layout.overlapsChat ? canvas.layout.frame : null;
-  const height = canvas?.container.height ?? 0;
-  if (!frame || frame.y + frame.height / 2 < height / 2) return composerInset;
-  return Math.max(composerInset, Math.ceil(height - frame.y));
+
+// Gutter and scroll changes only invalidate the minimap, even when the hit strip
+// changes width on every pixel of a panel drag.
+type MinimapProps = ComponentProps<typeof TimelineMinimap>;
+type MinimapState = Pick<MinimapProps, "hasPersistentGutter" | "hitStrip" | "currentIndex" | "atEnd">;
+
+function MeasuredTimelineMinimap({
+  store,
+  ...props
+}: Omit<MinimapProps, keyof MinimapState> & { store: StoreApi<MinimapState> }) {
+  const state = useStore(store);
+  return <TimelineMinimap {...props} {...state} />;
 }
 
 function TimelineListFooter({
   composerInset,
+  observeGutter,
   onGrow,
   children,
 }: {
   readonly composerInset: number;
+  readonly observeGutter: (lane: HTMLDivElement | null) => (() => void) | undefined;
   readonly onGrow: (() => void) | undefined;
   readonly children?: ReactNode;
 }) {
@@ -210,11 +222,15 @@ function TimelineListFooter({
     <div>
       <div ref={contentRef}>{children}</div>
       <div aria-hidden style={{ height: composerInset }} />
-      <div aria-hidden className="h-3 sm:h-4" />
+      {/* A fixed-height sample of the same frame and lane as every virtualized row. */}
+      <div aria-hidden className="messages-timeline-row-frame h-3 sm:h-4">
+        <div ref={observeGutter} className="chat-content-lane h-full" />
+      </div>
     </div>
   );
 }
 
+const NO_KNIGHT_WORK: ReadonlyArray<KnightWorkGroup> = [];
 const EMPTY_TIMELINE_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
 const TIMELINE_MAINTAIN_SCROLL_AT_END = {
   animated: false,
@@ -335,6 +351,8 @@ interface MessagesTimelineProps {
   workspaceRoot: string | undefined;
   skills?: ReadonlyArray<ServerProviderSkill>;
   runs: ReadonlyArray<HandoffTimelineRun>;
+  /** What knights were asked in this thread. */
+  knightWork?: ReadonlyArray<KnightWorkGroup>;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
   onAnchorSizeChanged: (messageId: MessageId, size: number) => void;
@@ -438,6 +456,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   workspaceRoot,
   skills = EMPTY_TIMELINE_SKILLS,
   runs: runsProp,
+  knightWork = NO_KNIGHT_WORK,
   anchorMessageId,
   onAnchorReady,
   onAnchorSizeChanged,
@@ -452,8 +471,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   historyControls,
 }: MessagesTimelineProps) {
   const gt = useGT();
-  const canvas = useChatCanvas();
-  const contentInsetEndAdjustment = resolveTimelineEndInset(composerInsetEnd, canvas);
+  const registerTimeline = useChatCanvasRegisterTimeline();
+  const contentInsetEndAdjustment = useChatCanvasTimelineEndInset(composerInsetEnd);
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
@@ -794,7 +813,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     `${listIdentityKey}\0${workspaceRoot ?? ""}`,
     rowsInput,
   );
-  const rows = useStableRows(rawRows, listIdentityKey);
+  // Memoized by hand: useStableRows compares the rows it is given by identity while rendering.
+  const placedRows = useMemo(
+    () => (knightWork.length === 0 ? rawRows : placeKnightWork(rawRows, knightWork)),
+    [rawRows, knightWork],
+  );
+  const rows = useStableRows(placedRows, listIdentityKey);
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
@@ -891,7 +915,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onCitationListLoad();
     setFindListReady(true);
   };
-  const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
+  const [minimapStore] = useState(() =>
+    createStore<MinimapState>(() => ({
+      hasPersistentGutter: false,
+      hitStrip: { left: 0, width: 0 },
+      currentIndex: null,
+      atEnd: false,
+    })),
+  );
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
   // while full screen releases its pin too.
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
@@ -922,9 +953,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           ...(alwaysRenderIndices.length === 0 ? {} : { indices: alwaysRenderIndices }),
           ...(alwaysRenderKeys.length === 0 ? {} : { keys: alwaysRenderKeys }),
         };
-  const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
-  const [minimapCurrentIndex, setMinimapCurrentIndex] = useState<number | null>(null);
-  const [minimapAtEnd, setMinimapAtEnd] = useState(false);
+
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
       onAnchorReady(anchorMessageId, info.anchorIndex);
@@ -1011,14 +1040,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       visibleEnd: currentRange.end,
       rowIndices: minimapRowIndices,
     });
-    setMinimapCurrentIndex((current) =>
-      current === nextCurrentIndex ? current : nextCurrentIndex,
-    );
-    // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
-    setMinimapAtEnd(
+    // The exact bottom, since Next can still scroll inside the follow re-arm zone.
+    const atEnd =
       viewport !== undefined &&
-        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1,
-    );
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1;
+    const current = minimapStore.getState();
+    if (current.currentIndex !== nextCurrentIndex || current.atEnd !== atEnd) {
+      minimapStore.setState({ currentIndex: nextCurrentIndex, atEnd });
+    }
   });
 
   const minimapRefreshFrameRef = useRef<number | null>(null);
@@ -1089,23 +1118,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     scheduleMinimapRefresh();
   };
 
-  const measureTimelineGutter = (viewportElement: HTMLElement) => {
-    const lane = viewportElement.querySelector<HTMLElement>("[data-timeline-root]");
-    // ChatCanvas can shift the lane off center, so measure the gutter the minimap sits in.
-    const sideGutter = lane
-      ? lane.getBoundingClientRect().left - viewportElement.getBoundingClientRect().left
-      : 0;
-    const nextHasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(sideGutter);
-    setMinimapHasPersistentGutter((current) =>
-      current === nextHasPersistentGutter ? current : nextHasPersistentGutter,
-    );
-    const nextHitStrip = resolveTimelineMinimapHitStrip(sideGutter);
-    setMinimapHitStrip((current) =>
-      current.left === nextHitStrip.left && current.width === nextHitStrip.width
-        ? current
-        : nextHitStrip,
-    );
-  };
   // Rows added, removed or rewrapped (chat width) change the content size,
   // which moves the scroll position, the overflow, and the content lane width.
   const handleContentSizeChanged = useStableCallback((laidOutData: unknown) => {
@@ -1116,33 +1128,27 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
     handleScroll();
   });
-  // The content lane only moves or changes width with the viewport, the chat
-  // width setting or the canvas insets (which resize its row frame), never with
-  // streamed content; measuring per content frame would force a layout on every chunk.
-  const measuredLaneWidthRef = useRef<string | null>(null);
-  const observeLaneWidth = (lane: HTMLDivElement | null) => {
+  // The frame catches inset changes that move a full-width lane without resizing it.
+  // One subscription batches all three boxes, regardless of how many rows rewrap.
+  const observeGutter = useStableCallback((lane: HTMLDivElement | null) => {
     const frame = lane?.parentElement;
-    if (!lane || !frame) return;
-    return observeResize([frame, lane], () => {
-      const widths = `${frame.clientWidth}:${lane.clientWidth}`;
-      if (widths === measuredLaneWidthRef.current) return;
-      measuredLaneWidthRef.current = widths;
-      const viewportElement = lane.closest<HTMLElement>("[data-assistant-citation-viewport]");
-      if (viewportElement) measureTimelineGutter(viewportElement);
+    const viewport = lane?.closest<HTMLElement>("[data-assistant-citation-viewport]");
+    if (!lane || !frame || !viewport) return;
+    return observeResize([viewport, frame, lane], (entries) => {
+      if (entries.some((entry) => entry.target === viewport)) scheduleMinimapRefresh();
+      const gutter = lane.getBoundingClientRect().left - viewport.getBoundingClientRect().left;
+      const hasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(gutter);
+      const hitStrip = resolveTimelineMinimapHitStrip(gutter);
+      const current = minimapStore.getState();
+      if (
+        current.hasPersistentGutter !== hasPersistentGutter ||
+        current.hitStrip.left !== hitStrip.left ||
+        current.hitStrip.width !== hitStrip.width
+      ) {
+        minimapStore.setState({ hasPersistentGutter, hitStrip });
+      }
     });
-  };
-  const attachTimelineViewportElement = (viewportElement: HTMLDivElement | null) => {
-    setTimelineViewportElement(viewportElement);
-    if (!viewportElement) return;
-    const stopObserving = observeResize(viewportElement, () => {
-      measureTimelineGutter(viewportElement);
-      scheduleMinimapRefresh();
-    });
-    return () => {
-      stopObserving();
-      setTimelineViewportElement(null);
-    };
-  };
+  });
 
   const openThreadMedia = useStableCallback((key: string) => {
     if (!citationThreadRef) return;
@@ -1299,7 +1305,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                     environment: parentThreadLink.environmentLabel,
                   })
             }
-            icon={parentThreadLink.sideChat ? MessagesSquareIcon : BotIcon}
+            icon={parentThreadLink.sideChat ? ChatsIcon : RobotIcon}
             {...(parentThreadLink.open === undefined
               ? {}
               : {
@@ -1318,7 +1324,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     </>
   );
 
-  const registerTimeline = canvas?.registerTimeline;
   const shouldPreserveReadingPosition = useStableCallback(
     () =>
       !liveFollowEnabled &&
@@ -1453,7 +1458,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
         onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
       >
         <div
-          ref={observeLaneWidth}
           // An HTML preview can run wider than this lane, which stays the chat column's width.
           className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
           data-timeline-root="true"
@@ -1469,6 +1473,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const timelineListFooter = (
     <TimelineListFooter
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
+      observeGutter={observeGutter}
       onGrow={onFooterGrow}
     >
       {footer}
@@ -1523,7 +1528,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       <MarkdownFindContext value={findActive}>
         <TimelineRowActivityCtx value={activityState}>
           <TooltipScrollDismissArea
-            ref={attachTimelineViewportElement}
+            ref={setTimelineViewportElement}
             className="relative h-full min-h-0"
             data-assistant-citation-viewport="true"
           >
@@ -1583,12 +1588,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
-            <TimelineMinimap
+            <MeasuredTimelineMinimap
+              store={minimapStore}
               items={minimapItems}
-              hasPersistentGutter={minimapHasPersistentGutter}
-              hitStrip={minimapHitStrip}
-              currentIndex={minimapCurrentIndex}
-              atEnd={minimapAtEnd}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}
               onSelect={(item) => {
@@ -1795,6 +1797,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
+      {row.kind === "knight-work" ? <KnightWorkRow row={row} /> : null}
     </div>
   );
 });
@@ -1836,9 +1839,9 @@ function ContextCompactionTimelineRow({
   const content = (
     <span className="flex min-w-0 items-center gap-1.5">
       {row.failed ? (
-        <CircleAlertIcon aria-hidden="true" className="size-3 shrink-0" />
+        <WarningCircleIcon aria-hidden="true" className="size-3 shrink-0" />
       ) : (
-        <Minimize2Icon aria-hidden="true" className="size-3" />
+        <ArrowsInSimpleIcon aria-hidden="true" className="size-3" />
       )}
       {row.tokenCounts ? (
         <>
@@ -1971,9 +1974,9 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
             {error ? ` · ${error}` : ""}
           </span>
           {row.expanded ? (
-            <ChevronDownIcon className="size-3.5" />
+            <CaretDownIcon className="size-3.5" />
           ) : (
-            <ChevronRightIcon className="size-3.5" />
+            <CaretRightIcon className="size-3.5" />
           )}
         </button>
         <TimelineRowTimestamp
@@ -2005,9 +2008,9 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
         className="flex w-full cursor-pointer select-none items-center gap-2 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-left transition-colors hover:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       >
         {row.expanded ? (
-          <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <CaretDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
         ) : (
-          <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <CaretRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
         )}
         <span className="text-xs font-medium text-foreground/80">
           {row.label}

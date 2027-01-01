@@ -1,0 +1,41 @@
+---
+title: KingsCode documentation
+description: Run Claude Code, Codex and other coding agents in one desktop app, and stay in charge of what they change.
+icon: Crown
+---
+
+KingsCode is a free, open source desktop app for working with coding agents. You open a project, pick an agent and describe a task. KingsCode shows you each command and edit, asks for approval when you want it to, and helps you review, commit and ship the result.
+
+The agents run on your own computer with your own accounts. These guides cover **KingsCode 0.4.7**.
+
+<Cards>
+  <Card title="Install KingsCode" description="Download the app for macOS, Windows or Linux." href="/docs/get-started/installation" />
+  <Card title="Finish your first task" description="Go from an empty window to a reviewed change." href="/docs/get-started/quickstart" />
+  <Card title="Tour the workspace" description="See where diffs, browser preview, boards and shortcuts live." href="/docs/get-started/workspace-tour" />
+  <Card title="What's new in 0.4.7" description="Knights, a monthly budget, stopping dev servers and more." href="/docs/help/changelog" />
+</Cards>
+
+## What do you want to do?
+
+| Goal | Start here |
+| --- | --- |
+| Ship a feature from plan to merged PR | [Ship a feature end to end](/docs/guides/ship-a-feature) |
+| Keep an agent's edits away from your files | [Worktrees](/docs/threads/worktrees) |
+| Draw a wireframe or co-edit a diagram with an agent | [Boards and sketching](/docs/threads/boards-and-sketching) |
+| Try one task with several models | [Compare models](/docs/threads/compare-models) |
+| Have agents that each specialize in one job | [Knights](/docs/automate/bots) |
+| Keep knights floating over other apps | [Knights on your desktop](/docs/automate/companion) |
+| Teach agents repeatable procedures with `SKILL.md` | [Skills](/docs/agents/skills) |
+| Check a web app while an agent builds it | [Browser preview](/docs/code/browser) |
+| Use agents on a server or second computer | [Your other computers](/docs/computers) |
+| Put a project online | [Deploy a project](/docs/code/deploy) |
+
+## What KingsCode includes, and what it doesn't
+
+KingsCode provides the workspace: threads, approvals, diffs, terminals, a browser, Git tools and automation. The agent provides the model. You need an account or API key for at least one agent, and its provider decides the price and limits. [KingsCode Cloud models](/docs/agents/kingscode-cloud) are the exception: you pay for them from your Cloud wallet.
+
+Your projects and conversations stay on your computer. An agent sends its provider whatever the task needs, such as your prompt and parts of your files. [Data and privacy](/docs/reference/data-and-privacy) has the details.
+
+<Callout type="warn" title="KingsCode is early software">
+  It is in active development and changes often. Keep your work in Git, and commit before you hand an agent a large task.
+</Callout>

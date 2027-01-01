@@ -22,7 +22,11 @@ export function matchAssignmentsForScope(
   threadId?: string | null,
 ): ReadonlyArray<BotAssignment> {
   return assignments.filter(
-    (a) => a.sourceScopeKey === scopeKey || (!!threadId && a.sourceThreadId === threadId),
+    (a) =>
+      a.sourceScopeKey === scopeKey ||
+      (!!threadId &&
+        (a.sourceThreadId === threadId ||
+          (!a.sourceThreadId && a.steps.some((step) => step.threadId === threadId)))),
   );
 }
 

@@ -3,16 +3,16 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentsWithScope, readEnvironmentScope } from "../../state/session";
 import {
-  ChevronDownIcon,
-  CircleXIcon,
-  EllipsisIcon,
-  FileJsonIcon,
+  CaretDownIcon,
+  XCircleIcon,
+  DotsThreeIcon,
+  BracketsCurlyIcon,
   MinusIcon,
   PlusIcon,
-  SearchIcon,
-  TriangleAlertIcon,
+  MagnifyingGlassIcon,
+  WarningIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { useLocation } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
@@ -128,7 +128,7 @@ function KeybindingsSearchInput({
   return (
     <InputGroup className="min-w-0 basis-full **:[input]:h-9 sm:basis-0 sm:flex-1 sm:**:[input]:h-8">
       <InputGroupAddon>
-        <SearchIcon aria-hidden className="size-3.5" />
+        <MagnifyingGlassIcon aria-hidden className="size-3.5" />
       </InputGroupAddon>
       {/* Native search inputs clear on Escape even during IME composition. */}
       <InputGroupInput
@@ -243,7 +243,7 @@ function WarningTooltipIcon({
       }
       label={children}
     >
-      <TriangleAlertIcon className="size-3.5" />
+      <WarningIcon className="size-3.5" />
     </SharedTooltipTrigger>
   );
 }
@@ -666,7 +666,7 @@ function WhenExpressionBuilder({
         </InputGroup>
         {parseError ? (
           <div className="flex items-center gap-1.5 text-2xs text-destructive">
-            <CircleXIcon className="size-3.5" />
+            <XCircleIcon className="size-3.5" />
             {parseError}
           </div>
         ) : null}
@@ -963,7 +963,7 @@ function WhenClauseControl({
         aria-label={editLabel}
       >
         <span className="truncate font-mono">{expression || gt("Always")}</span>
-        <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
+        <CaretDownIcon className="size-3.5 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={6}>
         <WhenExpressionBuilder
@@ -1010,7 +1010,7 @@ function KeybindingRowMenu({
           />
         }
       >
-        <EllipsisIcon className="size-3.5" />
+        <DotsThreeIcon className="size-3.5" />
       </MenuTrigger>
       <MenuPopup align="end">
         {canReset ? (
@@ -1469,7 +1469,7 @@ function BrowserKeybindingNotice() {
         delay={200}
         render={
           <Button size="icon-micro" variant="ghost-muted" aria-label={message}>
-            <TriangleAlertIcon className="size-3.5 text-warning" />
+            <WarningIcon className="size-3.5 text-warning" />
           </Button>
         }
       />
@@ -1709,7 +1709,7 @@ export function KeybindingsSettingsPanel() {
                 onClick={openKeybindingsFile}
                 aria-label={gt("Open keybindings.json")}
               >
-                <FileJsonIcon aria-hidden className="size-4" />
+                <BracketsCurlyIcon aria-hidden className="size-4" />
               </Button>
             }
             label={

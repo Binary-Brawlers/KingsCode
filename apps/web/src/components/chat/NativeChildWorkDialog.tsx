@@ -7,7 +7,7 @@ import type {
 } from "@kingscode/contracts";
 import { KINGSCODE_SUPPORTS } from "../../kingsCodeFeatures";
 import { T, useGT } from "gt-react";
-import { ListTreeIcon } from "lucide-react";
+import { TreeStructureIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -38,7 +38,7 @@ export function NativeChildWorkDialog(props: {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
-        <ListTreeIcon />
+        <TreeStructureIcon />
         <span className="@max-[420px]/composer-surface:sr-only">
           <T>Subagent work</T>
         </span>

@@ -1,6 +1,15 @@
 "use client";
 
 import {
+  CaretRightIcon,
+  FileTextIcon,
+  FolderIcon,
+  MagnifyingGlassIcon,
+  NotePencilIcon,
+  PaperclipIcon,
+  WrenchIcon,
+} from "@phosphor-icons/react";
+import {
   ArrowUp,
   Check,
   GitBranch,
@@ -31,22 +40,8 @@ const DEFAULT_PROMPT = "Ask anything. @ files, $ skills, / commands";
 type Status = "Working" | "Approval" | "Plan" | "Done";
 type Decision = "pending" | "approved" | "always" | "declined";
 
-/* Small glyphs the shared icon set does not have, drawn in the same line style. */
-export function Glyph({ d, size = 14 }: { d: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
-const SEARCH = "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm9 3-4-4";
-const FOLDER = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z";
-const COMPOSE = "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z";
-export const CLIP = "m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7";
-const WRENCH = "M14.7 6.3a4 4 0 0 0 5 5L22 14l-8 8-2.3-2.3a4 4 0 0 0-5-5L4 12l8-8Z";
-export const CHEVRON = "m9 6 6 6-6 6";
-const DOC = "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Zm0 0v5h5";
+/* Phosphor icon helpers shared across interactive marketing demos. */
+export { CaretRightIcon, PaperclipIcon };
 
 function ClaudeMark({ size = 14 }: { size?: number }) {
   // eslint-disable-next-line @next/next/no-img-element
@@ -79,7 +74,7 @@ function UserTurn({ children }: { children: ReactNode }) {
 function Worked({ time }: { time: string }) {
   return (
     <div className="kc-worked">
-      Worked for {time} <Glyph d={CHEVRON} size={12} />
+      Worked for {time} <CaretRightIcon size={12} aria-hidden="true" />
     </div>
   );
 }
@@ -156,7 +151,7 @@ function ApprovalScene({ decision, decide }: { decision: Decision; decide: (deci
       <div className="kc-worked">Working for 6s</div>
       <div className="kc-call">
         <div className="kc-tool">
-          <Glyph d={WRENCH} />
+          <WrenchIcon size={14} aria-hidden="true" />
           <span className="mono">Run pnpm --filter web test invoices</span>
         </div>
         <pre className="kc-raw">
@@ -310,7 +305,7 @@ const DiffPanel = memo(function DiffPanel() {
   return (
     <>
       <div className="kc-panel-bar">
-        <span className="tab"><Glyph d={DOC} size={12} /> Diff</span>
+        <span className="tab"><FileTextIcon size={12} aria-hidden="true" /> Diff</span>
         <span className="add">+</span>
       </div>
       <div className="kc-panel-tools">
@@ -373,7 +368,7 @@ function ThreadCard({ badge, project, title, status, current, time = "now" }: {
 const EmptyPanel = memo(function EmptyPanel() {
   return (
     <>
-      <div className="kc-panel-bar"><span className="tab"><Glyph d={DOC} size={12} /> Diff</span></div>
+      <div className="kc-panel-bar"><span className="tab"><FileTextIcon size={12} aria-hidden="true" /> Diff</span></div>
       <p className="kc-empty">No changes yet</p>
     </>
   );
@@ -383,7 +378,7 @@ const BrowserPanel = memo(function BrowserPanel() {
   return (
     <>
       <div className="kc-panel-bar">
-        <span className="tab muted"><Glyph d={DOC} size={12} /> Diff</span>
+        <span className="tab muted"><FileTextIcon size={12} aria-hidden="true" /> Diff</span>
         <span className="tab"><Globe size={12} /> localhost:5173</span>
       </div>
       <div className="kc-browser">
@@ -596,8 +591,8 @@ const AppScreen = memo(function AppScreen({ step, active, status, busy, typed, p
               KingsCode
             </div>
             <div className="kc-search">
-              <Glyph d={SEARCH} /> Search
-              <span className="tools"><Glyph d={FOLDER} /><Glyph d={COMPOSE} /></span>
+              <MagnifyingGlassIcon size={14} aria-hidden="true" /> Search
+              <span className="tools"><FolderIcon size={14} aria-hidden="true" /><NotePencilIcon size={14} aria-hidden="true" /></span>
             </div>
             <div className="kc-threads">
               <ThreadCard badge="ST" project="storefront" title={TASK} status={status} current />
@@ -620,7 +615,7 @@ const AppScreen = memo(function AppScreen({ step, active, status, busy, typed, p
             <div className="kc-composer">
               <span className={typed ? "typed" : "placeholder"}>{typed ?? placeholder}</span>
               <div className="kc-composer-bar">
-                <Glyph d={CLIP} />
+                <PaperclipIcon size={14} aria-hidden="true" />
                 <span className="model"><ClaudeMark size={13} /> Opus 5.6 High</span>
                 <span className={busy ? "send stop" : "send"} aria-hidden="true">
                   {busy ? <i /> : <ArrowUp size={13} />}

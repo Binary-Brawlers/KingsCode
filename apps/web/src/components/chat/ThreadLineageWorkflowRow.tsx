@@ -7,7 +7,7 @@ import type { SideThreadOpenIntent } from "@kingscode/client-runtime/side-thread
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import type { ProviderDriverKind, ProviderInstanceId, ServerProvider } from "@kingscode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, SquareIcon } from "lucide-react";
+import { CaretDownIcon, SquareIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 
 import { AgentElapsed } from "./AgentElapsed";
@@ -190,7 +190,7 @@ export function ThreadLineageWorkflowRow({
               {stopping ? (
                 <Spinner aria-hidden size="xs" />
               ) : (
-                <SquareIcon aria-hidden className="size-3 fill-current" />
+                <SquareIcon aria-hidden weight="fill" className="size-3" />
               )}
             </SharedTooltipTrigger>
           </div>
@@ -206,7 +206,7 @@ export function ThreadLineageWorkflowRow({
           }
           onClick={() => setExpanded((value) => !value)}
         >
-          <ChevronDownIcon
+          <CaretDownIcon
             aria-hidden
             className={cn(
               "size-3.5 text-muted-foreground transition-transform",

@@ -105,10 +105,11 @@ function PreviewPanelShellFrame(
   const suppressWidthTransition = collapsible && !widthTransition.enabled;
   const attachHost = (host: HTMLDivElement) => {
     hostRef.current = host;
-    const stopObservingRow = observeRow(host);
+    // A shared inlineSize can outlive inline mode (for example in ChatRightPanel).
+    const stopObservingRow = isInline && !maximized ? observeRow(host) : undefined;
     return () => {
       hostRef.current = null;
-      stopObservingRow();
+      stopObservingRow?.();
     };
   };
   // React focus events, unlike a listener added in attachHost, also see content that focuses

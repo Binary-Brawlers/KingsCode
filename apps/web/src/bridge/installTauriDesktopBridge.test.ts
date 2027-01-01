@@ -17,8 +17,11 @@ import * as DateTime from "effect/DateTime";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  COMPUTER_USE_OPEN_THREAD_EVENT,
   createTauriPreviewForwardBridge,
   createTauriSshBridge,
+  createWindowFullscreenTracker,
+  installComputerUseThreadNavigation,
   installNotificationApiAdapter,
   installWindowCloseShortcutGuard,
   isLocalPickFolderTarget,
@@ -379,6 +382,47 @@ describe("isLocalPickFolderTarget", () => {
   });
 });
 
+describe("createWindowFullscreenTracker", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("debounces resize bursts and preserves a trailing refresh behind slow IPC", async () => {
+    vi.useFakeTimers();
+    const initial = Promise.withResolvers<boolean>();
+    const isFullscreen = vi.fn(async () => false).mockReturnValueOnce(initial.promise);
+    const onResized = vi.fn().mockResolvedValue(() => {});
+    const tracker = createWindowFullscreenTracker({ isFullscreen, onResized });
+    const resize = onResized.mock.calls[0]![0] as () => void;
+    const listener = vi.fn();
+    tracker.subscribe(listener);
+
+    resize();
+    await vi.advanceTimersByTimeAsync(100);
+    resize();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(isFullscreen).toHaveBeenCalledTimes(1);
+    initial.resolve(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isFullscreen).toHaveBeenCalledTimes(2);
+    expect(listener.mock.calls).toEqual([[true], [false]]);
+    expect(tracker.get()).toBe(false);
+
+    isFullscreen.mockResolvedValue(true);
+    resize();
+    await vi.advanceTimersByTimeAsync(90);
+    resize();
+    await vi.advanceTimersByTimeAsync(99);
+    expect(isFullscreen).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(isFullscreen).toHaveBeenCalledTimes(3);
+    expect(tracker.get()).toBe(true);
+    resize();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(listener.mock.calls).toEqual([[true], [false], [true]]);
+  });
+});
+
 describe("installWindowCloseShortcutGuard", () => {
   it("prevents default on Cmd+W and Ctrl+W without blocking other shortcuts", () => {
     const listeners = new Map<string, Set<(event: KeyboardEvent) => void>>();
@@ -548,12 +592,45 @@ describe("createDaemonExposureBridge", () => {
   });
 });
 
-describe("notification plugin fallback", () => {
+describe("installNotificationApiAdapter", () => {
   afterEach(() => {
     invokeMock.mockReset();
     listenMock.mockReset();
     vi.unstubAllGlobals();
   });
+
+  it.each(["granted", "denied"] as const)(
+    "lets the plugin publish a %s permission through the adapted window.Notification",
+    async (result) => {
+      let permission: NotificationPermission = "default";
+      let updating = false;
+      class Shim {
+        static get permission() {
+          return permission;
+        }
+        static set permission(value: NotificationPermission) {
+          if (!updating) throw new Error("Readonly property");
+          permission = value;
+        }
+        static async requestPermission() {
+          // Tauri writes to the current global constructor, even after it has been replaced.
+          updating = true;
+          Object.assign(window.Notification, { permission: result });
+          updating = false;
+          return result;
+        }
+      }
+      vi.stubGlobal("window", { Notification: Shim });
+      installNotificationApiAdapter("linux");
+
+      expect(window.Notification.permission).toBe("default");
+      await expect(window.Notification.requestPermission()).resolves.toBe(result);
+      expect(window.Notification.permission).toBe(result);
+      expect(() => Object.assign(window.Notification, { permission: "default" })).toThrow(
+        "Readonly property",
+      );
+    },
+  );
 
   it.each(["declined", "rejected"])(
     "preserves the body when native delivery is %s",
@@ -572,4 +649,52 @@ describe("notification plugin fallback", () => {
       expect(invokeMock).toHaveBeenCalledTimes(2);
     },
   );
+});
+
+describe("computer-use thread navigation", () => {
+  afterEach(() => {
+    listenMock.mockReset();
+    invokeMock.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  it("opens the thread the shell kept, on load and on each handoff", async () => {
+    let handler: EventCallback<unknown> | undefined;
+    listenMock.mockImplementation((_event: string, cb: EventCallback<unknown>) => {
+      handler = cb;
+      return Promise.resolve(() => {});
+    });
+    let waiting: unknown = { environmentId: "env-1", threadId: "thr-0" };
+    invokeMock.mockImplementation(async () => {
+      const taken = waiting;
+      waiting = null;
+      return taken;
+    });
+    const handOff = async (thread: unknown) => {
+      waiting = thread;
+      handler?.({ event: COMPUTER_USE_OPEN_THREAD_EVENT, id: 1, payload: null });
+      await vi.waitFor(() => expect(waiting).toBeNull());
+      await Promise.resolve();
+    };
+    const location = { hash: "#/env-1/other-thread" };
+    vi.stubGlobal("window", { location });
+
+    // Sent while the page was still loading: no event reached it.
+    installComputerUseThreadNavigation();
+    expect(listenMock).toHaveBeenCalledWith(COMPUTER_USE_OPEN_THREAD_EVENT, expect.any(Function));
+    await vi.waitFor(() => expect(location.hash).toBe("#/env-1/thr-0"));
+    expect(invokeMock).toHaveBeenCalledWith("take_computer_use_open_thread");
+
+    await handOff({ environmentId: "env-1", threadId: "thr-1" });
+    expect(location.hash).toBe("#/env-1/thr-1");
+
+    // Already on that thread with a query string: do not reset the route.
+    location.hash = "#/env-1/thr-1?panel=diff";
+    await handOff({ environmentId: "env-1", threadId: "thr-1" });
+    expect(location.hash).toBe("#/env-1/thr-1?panel=diff");
+
+    // Malformed payloads without an environmentId are ignored.
+    await handOff({ threadId: "thr-2" });
+    expect(location.hash).toBe("#/env-1/thr-1?panel=diff");
+  });
 });

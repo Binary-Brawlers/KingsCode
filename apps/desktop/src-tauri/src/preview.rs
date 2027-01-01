@@ -1435,6 +1435,15 @@ pub fn preview_set_bounds(
     Ok(())
 }
 
+/// Records that a tab is not on screen after showing it failed, so the next request to show it
+/// is not taken for a repeat.
+fn mark_preview_hidden(manager: &PreviewManager, tab_id: &str) {
+    if let Some(record) = manager.tabs.lock().get_mut(tab_id) {
+        record.visible = false;
+        record.hidden_since = Instant::now();
+    }
+}
+
 /// Shows or hides a preview child webview.
 #[tauri::command]
 pub fn preview_set_visible(
@@ -1476,6 +1485,9 @@ pub fn preview_set_visible(
         drop(rebuild_guard);
         // Idle eviction destroyed its webview: rebuild it (shown, at its bounds).
         let rebuilt = lookup_webview(&app, &manager, &tab_id);
+        if rebuilt.is_err() {
+            mark_preview_hidden(&manager, &tab_id);
+        }
         let _ = enforce_preview_limits(&app, &manager);
         notify_sweeper(&manager);
         return match rebuilt {
@@ -1488,6 +1500,7 @@ pub fn preview_set_visible(
         if visible {
             let _ = webview.set_bounds(bounds.to_tauri_rect());
             if let Err(err) = webview.show() {
+                mark_preview_hidden(&manager, &tab_id);
                 return Err(format!("Failed to show preview webview: {err}"));
             }
         } else if let Err(err) = webview.hide() {

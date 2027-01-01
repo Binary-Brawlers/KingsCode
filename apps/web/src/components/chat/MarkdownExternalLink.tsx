@@ -1,5 +1,5 @@
 import { faviconUrlForOrigin } from "@kingscode/shared/favicon";
-import { GlobeIcon } from "lucide-react";
+import { GlobeIcon } from "@phosphor-icons/react";
 import { Children, memo, useState, type ReactNode } from "react";
 
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";

@@ -19,9 +19,9 @@ import {
   ArrowRightIcon,
   CheckIcon,
   FolderPlusIcon,
-  SettingsIcon,
-  SparklesIcon,
-} from "lucide-react";
+  GearSixIcon,
+  SparkleIcon,
+} from "@phosphor-icons/react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -233,7 +233,7 @@ export function KingsCodeWelcomePage({
                   <div className="space-y-6">
                     <div className="space-y-2">
                       <div className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card/50 px-2.5 py-1 text-2xs font-medium text-muted-foreground">
-                        <SparklesIcon className="size-3" aria-hidden />
+                        <SparkleIcon className="size-3" aria-hidden />
                         <span>{environmentLabel}</span>
                       </div>
                       <h1
@@ -348,7 +348,7 @@ export function KingsCodeWelcomePage({
                           variant="outline"
                           render={<Link to="/settings/providers" search={{ environmentId }} />}
                         >
-                          <SettingsIcon className="size-3.5" aria-hidden />
+                          <GearSixIcon className="size-3.5" aria-hidden />
                           <T>Settings → Providers</T>
                         </Button>
                       </div>

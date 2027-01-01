@@ -233,7 +233,7 @@ export function createPreviewRunner(
         if (method === "system.settings_get") return { settings: sampleAppSettings() };
         if (method === "system.ui_settings_get") return { settings: null };
         if (method === "system.keybindings_get") return { rules: [] };
-        if (method.startsWith("preview.") || method === "thread.delete") {
+        if (/^(preview|local_servers)\./.test(method) || method === "thread.delete") {
           return onPreviewRpc(method, params);
         }
         throw new Error(`Unexpected mock RPC method: ${method}`);

@@ -1,0 +1,43 @@
+---
+title: Safe setup for teams and production repos
+description: Lock down permissions, secrets, commits and shared access before letting agents touch important codebases.
+icon: Shield
+---
+
+KingsCode defaults to **Full access** so solo experiments move fast. Before working on a shared team repository or anything near production credentials, tighten a few defaults once per project.
+
+## 1. Change the default permission mode for the project
+
+Open **Settings → Threads → Permissions**, select the project at the top of the settings page, and change the default mode from **Full access** to:
+
+- **Supervised** for production services, infrastructure repos or unfamiliar codebases.
+- **Auto-accept edits** when you want edits to flow quickly while still reviewing every shell command.
+
+Review saved rules regularly in **Settings → Chat → Approval rules**, and keep command rules narrow (prefer `pnpm test` over `pnpm`). See [Permissions and approvals](/docs/threads/permissions).
+
+## 2. Keep API keys out of plain text and chat
+
+- **Never paste credentials into the composer.** When an agent needs a token or password at runtime, it uses KingsCode's private secret card (`request_secret`) so the value stays out of chat history.
+- **Use 1Password for provider keys** where available: connect your 1Password account in [Settings → Secrets](/docs/reference/secrets) so agent environment variables read from your vault instead of storing raw keys in settings.
+- **For KingsCode Cloud deploys**, private variables go directly to Cloud on a secure card—the agent only sees variable names. Make sure your app never logs secrets to stdout.
+
+## 3. Keep Git history clean
+
+Open **Settings → Source control & issues** and configure how KingsCode handles commits and pull requests:
+
+- Turn on **Remove agent credits when merging** if your repository rules prohibit AI `Co-Authored-By` trailers in commit history.
+- Turn on **Follow pull request templates** so generated PR descriptions match your team's checklist.
+- Set **Commit and pull request writing** to **Repository conventions**, **Conventional Commits** or your team's **Custom instructions**.
+
+## 4. Isolate edits with worktrees and `kingscode.json`
+
+- Require new threads in the project to start in a **Worktree** (**Settings → Threads → New threads**).
+- Commit a [kingscode.json](/docs/reference/project-file) file to the repo so every teammate gets the same build, lint and test actions without sharing secrets (keep `.env` out of Git).
+- Remember that a worktree isolates files inside the repo, **not** the rest of your computer or network. Use **Supervised** mode whenever external tools, deploy CLIs or production databases are reachable.
+
+## 5. Be deliberate with connected machines and assistants
+
+- Computers signed in to the same [KingsCode Connect](/docs/computers/connect) account trust each other automatically. Only add machines you control.
+- When you [connect an assistant](/docs/computers/assistants), share only the specific projects it needs, start with **Read threads only** or **Start agents that ask first**, and revoke access when you no longer need it.
+- Keep **Browser preview** signed in only to test accounts—an agent using the preview browser shares that profile's cookies.
+- Review [Data and privacy](/docs/reference/data-and-privacy) to confirm what stays local and verify that telemetry remains off unless you explicitly enable it.

@@ -1,0 +1,32 @@
+---
+title: Updates
+description: Update KingsCode, switch between Stable and Beta, and find old versions.
+icon: RefreshCw
+---
+
+KingsCode checks for updates by itself and shows when one is ready. It never installs one without you. To check now, open **Settings → About** and choose **Check for Updates**.
+
+## Stable and Beta
+
+- **Stable** has the tested releases. Use this for normal work.
+- **Beta** gets changes earlier and can be less reliable.
+
+Change this with **Update track** in **Settings → About**.
+
+## Update your servers
+
+The update button in the sidebar updates connected servers as well as the app. Servers and the app work best on the same version. See [SSH](/docs/computers/ssh#update-it) for what happens if an update fails.
+
+To update a server by hand, run the install command again, then restart its service:
+
+```sh
+curl -fsSL https://kingscode.dev/install.sh | sh
+```
+
+## If an update fails
+
+Quit KingsCode, download the latest version from the [home page](/#download) and install it over the old one. Your threads and settings are kept in a separate folder.
+
+## See what changed
+
+Read recent highlights on the [What's new](/docs/help/changelog) page, or browse full notes and downloads on the [GitHub releases page](https://github.com/Binary-Brawlers/KingsCode/releases).

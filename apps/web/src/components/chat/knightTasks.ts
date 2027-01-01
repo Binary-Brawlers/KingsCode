@@ -1,53 +1,7 @@
-import type { Bot, BotRun, BotMessage } from "@kingscode/protocol";
+import type { Bot, BotMessage } from "@kingscode/protocol";
 import type { BotSummary } from "../bots/botStatus.logic";
 
-export type Assignment = { id: string; ordered?: boolean; members: Array<[string, string]> };
-const listeners = new Set<() => void>();
-const tasks = new Map<string, Assignment[]>();
-export function observeTasks(fn: () => void) {
-  listeners.add(fn);
-  return () => {
-    listeners.delete(fn);
-  };
-}
-export function readTasks(key: string) {
-  if (!tasks.has(key)) {
-    try {
-      const saved = JSON.parse(localStorage.getItem("knight.tasks." + key) ?? "[]");
-      if (
-        Array.isArray(saved) &&
-        saved.every(
-          (t) =>
-            typeof t?.id === "string" &&
-            Array.isArray(t.members) &&
-            t.members.every(
-              (p: unknown) =>
-                Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === "string"),
-            ),
-        )
-      )
-        tasks.set(key, saved);
-    } catch {
-      /* private browsing */
-    }
-  }
-  return tasks.get(key);
-}
-export function recordTask(key: string, runs: BotRun[], ordered = false) {
-  const first = runs[0];
-  if (!first) return;
-  const list: Assignment[] = [
-    { id: first.id, ordered, members: runs.map((r): [string, string] => [r.botId, r.id]) },
-    ...(readTasks(key) ?? []).filter((t) => t.id !== first.id),
-  ].slice(0, 10);
-  tasks.set(key, list);
-  try {
-    localStorage.setItem("knight.tasks." + key, JSON.stringify(list));
-  } catch {
-    /* memory only */
-  }
-  for (const fn of listeners) fn();
-}
+export type Assignment = { id: string; members: Array<[string, string]> };
 
 // Only follow a wake from an actual run thread in this assignment.
 export function taskRoster(
@@ -114,7 +68,7 @@ export function teamBrief(
     )
     .join("\n");
   return [
-    "Round Table. Your identity is @" + bot.slug + ".",
+    "You work on the message below as a team. Your identity is @" + bot.slug + ".",
     roster,
     "Each tagged Knight receives a separate run. Follow your named assignment in the brief. If none is named, contribute only your specialty. Avoid duplicate edits. Use bot_message_peer with wake=false for progress or a handoff to an already running teammate. Do not claim another Knight's work.",
     bot.id === lead?.id
@@ -122,7 +76,6 @@ export function teamBrief(
       : "Return your contribution and dependencies to @" +
         lead?.slug +
         " via bot_message_peer (kind reply, wake=false).",
-    "Original brief",
     raw,
   ].join("\n\n");
 }

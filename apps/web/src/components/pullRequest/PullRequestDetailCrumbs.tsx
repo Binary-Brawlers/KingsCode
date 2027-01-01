@@ -2,7 +2,7 @@ import type { ScopedThreadRef } from "@kingscode/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
 import { T, useGT } from "gt-react";
-import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowSquareOutIcon } from "@phosphor-icons/react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -99,7 +99,7 @@ function NumberLink({
           )}
         >
           #{detail.number}
-          <ExternalLinkIcon aria-hidden className="size-2.5" />
+          <ArrowSquareOutIcon aria-hidden className="size-2.5" />
         </button>
       }
       label={openOnHostText}

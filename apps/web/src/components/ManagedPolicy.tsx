@@ -1,6 +1,6 @@
 import type { ManagedPolicySummary } from "@kingscode/contracts";
 import { T, Var } from "gt-react";
-import { BuildingIcon } from "lucide-react";
+import { BuildingIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 

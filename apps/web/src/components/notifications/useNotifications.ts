@@ -110,7 +110,11 @@ export function useNotifications(): NotificationsState {
         })
         .then((result) => {
           const action = result.action;
-          if (action === null) return;
+          if (action === null) {
+            // Budget alerts carry no action, since other clients may have no Usage page.
+            if (notification.sourceId === "usage-budget") void navigate({ to: "/usage" });
+            return;
+          }
           if (action.type === "open_thread") {
             if (primaryEnvironmentId === null) return;
             const ref = scopeThreadRef(primaryEnvironmentId, ThreadId.make(action.threadId));

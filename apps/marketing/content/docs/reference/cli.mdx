@@ -1,0 +1,77 @@
+---
+title: Command line
+description: Every kingscode command and its main options.
+icon: SquareChevronRight
+---
+
+The `kingscode` command manages KingsCode on [a server](/docs/computers/headless-server). To use it on a computer with the desktop app, look for **kingscode command** in **Settings → About**.
+
+| Command | What it does |
+| --- | --- |
+| `kingscode serve` | Runs KingsCode in the foreground |
+| `kingscode service` | Manages the background service |
+| `kingscode pair` | Creates a one-time code for another device |
+| `kingscode clients` | Lists or revokes paired devices |
+| `kingscode connect` | Manages KingsCode Connect |
+| `kingscode info` | Shows the version, addresses and status |
+| `kingscode doctor` | Checks for common problems |
+
+Add `--help` to a command to see its options.
+
+## Service
+
+```sh
+kingscode service install
+kingscode service status
+kingscode service start
+kingscode service logs --follow
+kingscode service repair
+kingscode service uninstall
+```
+
+`repair` updates the service's definition without restarting it.
+
+## Pair a device
+
+| Option | What it does |
+| --- | --- |
+| `--label <name>` | Names the device |
+| `--ttl <duration>` | How long the code works, such as `90s`, `10m` or `1h`. The default is 10 minutes and the maximum is 24 hours |
+| `--scopes <preset>` | `owner`, `operator` or `readonly`. The default is `owner` |
+| `--peer` | Creates a code that links two computers for agents, instead of pairing a device |
+| `--access <level>` | With `--peer`: `read-only`, `approval-required`, `auto-accept-edits`, `auto` or `full-access`. The default is `read-only` |
+| `--project <id>` | With `--peer`: limits it to one project. Repeat it for more |
+
+## Devices
+
+```sh
+kingscode clients list
+kingscode clients revoke CLIENT_ID
+kingscode clients revoke --all
+```
+
+## Connect
+
+```sh
+kingscode connect sign-in --label "Build server"
+kingscode connect status
+kingscode connect accept DEVICE_ID 1234 5678
+kingscode connect reject DEVICE_ID
+kingscode connect assistant
+kingscode connect disable
+```
+
+## Serve
+
+| Option | Default |
+| --- | --- |
+| `--host <address>` | `127.0.0.1`. Only local addresses are allowed |
+| `--port <port>` | `3773` |
+| `--exposure <mode>` | `local-only`, `lan` or `remote-reachable` |
+| `--public-host <host>` | The public name behind a reverse proxy |
+| `--tailscale` | Turns on HTTPS through Tailscale |
+| `--no-web` | Turns off the browser interface |
+
+## Choose another data folder
+
+Commands use `~/.kingscode`. Change it with `--data-dir` or the `KINGSCODE_DATA_DIR` variable. Use the same folder for every command.

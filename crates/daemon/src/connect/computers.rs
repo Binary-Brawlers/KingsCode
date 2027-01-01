@@ -72,7 +72,7 @@ impl Config {
         let name: String = hash.chars().take(48).collect();
         format!("https://{name}{ADDRESS_SUFFIX}")
     }
-    async fn machines(&self) -> Option<Vec<pairing::Machine>> {
+    pub(super) async fn machines(&self) -> Option<Vec<pairing::Machine>> {
         self.request("GET", "machines", None)
             .await
             .and_then(|bytes| serde_json::from_slice::<Listing>(&bytes).ok())

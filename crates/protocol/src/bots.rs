@@ -1060,6 +1060,9 @@ pub struct BotRun {
     pub automation_id: Option<String>,
     /// The chat the run wrote to; null until it starts one.
     pub thread_id: Option<String>,
+    /// The project that chat belongs to; null for a chat on the bot's own page.
+    #[serde(default)]
+    pub project_id: Option<String>,
     /// What the run is about, in the user's words.
     pub subject: Option<String>,
     pub status: BotRunStatus,
@@ -1084,6 +1087,30 @@ pub struct BotRun {
     pub finished_at: Option<String>,
 }
 
+/// One piece of work asked for in a thread, as that thread shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotThreadWork {
+    pub run: BotRun,
+    /// The user's own words; null when another bot asked for it.
+    pub asked: Option<String>,
+    /// The bot's whole final message, where `run.summary` only has the start of it.
+    pub report: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRunsForThreadInput {
+    pub thread_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRunsForThreadResult {
+    /// The work asked for in the thread, oldest first.
+    pub work: Vec<BotThreadWork>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BotRunsListInput {
@@ -1106,12 +1133,19 @@ pub struct BotRunsListResult {
 #[serde(rename_all = "camelCase")]
 pub struct BotRunNowInput {
     pub id: String,
+    /// What the agent is told.
     #[serde(default)]
     #[ts(optional)]
     pub prompt: Option<String>,
+    /// The user's own words. When given, the chat shows these and `prompt` only reaches the agent.
+    #[serde(default)]
+    #[ts(optional)]
+    pub asked: Option<String>,
+    /// The project to work in. The chat is one of its threads and starts in its folder.
     #[serde(default)]
     #[ts(optional)]
     pub project_id: Option<String>,
+    /// The thread it was asked from, which then shows the work and shares its folder.
     #[serde(default)]
     #[ts(optional)]
     pub source_thread_id: Option<String>,

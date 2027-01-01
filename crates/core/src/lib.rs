@@ -24,6 +24,7 @@ pub mod store;
 pub mod thread_groups;
 pub mod thread_links;
 pub mod thread_messages;
+pub mod tool_history;
 pub mod uncertain;
 pub mod usage_limit;
 
@@ -49,7 +50,7 @@ pub use bots::{
 };
 pub use bus::{EventBus, GlobalBroadcastItem, ThreadBroadcastItem};
 pub use cloud_app_links::CloudAppLink;
-pub use db::CoreDb;
+pub use db::{CoreDb, DatabaseSpace};
 pub use environment_meta::{EnvironmentMeta, MachineKind};
 pub use fork::{ForkThreadRequest, ForkedThread};
 pub use peer_link_store::{
@@ -60,13 +61,14 @@ pub use retention::{
     DEFAULT_HISTORY_KEEP_LATEST_PER_PARENT, DEFAULT_HISTORY_RETENTION_MS, HistoryPruneReport,
 };
 pub use store::{
-    ApprovalResolution, CoreStore, ThreadSubscription, TrackedProcess, UserInputResolution,
+    ApprovalResolution, BotChatShown, CoreStore, ThreadSubscription, TrackedProcess, UserInputResolution,
 };
 pub use thread_groups::{
     can_share_group, new_group_for, same_thread_group, same_thread_group_membership,
     sanitize_group_name, validate_thread_group,
 };
 pub use thread_messages::ThreadMessage;
+pub use tool_history::{SUBAGENT_TOOL_HISTORY_RETENTION_MS, ToolHistoryPruneReport};
 pub use uncertain::{UncertainAction, UncertainStatus};
 
 /// Errors returned by `kingscode-core` persistence and event-bus operations.

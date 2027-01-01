@@ -219,8 +219,16 @@ import {
   TurnItemId,
   WS_METHODS,
   type AgentSessionImportInput,
+  AssetAttachmentNotFoundError,
+  AssetPreviewTypeValidationError,
+  AssetWorkspaceAssetInspectionError,
+  AssetWorkspaceAssetNotFoundError,
+  AssetWorkspaceContextNotFoundError,
+  AssetWorkspacePathValidationError,
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
+  type AssetResource,
+  AuthFilesystemReadScope,
   type AttachmentCreateUploadUrlInput,
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
@@ -307,6 +315,8 @@ import {
   type RepositoryIdentity,
   type ServerProviderSkill,
   type StorageCleanupReport,
+  DatabaseReclaimError,
+  type DatabaseStorageStatus,
   type ServerProviderWorkspaceSnapshot,
   type ProjectIconOverride,
   ReceivedProjectIcon,
@@ -353,6 +363,8 @@ import {
   type PreviewReportStatusInput,
   type PreviewResizeInput,
   type PreviewSessionSnapshot,
+  PreviewStopLocalServerError,
+  type PreviewStopLocalServerInput,
   type Project as ContractProject,
   type ProjectEnsureScratchResult,
   type ProjectListEntriesInput,
@@ -562,6 +574,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import { RpcClientError } from "effect/rpc";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
@@ -2774,8 +2787,12 @@ export function mapSystemToServerConfig(
       ...serverUpdateCapabilities(environmentOverride?.capabilities),
       repositoryIdentity: true,
       projectTransfer: info.projectTransfer === true,
+      usageBudget: info.usageBudget === true,
+      localServerStop: info.localServerStop === true,
       storageCleanup: true,
       storageCleanupRun: true,
+      databaseStorage: info.toolCallCleanup === true,
+      toolCallCleanup: info.toolCallCleanup === true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
       worktreesDirectory: true,
@@ -3529,6 +3546,16 @@ function mapThreadForkLineage(
       ...(thread.botId ? { botId: thread.botId } : {}),
     };
   }
+  const askedFrom = thread.botChat?.kind === "thread" ? thread.botChat.threadId.trim() : "";
+  if (askedFrom) {
+    // A knight asked from a thread works under it, so its approvals show there too.
+    return {
+      parentThreadId: ThreadId.make(askedFrom),
+      relationshipToParent: "subagent",
+      rootThreadId: ThreadId.make(askedFrom),
+      ...(thread.botId ? { botId: thread.botId } : {}),
+    };
+  }
   const parent = thread.forkedFromThreadId?.trim();
   return parent
     ? {
@@ -3544,6 +3571,7 @@ function mapThreadForkLineage(
         relationshipToParent: null,
         rootThreadId: threadId,
         ...(thread.botId ? { botId: thread.botId } : {}),
+        ...(thread.botId && thread.botChat?.kind === "bot_page" ? { botPage: true } : {}),
       };
 }
 
@@ -7069,6 +7097,15 @@ export function providerHealthIntervalMs(
   );
 }
 
+/**
+ * How long to wait before the next provider check. A check starts every agent program, which can
+ * keep a slow computer busy for most of a minute, so checks never take more than a twentieth of
+ * the time.
+ */
+export function providerHealthDelayMs(intervalMs: number, lastCheckMs: number): number {
+  return Math.max(intervalMs, 60_000, lastCheckMs * 20);
+}
+
 /** ACP config values are strings, so boolean selections have no counterpart to send. */
 function configValuesFromSelections(
   selections: ReadonlyArray<ProviderOptionSelection> | undefined,
@@ -7521,6 +7558,7 @@ function createProviderSignInController({
 }
 
 const INSTALL_POLL_INTERVAL = "400 millis";
+const DATABASE_STATUS_POLL_INTERVAL = "10 seconds";
 /** Auto-settle thresholds are whole days, so an hourly sweep is plenty. */
 const AUTO_SETTLE_SWEEP_INTERVAL = "1 hour";
 const AUTO_SETTLE_FIRST_SWEEP_DELAY = "30 seconds";
@@ -7780,6 +7818,15 @@ function cloudReadForbidden(error: unknown): EnvironmentAuthorizationError | nul
     : null;
 }
 
+/** The daemon's `local_servers.stop` error codes, as the reasons the Stop button explains. */
+const STOP_LOCAL_SERVER_REASONS: ReadonlyMap<string, PreviewStopLocalServerError["reason"]> =
+  new Map([
+    ["local_server_not_found", "not-found"],
+    ["local_server_shared_group", "shared-group"],
+    ["local_server_stop_unsupported", "unsupported"],
+    ["local_server_signal_failed", "signal-failed"],
+  ]);
+
 function mapAuthAccessSubscribeError(error: unknown): AuthAccessStreamError {
   if (error instanceof DaemonRpcError && error.code === "forbidden") {
     return new AuthAccessStreamError({
@@ -7822,6 +7869,37 @@ const peerThreadUnavailable = () =>
     label: null,
     message: "Could not reach the linked thread.",
   });
+
+function mapAssetCreateUrlError(resource: AssetResource, error: unknown): Error {
+  if (error instanceof DaemonRpcError) {
+    if (error.code === "forbidden") {
+      const reportedScope = /^This client lacks the (\S+) permission$/.exec(error.message)?.[1];
+      const requiredScope = Schema.is(AuthEnvironmentScope)(reportedScope)
+        ? reportedScope
+        : AuthFilesystemReadScope;
+      return new EnvironmentAuthorizationError({
+        ...authScopeRequiredResponse(requiredScope),
+        message: error.message || "Permission denied for reading this asset.",
+      });
+    }
+    if (error.code === "not_found") {
+      return resource._tag === "attachment"
+        ? new AssetAttachmentNotFoundError({ resource })
+        : new AssetWorkspaceAssetNotFoundError({ resource });
+    }
+    if (error.code === "outside_root") {
+      return new AssetWorkspacePathValidationError({ resource, cause: error });
+    }
+    if (
+      error.code === "invalid_params" &&
+      error.message.includes("only previewable media and document files")
+    ) {
+      return new AssetPreviewTypeValidationError({ resource });
+    }
+    return new AssetWorkspaceAssetInspectionError({ resource, cause: error });
+  }
+  return new AssetWorkspaceAssetInspectionError({ resource, cause: error });
+}
 
 function mapPeerRpcError(method: string, error: unknown): Error {
   if (error instanceof DaemonRpcError) {
@@ -8745,6 +8823,7 @@ export function createKingsCodeRpcSessionLayer(
             if (storeProbe(probe)) publishServerConfig();
           },
         });
+        const MAX_CONCURRENT_AGENT_PROBES = 2;
         // A failed probe is only logged, so the previous result stays in use.
         const probeAgent = (agentId: string, refresh: boolean): Effect.Effect<boolean> =>
           runDaemonRpc<AgentProbeResult>("agent.probe", { agentId, refresh }).pipe(
@@ -8755,15 +8834,22 @@ export function createKingsCodeRpcSessionLayer(
               ),
             ),
           );
-        const probeAgentInBackground = (agentId: string, refresh: boolean) =>
+        const probeAgentsInBackground = (agentIds: ReadonlyArray<string>, refresh: boolean) =>
           Effect.forkIn(
-            probeAgent(agentId, refresh).pipe(
-              Effect.map((isStored) => {
-                if (isStored) publishServerConfig();
-              }),
+            Effect.forEach(
+              agentIds,
+              (agentId) =>
+                probeAgent(agentId, refresh).pipe(
+                  Effect.map((isStored) => {
+                    if (isStored) publishServerConfig();
+                  }),
+                ),
+              { concurrency: MAX_CONCURRENT_AGENT_PROBES, discard: true },
             ),
             sessionScope,
           );
+        const probeAgentInBackground = (agentId: string, refresh: boolean) =>
+          probeAgentsInBackground([agentId], refresh);
         const enabledAgentIds = () =>
           selectConfiguredAgents(cachedAppSettings, cachedEnvHealth)
             .filter((agent) => agent.enabled)
@@ -8784,10 +8870,11 @@ export function createKingsCodeRpcSessionLayer(
         };
         if (!platform.skipHostMaintenance) {
           const reprobeErroredAgentsOnOnline = () => {
-            for (const agentId of enabledAgentIds()) {
-              if (probesByAgentId.get(agentId)?.error?.trim()) {
-                runSessionFork(probeAgentInBackground(agentId, true));
-              }
+            const erroredIds = enabledAgentIds().filter((agentId) =>
+              Boolean(probesByAgentId.get(agentId)?.error?.trim()),
+            );
+            if (erroredIds.length > 0) {
+              runSessionFork(probeAgentsInBackground(erroredIds, true));
             }
           };
           yield* Effect.acquireRelease(
@@ -8817,7 +8904,7 @@ export function createKingsCodeRpcSessionLayer(
                     }
                     return probeAgent(affectedId, true);
                   },
-                  { concurrency: "unbounded", discard: true },
+                  { concurrency: MAX_CONCURRENT_AGENT_PROBES, discard: true },
                 );
               }),
               Effect.tap(() => Effect.sync(publishServerConfig)),
@@ -8923,10 +9010,9 @@ export function createKingsCodeRpcSessionLayer(
           });
 
         // Each client needs provider data. Prefer the daemon's cached probes and let connecting
-        // proceed in case a cache miss has to start an agent process.
-        yield* Effect.forEach(enabledAgentIds(), (agentId) =>
-          probeAgentInBackground(agentId, false),
-        );
+        // proceed in case a cache miss has to start an agent process. Cap concurrency so slow
+        // cold starts (e.g. OpenCode on Windows) do not stampede alongside every other CLI.
+        yield* probeAgentsInBackground(enabledAgentIds(), false);
         yield* Effect.forkIn(
           refreshSkills().pipe(
             Effect.tap((changed) => (changed ? Effect.sync(publishServerConfig) : Effect.void)),
@@ -8939,18 +9025,23 @@ export function createKingsCodeRpcSessionLayer(
           // enabled agents every interval, unless the daemon reports a power policy pause.
           yield* Effect.forkIn(
             Effect.gen(function* () {
+              let lastCheckMs = 0;
               while (true) {
                 const intervalMs = providerHealthIntervalMs(cachedServerSettings);
-                yield* Effect.sleep(Duration.millis(Math.max(intervalMs, 60_000)));
+                yield* Effect.sleep(
+                  Duration.millis(providerHealthDelayMs(intervalMs, lastCheckMs)),
+                );
                 if (intervalMs <= 0) continue;
                 const status = yield* runDaemonRpc<SystemBackgroundStatus>(
                   "system.background_status",
                 ).pipe(Effect.orElseSucceed(() => null));
-                if (status?.paused) continue;
+                if (status?.paused || status?.agentsWorking) continue;
+                const startedAt = Date.now();
                 const stored = yield* Effect.forEach(enabledAgentIds(), (agentId) =>
                   probeAgent(agentId, true),
                 );
                 yield* refreshManagedVersions(false);
+                lastCheckMs = Date.now() - startedAt;
                 if (stored.some(Boolean)) publishServerConfig();
               }
             }),
@@ -8967,10 +9058,9 @@ export function createKingsCodeRpcSessionLayer(
             Effect.andThen(() => {
               publishServerConfig();
               const enabledIds = enabledAgentIds();
-              return Effect.forEach(
+              return probeAgentsInBackground(
                 agentIds.filter((agentId) => enabledIds.includes(agentId)),
-                (agentId) => probeAgentInBackground(agentId, false),
-                { discard: true },
+                false,
               );
             }),
           );
@@ -12622,27 +12712,22 @@ export function createKingsCodeRpcSessionLayer(
                 readonly instanceId?: string;
                 readonly modelCatalogOnly?: boolean;
               };
-              const targetAgentIds = () => {
+              // Each forced probe starts an agent process. When a single `instanceId` is requested
+              // (e.g. clicking Refresh on one provider's banner), probe only that agent.
+              const probeTargetAgents = Effect.suspend(() => {
                 const enabled = enabledAgentIds();
-                if (instanceId === undefined) return enabled;
-                const requested = agentIdForInstanceId(instanceId);
-                return enabled.includes(requested) ? [requested] : enabled;
-              };
+                const requested =
+                  instanceId === undefined ? undefined : agentIdForInstanceId(instanceId);
+                return Effect.forEach(
+                  requested === undefined ? enabled : enabled.filter((id) => id === requested),
+                  (agentId) => probeAgent(agentId, true),
+                  { concurrency: MAX_CONCURRENT_AGENT_PROBES, discard: true },
+                );
+              });
               // Per-folder (`cwd`) checks only rescan workspace skills; they must not re-run
               // `system.env_health` or spawn every provider binary.
-              if (cwd !== undefined) {
-                return refreshSkills(cwd).pipe(
-                  Effect.map(() => {
-                    publishServerConfig();
-                    return { providers: latestServerConfig.providers };
-                  }),
-                );
-              }
-              if (modelCatalogOnly === true) {
-                return Effect.forEach(targetAgentIds(), (agentId) => probeAgent(agentId, true), {
-                  concurrency: "unbounded",
-                  discard: true,
-                }).pipe(
+              if (cwd !== undefined || modelCatalogOnly === true) {
+                return (cwd !== undefined ? refreshSkills(cwd) : probeTargetAgents).pipe(
                   Effect.map(() => {
                     publishServerConfig();
                     return { providers: latestServerConfig.providers };
@@ -12659,10 +12744,7 @@ export function createKingsCodeRpcSessionLayer(
                 ),
               ]).pipe(
                 Effect.tap(() =>
-                  Effect.forEach(targetAgentIds(), (agentId) => probeAgent(agentId, true), {
-                    concurrency: "unbounded",
-                    discard: true,
-                  }).pipe(
+                  probeTargetAgents.pipe(
                     Effect.andThen(refreshManagedVersions(true)),
                     Effect.andThen(() => refreshSkills()),
                   ),
@@ -12696,6 +12778,19 @@ export function createKingsCodeRpcSessionLayer(
                   }),
                   (listener) => Effect.sync(() => storageReportListeners.delete(listener)),
                 ),
+              );
+            case WS_METHODS.serverGetDatabaseStorage:
+              // Only read while Settings shows it. A daemon from before this was added has no answer.
+              return Stream.fromEffectSchedule(
+                runDaemonRpc<DatabaseStorageStatus>("storage.database_status").pipe(
+                  Effect.orElseSucceed(() => null),
+                ),
+                Schedule.spaced(DATABASE_STATUS_POLL_INTERVAL),
+              );
+            case WS_METHODS.serverReclaimDatabaseSpace:
+              return runDaemonRpc<unknown>("storage.database_reclaim").pipe(
+                Effect.asVoid,
+                Effect.mapError((error) => new DatabaseReclaimError({ reason: error.message })),
               );
             case WS_METHODS.serverGetHostResources:
               return runDaemonRpc<DaemonSystemHostResourcesResult>("system.host_resources").pipe(
@@ -14645,7 +14740,10 @@ export function createKingsCodeRpcSessionLayer(
                     ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
                     ...(resource.disposition ? { disposition: resource.disposition } : {}),
                   },
-                ).pipe(Effect.map(mapAssetUrlResult));
+                ).pipe(
+                  Effect.map(mapAssetUrlResult),
+                  Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)),
+                );
               }
 
               if (resource._tag === "draft-workspace-file") {
@@ -14656,21 +14754,33 @@ export function createKingsCodeRpcSessionLayer(
                     path: resource.path,
                     ...(resource.disposition ? { disposition: resource.disposition } : {}),
                   },
-                ).pipe(Effect.map(mapAssetUrlResult));
+                ).pipe(
+                  Effect.map(mapAssetUrlResult),
+                  Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)),
+                );
               }
 
               if (resource._tag === "workspace-file" || resource._tag === "media-file") {
                 return Effect.gen(function* () {
+                  const isMediaFile = resource._tag === "media-file";
                   const threadRes = yield* runDaemonRpc<ThreadGetResult>("thread.get", {
                     threadId: resource.threadId,
-                  });
+                  }).pipe(
+                    Effect.mapError((cause) =>
+                      cause instanceof DaemonRpcError && cause.code === "not_found"
+                        ? new AssetWorkspaceContextNotFoundError({ resource })
+                        : mapAssetCreateUrlError(resource, cause),
+                    ),
+                  );
                   let cwd = threadRes.thread.worktreePath?.trim() || "";
                   if (!cwd) {
                     const cachedProject = cachedProjectsById.get(threadRes.thread.projectId);
                     if (cachedProject) {
                       cwd = cachedProject.rootPath;
                     } else {
-                      const list = yield* runDaemonRpc<ProjectListResult>("project.list");
+                      const list = yield* runDaemonRpc<ProjectListResult>("project.list").pipe(
+                        Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)),
+                      );
                       for (const proj of list.projects) {
                         cachedProjectsById.set(proj.id, proj);
                       }
@@ -14679,19 +14789,20 @@ export function createKingsCodeRpcSessionLayer(
                         "";
                     }
                   }
-                  if (!cwd) {
-                    return yield* Effect.fail(new Error("Workspace context was not found."));
+                  if (!cwd && !isMediaFile) {
+                    return yield* new AssetWorkspaceContextNotFoundError({ resource });
                   }
                   const res = yield* runDaemonRpc<DaemonAttachmentCreateAssetUrlResult>(
                     "attachment.create_asset_url",
                     {
-                      cwd,
+                      ...(cwd ? { cwd } : {}),
                       path: resource.path,
-                      ...(resource._tag === "media-file" && resource.disposition
+                      ...(isMediaFile ? { allowHostMedia: true } : {}),
+                      ...(isMediaFile && resource.disposition
                         ? { disposition: resource.disposition }
                         : {}),
                     },
-                  );
+                  ).pipe(Effect.mapError((cause) => mapAssetCreateUrlError(resource, cause)));
                   return mapAssetUrlResult(res);
                 });
               }
@@ -14814,6 +14925,19 @@ export function createKingsCodeRpcSessionLayer(
                   !input.tabId && previewRegistry ? previewRegistry.close(input) : Effect.void,
                 ),
                 Effect.asVoid,
+              );
+            }
+            case WS_METHODS.previewStopLocalServer: {
+              const input = payload as PreviewStopLocalServerInput;
+              return runDaemonRpc("local_servers.stop", input).pipe(
+                Effect.asVoid,
+                Effect.mapError((error) => {
+                  const reason =
+                    error instanceof DaemonRpcError
+                      ? STOP_LOCAL_SERVER_REASONS.get(error.code)
+                      : undefined;
+                  return reason ? new PreviewStopLocalServerError({ reason, cause: error }) : error;
+                }),
               );
             }
             case WS_METHODS.previewList: {

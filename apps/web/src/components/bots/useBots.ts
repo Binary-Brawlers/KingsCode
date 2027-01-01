@@ -70,6 +70,8 @@ import type {
   BotRunNowInput,
   BotRunNowResult,
   BotRunsIn,
+  BotRunsForThreadInput,
+  BotRunsForThreadResult,
   BotRunsListInput,
   BotRunsListResult,
   BotSchedule,
@@ -348,6 +350,8 @@ export function listBotRuns(id: string, limit?: number): Promise<BotRunsListResu
 
 export interface RunBotNowOptions {
   readonly prompt?: string | undefined;
+  /** The user's own words, which the knight's chat shows in place of the prompt. */
+  readonly asked?: string | undefined;
   readonly projectId?: string | undefined;
   readonly sourceThreadId?: string | undefined;
   readonly subject?: string | undefined;
@@ -355,12 +359,18 @@ export interface RunBotNowOptions {
   readonly modelOverride?: TaskModelSelection | undefined;
 }
 
-/** Start a run of a bot; the daemon refuses while it is paused or over its limits. */
+/** The work knights were asked for in one thread, with their whole reports, oldest first. */
+export function listThreadBotWork(threadId: string): Promise<BotRunsForThreadResult> {
+  const input: BotRunsForThreadInput = { threadId };
+  return request<BotRunsForThreadResult>("bots.runs.forThread", input);
+}
+
 /** The daemon admits the first run and owns every later handoff. */
 export function runKnightOrder(steps: BotRunNowInput[]): Promise<BotRunNowResult> {
   return request<BotRunNowResult>("bots.runOrder", steps);
 }
 
+/** Start a run of a bot; the daemon refuses while it is paused or over its limits. */
 export function runBotNow(
   id: string,
   promptOrOptions?: string | RunBotNowOptions,
@@ -373,6 +383,7 @@ export function runBotNow(
         : {
             id,
             ...(promptOrOptions.prompt === undefined ? {} : { prompt: promptOrOptions.prompt }),
+            ...(promptOrOptions.asked === undefined ? {} : { asked: promptOrOptions.asked }),
             ...(promptOrOptions.projectId === undefined
               ? {}
               : { projectId: promptOrOptions.projectId }),

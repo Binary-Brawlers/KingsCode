@@ -1,5 +1,5 @@
 /** The parts the create and the edit screen are both made of. */
-import { ChevronDownIcon } from "lucide-react";
+import { CaretDownIcon } from "@phosphor-icons/react";
 import { type ReactNode, useId, useState } from "react";
 
 import { cn } from "../../../lib/utils";
@@ -43,7 +43,7 @@ export function KnightRow({
         >
           <span className="font-medium">{title}</span>
           <span className={cn("wrap-anywhere", !open && "line-clamp-2")}>{line}</span>
-          <ChevronDownIcon
+          <CaretDownIcon
             aria-hidden="true"
             className={cn(
               "size-4.5 transition-transform motion-reduce:transition-none",
@@ -159,7 +159,7 @@ export function More({
         onClick={() => setOpen(!open)}
       >
         {label}
-        <ChevronDownIcon
+        <CaretDownIcon
           aria-hidden="true"
           className={cn("size-4 transition-transform", open && "rotate-180")}
         />

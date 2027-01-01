@@ -4,15 +4,15 @@ import { formatDuration } from "@kingscode/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import {
-  CalendarClockIcon,
+  CalendarDotsIcon,
   CpuIcon,
-  EllipsisIcon,
-  MessageCircleIcon,
+  DotsThreeIcon,
+  ChatCircleIcon,
   PauseIcon,
-  PencilIcon,
+  PencilSimpleIcon,
   PlayIcon,
   RepeatIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -297,11 +297,11 @@ export function KnightMenu({
           />
         }
       >
-        <EllipsisIcon />
+        <DotsThreeIcon />
       </MenuTrigger>
       <MenuPopup align="end">
         <MenuItem onClick={() => open({ tab: "chat" })}>
-          <MessageCircleIcon />
+          <ChatCircleIcon />
           {gt("Talk")}
         </MenuItem>
         <MenuItem
@@ -320,7 +320,7 @@ export function KnightMenu({
         </MenuItem>
         <MenuSeparator />
         <MenuItem onClick={() => open({ tab: "setup", section: "schedule" })}>
-          <CalendarClockIcon />
+          <CalendarDotsIcon />
           {gt("Schedule")}
         </MenuItem>
         <MenuItem onClick={() => open({ tab: "setup", section: "brain" })}>
@@ -328,7 +328,7 @@ export function KnightMenu({
           {gt("Model")}
         </MenuItem>
         <MenuItem onClick={() => open({ tab: "setup" })}>
-          <PencilIcon />
+          <PencilSimpleIcon />
           {gt("Edit knight")}
         </MenuItem>
       </MenuPopup>

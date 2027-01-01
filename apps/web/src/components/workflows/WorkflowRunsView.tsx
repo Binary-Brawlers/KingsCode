@@ -1,6 +1,6 @@
 import { type EnvironmentId, type WorkflowRunSubject } from "@kingscode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { WorkflowIcon } from "lucide-react";
+import { FlowArrowIcon } from "@phosphor-icons/react";
 import * as Schema from "effect/Schema";
 import { useState, type ReactNode } from "react";
 
@@ -70,7 +70,7 @@ export function WorkflowsEmpty({
       <Empty>
         <EmptyHeader>
           <EmptyMedia variant="icon">
-            <WorkflowIcon />
+            <FlowArrowIcon />
           </EmptyMedia>
           <EmptyTitle>{title}</EmptyTitle>
           <EmptyDescription>{description}</EmptyDescription>

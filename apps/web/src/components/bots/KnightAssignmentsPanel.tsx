@@ -7,17 +7,17 @@ import type {
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  ClipboardListIcon,
-  FileDiffIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  ClipboardTextIcon,
+  FileCodeIcon,
   FileTextIcon,
   GitPullRequestIcon,
   ImageIcon,
   LinkIcon,
-  RotateCcwIcon,
+  ArrowCounterClockwiseIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import { cn } from "../../lib/utils";
 import { formatRelativeTime } from "../../timestampFormat";
@@ -198,7 +198,7 @@ export function KnightAssignmentCard({
         onClick={() => setOpen(true)}
         className="flex w-full items-center gap-2 rounded-xl border bg-card/70 px-3 py-2 text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <ChevronRightIcon className="size-4 shrink-0" />
+        <CaretRightIcon className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-left font-medium">{a.title}</span>
         <span className="shrink-0 text-muted-foreground">{status}</span>
       </button>
@@ -222,7 +222,7 @@ export function KnightAssignmentCard({
                 onClick={() => setOpen(false)}
                 className="flex w-full items-center gap-1 rounded text-left focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <ChevronDownIcon className="size-4 shrink-0" />
+                <CaretDownIcon className="size-4 shrink-0" />
                 <span className={cn("min-w-0", compact && "truncate")}>{a.title}</span>
               </button>
             ) : (
@@ -400,7 +400,7 @@ export function KnightAssignmentCard({
                       disabled={busy}
                       onClick={() => void submit({ stepId: s.id })}
                     >
-                      <RotateCcwIcon /> {gt("Retry")}
+                      <ArrowCounterClockwiseIcon /> {gt("Retry")}
                     </Button>
                   )}
                   {threadId && (
@@ -434,10 +434,10 @@ export function KnightAssignmentCard({
 const icons = {
   file: FileTextIcon,
   image: ImageIcon,
-  diff: FileDiffIcon,
+  diff: FileCodeIcon,
   pr: GitPullRequestIcon,
   link: LinkIcon,
-  report: ClipboardListIcon,
+  report: ClipboardTextIcon,
 };
 
 function Artifacts({ assignment }: { assignment: BotAssignment }) {

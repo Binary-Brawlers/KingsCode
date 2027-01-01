@@ -1,6 +1,6 @@
 import type { PullRequestUpdateMethod } from "@kingscode/contracts";
 import { T, useGT } from "gt-react";
-import { TriangleAlertIcon } from "lucide-react";
+import { WarningIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -62,7 +62,7 @@ function PullRequestBaseFreshnessWarning({
         }
       >
         {children}
-        <TriangleAlertIcon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
+        <WarningIcon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
       </PopoverTrigger>
       <PopoverPopup align="start" side="bottom" className="max-w-80" padding="compact">
         <p className="text-xs text-foreground">{summary}</p>

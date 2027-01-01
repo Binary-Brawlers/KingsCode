@@ -1,0 +1,48 @@
+---
+title: Computer use
+description: Let agents see and control apps on your desktop.
+icon: MousePointerClick
+---
+
+With computer use on, an agent can look at app windows, click and type. Use it for things that have no command or API. For websites, the [browser preview](/docs/code/browser) is faster and safer.
+
+<Callout type="warn" title="This gives agents broad access">
+  Agents can use any app you haven't blocked, without asking each time. That includes apps where you're signed in, such as email.
+</Callout>
+
+## Turn it on
+
+<Steps>
+<Step>
+
+Open **Settings → Computer use** and turn on **Agents can use this computer**.
+
+</Step>
+<Step>
+
+On a Mac, allow **Accessibility** and **Screen Recording** when asked. You may need to restart KingsCode.
+
+</Step>
+<Step>
+
+Under **Blocked apps**, add the apps that agents must not touch.
+
+</Step>
+<Step>
+
+Start a new thread. Threads that were already open don't get access.
+
+</Step>
+</Steps>
+
+Agents can never use password managers or system settings.
+
+## Stop it
+
+A Stop bar stays on screen while an agent controls the computer. Select it or press the stop shortcut, which you can change in the same settings. **Revoke** keeps the agent out of an app for the rest of that chat.
+
+## System support
+
+- **macOS** needs macOS 14 or later.
+- **Windows** needs Windows 10 version 1903 or later.
+- **Linux** needs a desktop session. On Wayland, your desktop may ask you to share each window.

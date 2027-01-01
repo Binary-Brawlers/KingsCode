@@ -1,7 +1,7 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useRender } from "@base-ui/react/use-render";
 import { useGT } from "gt-react";
-import { XIcon } from "lucide-react";
+import { XIcon } from "@phosphor-icons/react";
 import {
   type ComponentProps,
   type CSSProperties,

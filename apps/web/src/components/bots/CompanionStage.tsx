@@ -1,7 +1,13 @@
 // The knights' window. No daemon connection, routing, notifications or speech playback here.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useGT } from "gt-react";
-import { Maximize2Icon, Minimize2Icon, PinIcon, PinOffIcon, XIcon } from "lucide-react";
+import {
+  ArrowsOutSimpleIcon,
+  ArrowsInSimpleIcon,
+  PushPinIcon,
+  PushPinSlashIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import * as Schema from "effect/Schema";
 
@@ -82,7 +88,9 @@ export function CompanionStage() {
           }
         />
       ) : (
-        <Notice>{table ? gt("No knights yet") : gt("Connecting to KingsCode…")}</Notice>
+        <Notice>
+          {table ? gt("No knight is working right now") : gt("Connecting to KingsCode…")}
+        </Notice>
       )}
       {knights.length > 1 && (
         <div className="absolute bottom-2 left-2 flex gap-2 rounded-lg bg-black/70 p-1.5 text-xs opacity-0 group-hover:opacity-100 focus-within:opacity-100">
@@ -168,13 +176,13 @@ function WindowControls() {
         label={onTop ? gt("Stop keeping on top") : gt("Keep on top")}
         onClick={() => setOnTop(!onTop)}
       >
-        {onTop ? <PinOffIcon /> : <PinIcon />}
+        {onTop ? <PushPinSlashIcon /> : <PushPinIcon />}
       </Control>
       <Control
         label={filled ? gt("Leave full screen") : gt("Full screen")}
         onClick={() => fill(!filled)}
       >
-        {filled ? <Minimize2Icon /> : <Maximize2Icon />}
+        {filled ? <ArrowsInSimpleIcon /> : <ArrowsOutSimpleIcon />}
       </Control>
       <Control
         label={gt("Close")}

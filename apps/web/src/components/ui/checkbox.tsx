@@ -1,4 +1,5 @@
 import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
+import { CheckIcon, MinusIcon } from "@phosphor-icons/react";
 
 import { cn } from "~/lib/utils";
 
@@ -33,35 +34,17 @@ function Checkbox({
         render={(props, state) => (
           <span {...props}>
             {state.indeterminate ? (
-              <svg
+              <MinusIcon
+                aria-hidden="true"
                 className="size-3.5 text-current sm:size-3"
-                fill="none"
-                height="24"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="3"
-                viewBox="0 0 24 24"
-                width="24"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path d="M5.252 12h13.496" />
-              </svg>
+                weight="bold"
+              />
             ) : (
-              <svg
+              <CheckIcon
+                aria-hidden="true"
                 className="size-3.5 text-current sm:size-3"
-                fill="none"
-                height="24"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="3"
-                viewBox="0 0 24 24"
-                width="24"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path d="M5.252 12.7 10.2 18.63 18.748 5.37" />
-              </svg>
+                weight="bold"
+              />
             )}
           </span>
         )}
@@ -87,20 +70,11 @@ function CheckboxMark({
       {...state}
     >
       <span className={indicatorClassName} data-slot="checkbox-indicator" {...state}>
-        <svg
+        <CheckIcon
+          aria-hidden="true"
           className="size-3.5 text-current sm:size-3"
-          fill="none"
-          height="24"
-          stroke="currentColor"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth="3"
-          viewBox="0 0 24 24"
-          width="24"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path d="M5.252 12.7 10.2 18.63 18.748 5.37" />
-        </svg>
+          weight="bold"
+        />
       </span>
     </span>
   );

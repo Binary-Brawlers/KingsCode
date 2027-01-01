@@ -1824,6 +1824,34 @@ impl AcpActor {
         }
     }
 
+    /// The pre-turn checkpoint is over, so the prompt it held back may go out.
+    async fn finish_pre_checkpoint(&mut self, sha: Option<String>) {
+        self.pending_pre_checkpoint = None;
+        if let Some(turn) = self.active_turn.as_mut() {
+            turn.pre_commit_sha.clone_from(&sha);
+        }
+        if let Some(prompt) = self.queued_prompt.as_mut() {
+            prompt.pre_commit_sha = sha;
+        }
+        // The answer to an open setting request resumes the prompt itself. Going on before it
+        // would check the next setting against options that are about to change.
+        if !self.awaits_setting_response() {
+            self.send_queued_prompt().await;
+        }
+    }
+
+    /// Whether the agent has yet to answer a setting or mode change of the queued prompt.
+    fn awaits_setting_response(&self) -> bool {
+        let Some(prompt) = self.queued_prompt.as_ref() else {
+            return false;
+        };
+        self.outgoing_requests.values().any(|kind| match kind {
+            OutgoingRpcKind::SetSessionSetting { turn_id, .. }
+            | OutgoingRpcKind::SetSessionMode { turn_id, .. } => *turn_id == prompt.turn_id,
+            _ => false,
+        })
+    }
+
     /// Applies the queued prompt's next changed setting, or sends `session/prompt`
     /// once none are left. Does nothing until the session is ready. Each setting
     /// request resumes here when the agent answers, because one change (such as the
@@ -3649,6 +3677,13 @@ impl AcpActor {
                 None
             }
             SessionCommand::Interrupt => {
+                // A checkpoint that just ended has released the prompt, which the agent must get
+                // before its cancellation: a steering message counts on it having been read.
+                if let Some(rx) = self.pending_pre_checkpoint.as_mut()
+                    && let Ok(sha) = rx.try_recv()
+                {
+                    self.finish_pre_checkpoint(sha).await;
+                }
                 self.cancel_all_pending_permissions().await;
                 self.cancel_all_pending_user_inputs().await;
                 let was_waiting_retry = self.pending_retry.take().is_some();
@@ -3898,16 +3933,7 @@ impl AcpActor {
                         None => std::future::pending().await,
                     }
                 }, if has_pending_pre_checkpoint => {
-                    self.pending_pre_checkpoint = None;
-                    if let Ok(sha) = pre_res
-                        && let Some(turn) = self.active_turn.as_mut()
-                    {
-                        turn.pre_commit_sha = sha.clone();
-                        if let Some(prompt) = self.queued_prompt.as_mut() {
-                            prompt.pre_commit_sha = sha;
-                        }
-                    }
-                    self.send_queued_prompt().await;
+                    self.finish_pre_checkpoint(pre_res.ok().flatten()).await;
                 }
                 _ = async {
                     match held_tool_updates_due_at {

@@ -1,0 +1,60 @@
+---
+title: Connect an assistant
+description: Reach your projects from Claude, Grok, ChatGPT and other apps.
+icon: MessagesSquare
+---
+
+You can ask an assistant on your phone or the web what your agents are doing, or have it start work. It sees only the projects you share.
+
+## Connect it
+
+<Steps>
+<Step>
+
+Turn on [KingsCode Connect](/docs/computers/connect).
+
+</Step>
+<Step>
+
+In your assistant, add KingsCode from its store. If it isn't there, add a custom connector with OAuth and this address:
+
+```text
+https://connect.kingscode.dev/mcp
+```
+
+</Step>
+<Step>
+
+In KingsCode, open **Settings → Environments → Connect an assistant**. Choose the projects and the access, then create a code.
+
+</Step>
+<Step>
+
+Paste the code on the KingsCode page that your assistant opened. It works once and expires after five minutes.
+
+</Step>
+</Steps>
+
+On a server, run `kingscode connect assistant` instead.
+
+## Choose what it can do
+
+| Access | What it allows |
+| --- | --- |
+| **Read threads only** | List projects and read threads |
+| **Start agents that ask first** | Also start, message and stop threads. Agents ask before they act |
+| **Start agents up to full access** | The same, but agents may run without asking |
+
+Start with read access. New work runs in worktrees, but a worktree is not a sandbox.
+
+<Callout type="warn" title="This traffic isn't end-to-end encrypted">
+  The assistant and the Connect service both process the messages and thread text that you share this way. Don't share projects with sensitive content.
+</Callout>
+
+## Try it
+
+> List my computers. Then summarize what the newest thread in the website project changed, and what it still needs from me.
+
+## Stop access
+
+Choose **Revoke** next to the assistant in KingsCode, and disconnect it in the assistant too. Access ends by itself after 90 days. Work that already started keeps running, and the assistant may keep what it already read.

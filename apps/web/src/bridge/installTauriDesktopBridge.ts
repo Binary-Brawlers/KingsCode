@@ -52,6 +52,7 @@ import {
   isNotificationClickPayload,
   resolveNotificationRequest,
   routeNotificationClick,
+  threadHash,
 } from "./nativeNotifications";
 import { createDocumentPasteTarget, pastePlainText, readClipboardText } from "./pasteAsText";
 import { createTauriPreviewBridge } from "./tauriPreviewBridge";
@@ -389,24 +390,46 @@ export function installWindowCloseShortcutGuard(
  * Mirrors the window's fullscreen state for the bridge's synchronous getter. macOS hides the
  * traffic lights in fullscreen, so the sidebar drops their reserved inset only when this flips.
  */
-function createWindowFullscreenTracker() {
+export function createWindowFullscreenTracker(
+  appWindow: Pick<
+    ReturnType<typeof getCurrentWindow>,
+    "isFullscreen" | "onResized"
+  > = getCurrentWindow(),
+) {
   let isFullscreen = false;
+  let refreshing = false;
+  let refreshPending = false;
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<(fullscreen: boolean) => void>();
   const refresh = async () => {
+    if (refreshing) {
+      refreshPending = true;
+      return;
+    }
+    refreshing = true;
     try {
-      const next = await getCurrentWindow().isFullscreen();
+      const next = await appWindow.isFullscreen();
       if (next === isFullscreen) return;
       isFullscreen = next;
       for (const listener of listeners) listener(next);
     } catch {
       // Keep the last known state; the inset is cosmetic.
+    } finally {
+      refreshing = false;
+      if (refreshPending) {
+        refreshPending = false;
+        void refresh();
+      }
     }
   };
-  void refresh();
   // Entering or leaving fullscreen always resizes the window; Tauri has no dedicated event.
-  void getCurrentWindow()
-    .onResized(() => void refresh())
+  void appWindow
+    .onResized(() => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => void refresh(), 100);
+    })
     .catch(() => undefined);
+  void refresh();
   return {
     get: () => isFullscreen,
     subscribe: (listener: (fullscreen: boolean) => void) => {
@@ -514,6 +537,11 @@ export function installNotificationApiAdapter(platform: "darwin" | "win32" | "li
     static get permission(): NotificationPermission {
       return Shim.permission;
     }
+    static set permission(value: NotificationPermission) {
+      // Tauri publishes permission updates through window.Notification. Its setter guards
+      // against writes from outside the plugin, so delegate to it even after wrapping the shim.
+      Reflect.set(Shim, "permission", value);
+    }
     static requestPermission(): Promise<NotificationPermission> {
       return Shim.requestPermission();
     }
@@ -539,6 +567,33 @@ export function installNotificationApiAdapter(platform: "darwin" | "win32" | "li
       });
     }).catch(() => undefined);
   }
+}
+
+export const COMPUTER_USE_OPEN_THREAD_EVENT = "kingscode://computer-use-open-thread";
+
+/**
+ * Listens for return-to-KingsCode handoffs from the desktop shell when a computer-use turn asks
+ * a question, requests approval, or finishes, and navigates straight to that thread. The shell
+ * keeps the thread until it is taken, so one sent while this page was loading still opens.
+ */
+export function installComputerUseThreadNavigation(): void {
+  const openWaitingThread = async () => {
+    const waiting = await invoke<unknown>("take_computer_use_open_thread");
+    if (!isNotificationClickPayload(waiting)) return;
+    const payload = rewriteLegacyNotificationClickPayload(
+      waiting,
+      getKingsCodeLocalEnvironmentId(),
+    );
+    const environmentId = payload.environmentId;
+    if (typeof environmentId !== "string" || environmentId.length === 0) return;
+    const targetHash = threadHash(environmentId, payload.threadId);
+    const currentBase = window.location.hash.split("?")[0];
+    if (currentBase !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  };
+  const open = () => void openWaitingThread().catch(() => undefined);
+  void listen(COMPUTER_USE_OPEN_THREAD_EVENT, open).then(open, () => undefined);
 }
 
 /**
@@ -664,6 +719,7 @@ export async function installTauriDesktopBridge(): Promise<void> {
   installTitlebarDragSupport(platform);
   installWindowCloseShortcutGuard();
   installNotificationApiAdapter(platform);
+  installComputerUseThreadNavigation();
   installExternalLinkInterceptor();
   installWindowTitleSync();
   const getDroppedFilePath = createDroppedFilePathResolver();

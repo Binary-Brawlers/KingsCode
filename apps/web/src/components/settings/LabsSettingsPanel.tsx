@@ -272,12 +272,13 @@ function LinkedEnvironmentsRow() {
       settingKeys={["linkedEnvironmentsEnabled"]}
       description={
         <T>
-          Let agents here work on your other machines, and theirs here. Turn it on for each machine,
-          then link them in{" "}
+          Let agents on this machine read and start threads on your other connected machines. On by
+          default; computers on KingsCode Connect link automatically, and you can also manage links
+          in{" "}
           <Link to="/settings/connections" className="underline underline-offset-2">
             Connections
           </Link>
-          . While off, nothing new starts over a link; running tasks finish.
+          . While off, cross-machine link controls are hidden and nothing new starts over a link.
         </T>
       }
       control={

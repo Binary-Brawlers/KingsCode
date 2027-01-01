@@ -1,5 +1,5 @@
 import { T, useGT, Var } from "gt-react";
-import { ExternalLinkIcon, PaperclipIcon } from "lucide-react";
+import { ArrowSquareOutIcon, PaperclipIcon } from "@phosphor-icons/react";
 import { markdownImageSourceFragment } from "@kingscode/client-runtime/markdown-images";
 import { sourceControlClients } from "@kingscode/client-runtime/source-control-clients";
 import {
@@ -185,7 +185,7 @@ function PullRequestBodySegmentView({
           <Var>{hostMedia?.definition.label ?? new URL(segment.url).hostname}</Var>
         </T>
       </span>
-      <ExternalLinkIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+      <ArrowSquareOutIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
     </a>
   );
 }

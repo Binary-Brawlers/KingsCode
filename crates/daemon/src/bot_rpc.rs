@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
-use kingscode_core::{AutomationRecord, BotItemPatch, BotPatch, NewBot};
+use kingscode_core::{AutomationRecord, BotChatShown, BotItemPatch, BotPatch, NewBot};
 use kingscode_protocol::{
     AutomationAction, AutomationRunNowInput, AutomationUpsertInput, Bot,
     BotAssignmentArtifactMutationResult, BotAssignmentAttachArtifactInput, BotAssignmentGetInput,
@@ -28,17 +28,17 @@ use kingscode_protocol::{
     BotKnowledgeListResult, BotKnowledgeMutationResult, BotKnowledgeReadPreviewInput,
     BotKnowledgeUpdateInput, BotListResult, BotMessagesListInput, BotMessagesListResult,
     BotMutationResult, BotReadHomeInput, BotReadHomeResult, BotResultsTo, BotRunNowInput,
-    BotRunNowResult, BotRunsIn, BotRunsListInput, BotRunsListResult, BotSchedule,
-    BotScheduleDeleteInput, BotScheduleDeleteResult, BotScheduleMutationResult,
-    BotScheduleRunNowInput, BotScheduleUpsertInput, BotSchedulesListInput, BotSchedulesListResult,
-    BotSetPausedInput, BotSkill, BotSkillCatalogInput, BotSkillCatalogResult,
-    BotSkillCompanionFile, BotSkillDeleteInput, BotSkillDeleteResult, BotSkillImportPreview,
-    BotSkillImportToBotInput, BotSkillImportToBotResult, BotSkillPreviewImportInput,
-    BotSkillWriteInput, BotSkillWriteResult, BotSkillsListInput, BotSkillsListResult,
-    BotSummariesListInput, BotSummariesListResult, BotSummarySnapshot, BotTemplatesResult,
-    BotUpdateInput, BotWriteHomeInput, BotWriteHomeResult, InteractionMode, RpcError, RuntimeMode,
-    ScheduledTaskUpsertInput, TaskModelSelection, TaskThreadMode, Thread, ThreadCreateParams,
-    WorkspaceMode,
+    BotRunNowResult, BotRunsForThreadInput, BotRunsForThreadResult, BotRunsIn, BotRunsListInput,
+    BotRunsListResult, BotSchedule, BotScheduleDeleteInput, BotScheduleDeleteResult,
+    BotScheduleMutationResult, BotScheduleRunNowInput, BotScheduleUpsertInput,
+    BotSchedulesListInput, BotSchedulesListResult, BotSetPausedInput, BotSkill,
+    BotSkillCatalogInput, BotSkillCatalogResult, BotSkillCompanionFile, BotSkillDeleteInput,
+    BotSkillDeleteResult, BotSkillImportPreview, BotSkillImportToBotInput,
+    BotSkillImportToBotResult, BotSkillPreviewImportInput, BotSkillWriteInput, BotSkillWriteResult,
+    BotSkillsListInput, BotSkillsListResult, BotSummariesListInput, BotSummariesListResult,
+    BotSummarySnapshot, BotTemplatesResult, BotUpdateInput, BotWriteHomeInput, BotWriteHomeResult,
+    InteractionMode, RpcError, RuntimeMode, ScheduledTaskUpsertInput, TaskModelSelection,
+    TaskThreadMode, Thread, ThreadCreateParams, WorkspaceMode,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -336,18 +336,14 @@ async fn delete_half_made_bot(state: &Arc<DaemonState>, id: &str) {
     }
 }
 
-/// Creates a bot's first chat: a thread in the scratch project whose working directory is the
-/// bot's home, tagged with the bot id and primed with the hidden preamble.
+/// Creates a bot's chat, tagged with the bot id and primed with the hidden preamble: a thread of
+/// `place`'s project, or without one a Scratch thread whose working directory is the bot's home.
 pub(crate) async fn open_bot_chat(
     state: &Arc<DaemonState>,
     bot: &Bot,
     title: Option<String>,
+    place: Option<&crate::bot_runner::RunPlace>,
 ) -> Result<Thread, RpcError> {
-    let scratch_root = crate::scratch::scratch_root(state.store.data_dir());
-    let project = match state.store.ensure_scratch_project(&scratch_root).await {
-        Ok(project) => project,
-        Err(err) => return Err(map_core_error(err)),
-    };
     // `ensure_bot_home` never overwrites the user's edited SOUL.md, so re-running it is safe.
     let home = match crate::bot_home::ensure_bot_home(
         state.store.data_dir(),
@@ -364,9 +360,25 @@ pub(crate) async fn open_bot_chat(
         Some(title) => title,
         None => bot.name.clone(),
     };
+    let (project_id, folder) = match place {
+        Some(place) => (
+            place.project_id.clone(),
+            match &place.folder {
+                Some(folder) => folder.clone(),
+                None => home.to_string_lossy().into_owned(),
+            },
+        ),
+        None => {
+            let scratch_root = crate::scratch::scratch_root(state.store.data_dir());
+            match state.store.ensure_scratch_project(&scratch_root).await {
+                Ok(project) => (project.id, home.to_string_lossy().into_owned()),
+                Err(err) => return Err(map_core_error(err)),
+            }
+        }
+    };
     let params = ThreadCreateParams {
         id: None,
-        project_id: project.id,
+        project_id,
         title: Some(title),
         provider: None,
         provider_agent_id: Some(bot.model_selection.resolved_agent_id()),
@@ -376,7 +388,7 @@ pub(crate) async fn open_bot_chat(
         interaction_mode: None,
         branch: None,
         base_ref: None,
-        worktree_path: Some(home.to_string_lossy().into_owned()),
+        worktree_path: Some(folder.clone()),
         start_from_origin: None,
         initial_message: None,
         worktree_submodules: None,
@@ -386,17 +398,58 @@ pub(crate) async fn open_bot_chat(
         Ok(thread) => thread,
         Err(err) => return Err(err),
     };
-    let preamble = match bot_preamble_text(state, bot, &home).await {
+    let preamble = match bot_preamble_text(state, bot, &home, Some(&folder)).await {
         Ok(preamble) => preamble,
         Err(err) => return Err(internal_error(err)),
     };
     match state
         .store
-        .assign_thread_to_bot(&thread.id, &bot.id, Some(&preamble))
+        .assign_thread_to_bot(
+            &thread.id,
+            &bot.id,
+            Some(&preamble),
+            match place {
+                None => BotChatShown::BotPage,
+                Some(place) => match place.asked_from.as_deref() {
+                    Some(asked_from) => BotChatShown::AskedFrom(asked_from),
+                    None => BotChatShown::Project,
+                },
+            },
+        )
         .await
     {
         Ok(thread) => Ok(thread),
         Err(err) => Err(map_core_error(err)),
+    }
+}
+
+pub(crate) async fn run_place(
+    state: &Arc<DaemonState>,
+    source_thread_id: Option<&str>,
+    project_id: Option<&str>,
+    project_context: Option<&(String, String)>,
+) -> Option<crate::bot_runner::RunPlace> {
+    let source = match source_thread_id {
+        Some(id) => state.store.get_thread(id).await.ok(),
+        None => None,
+    };
+    let beside = match &source {
+        Some(thread) => crate::bot_runner::RunPlace::beside(state, thread).await,
+        None => None,
+    };
+    match (project_id, project_context) {
+        (Some(project_id), Some((_, root_path))) => Some(match beside {
+            Some(place) if place.project_id == project_id => place,
+            beside => crate::bot_runner::RunPlace {
+                project_id: project_id.to_string(),
+                // Scratch is no project of its own, so a knight works from its home there.
+                folder: (!crate::scratch::is_scratch_root(state.store.data_dir(), root_path))
+                    .then(|| root_path.clone()),
+                asked_from: beside.and_then(|place| place.asked_from),
+            },
+        }),
+        // A chat outside any project, such as a Scratch one, still shows the work asked for in it.
+        _ => beside,
     }
 }
 
@@ -405,13 +458,34 @@ pub(crate) fn works_in(bot: &Bot, project_id: &str) -> bool {
     bot.project_ids.is_empty() || bot.project_ids.iter().any(|id| id == project_id)
 }
 
+/// Whether the owner lets `bot` work in a run's place. Scratch is no project of its own.
+pub(crate) async fn works_at(
+    state: &DaemonState,
+    bot: &Bot,
+    place: &crate::bot_runner::RunPlace,
+) -> bool {
+    works_in(bot, &place.project_id)
+        || state
+            .store
+            .get_project(&place.project_id)
+            .await
+            .is_ok_and(|project| {
+                crate::scratch::is_scratch_root(state.store.data_dir(), &project.root_path)
+            })
+}
+
 /// The hidden preamble a bot chat's next turn starts with: who the bot is, from its SOUL.md,
-/// MEMORY.md, guides in `skills/`, and references in `knowledge.json`.
+/// MEMORY.md, guides in `skills/`, and references in `knowledge.json`. `folder` is where the chat
+/// works.
 pub(crate) async fn bot_preamble_text(
     state: &Arc<DaemonState>,
     bot: &Bot,
     home: &Path,
+    folder: Option<&str>,
 ) -> Result<String, String> {
+    let workspace = folder.filter(|folder| {
+        !crate::bot_home::is_in_bots_root(state.store.data_dir(), Path::new(folder))
+    });
     let mut allowed_projects = Vec::with_capacity(bot.project_ids.len());
     for id in &bot.project_ids {
         // A project that was removed since has nothing left to work in.
@@ -437,6 +511,7 @@ pub(crate) async fn bot_preamble_text(
     };
     Ok(crate::bot_preamble::build_preamble(
         bot,
+        workspace,
         &allowed_projects,
         &soul,
         &memory,
@@ -648,7 +723,7 @@ async fn create_bot(state: &Arc<DaemonState>, params: Value) -> Result<Value, Rp
         delete_half_made_bot(state, &bot.id).await;
         return Err(invalid_params(err));
     }
-    let thread = match open_bot_chat(state, &bot, None).await {
+    let thread = match open_bot_chat(state, &bot, None, None).await {
         Ok(thread) => thread,
         Err(err) => {
             delete_half_made_bot(state, &bot.id).await;
@@ -2079,7 +2154,7 @@ async fn new_chat(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcE
         Ok(bot) => bot,
         Err(err) => return Err(err),
     };
-    let thread = match open_bot_chat(state, &bot, input.title).await {
+    let thread = match open_bot_chat(state, &bot, input.title, None).await {
         Ok(thread) => thread,
         Err(err) => return Err(err),
     };
@@ -2102,6 +2177,18 @@ async fn list_runs(state: &Arc<DaemonState>, params: Value) -> Result<Value, Rpc
         Err(err) => return Err(map_core_error(err)),
     };
     serialize(BotRunsListResult { runs })
+}
+
+/// `bots.runs.forThread`: the work knights were asked for in one thread, with their reports.
+async fn list_runs_for_thread(state: &Arc<DaemonState>, params: Value) -> Result<Value, RpcError> {
+    let input: BotRunsForThreadInput = match parse(params) {
+        Ok(input) => input,
+        Err(err) => return Err(err),
+    };
+    match state.store.list_thread_bot_work(&input.thread_id).await {
+        Ok(work) => serialize(BotRunsForThreadResult { work }),
+        Err(err) => Err(map_core_error(err)),
+    }
 }
 
 /// `bots.items.list`: the bot's items, open ones first.
@@ -2280,6 +2367,8 @@ async fn answer_item(state: &Arc<DaemonState>, params: Value) -> Result<Value, R
         summoned_by_bot_id: None,
         collab_depth: 0,
         project_context: None,
+        place: None,
+        asked: None,
         model_override: None,
     };
     if let Ok(0) = state.store.count_bot_items_needing_you(&item.bot_id).await
@@ -2680,23 +2769,39 @@ fn add_to_step(step: &mut BotRunNowInput, text: &str) {
     step.prompt = Some(format!("{asked}{text}"));
 }
 
+/// The thread a team's work shows in: the one it was asked from, else the first knight's own.
+async fn team_thread(
+    state: &Arc<DaemonState>,
+    previous: &kingscode_protocol::BotRun,
+) -> Option<String> {
+    let Some(id) = previous.thread_id.as_deref() else {
+        return None;
+    };
+    match state.store.get_thread(id).await {
+        Ok(thread) => match thread.asked_from_thread_id() {
+            Some(asked_from) => Some(asked_from.to_string()),
+            None => Some(thread.id),
+        },
+        Err(_) => None,
+    }
+}
+
 /// What the next knight gets from a finished run: the whole final message, which the run itself
 /// only keeps the start of, and the folder its writer works in.
 async fn report_for_next(state: &Arc<DaemonState>, run: &kingscode_protocol::BotRun) -> String {
-    // A quiet run has no summary, because it had nothing to say.
-    let mut report = match run.summary.clone() {
-        Some(summary) => summary,
+    // Read by run, not from the chat, which may have taken another question since. A quiet run has
+    // neither, because it had nothing to say.
+    let saved = match state.store.bot_run_report(&run.id).await {
+        Ok(saved) => saved,
+        Err(err) => {
+            tracing::warn!("Passing on a shortened Knight report: {err}");
+            None
+        }
+    };
+    let report = match saved.or_else(|| run.summary.clone()) {
+        Some(report) => report,
         None => String::new(),
     };
-    if !report.is_empty()
-        && let Some(thread_id) = run.thread_id.as_deref()
-    {
-        match state.store.latest_assistant_message_text(thread_id).await {
-            Ok(Some(text)) => report = text,
-            Ok(None) => {}
-            Err(err) => tracing::warn!("Passing on a shortened Knight report: {err}"),
-        }
-    }
     match get_bot(state, &run.bot_id).await {
         Ok(bot) => crate::bot_preamble::finished_report(&bot.name, &bot.home_path, &report),
         // Deleted since: its words still count, its folder is gone.
@@ -2759,6 +2864,10 @@ fn continue_order(
             }
             add_to_step(&mut step, crate::bot_preamble::REPORTS_INTRO);
             add_to_step(&mut step, &reports);
+            if step.source_thread_id.is_none() && step.project_id.is_some() {
+                // Asked for in a new chat: the first knight's thread is where the team works.
+                step.source_thread_id = team_thread(&state, &previous).await;
+            }
             let target = step.id.clone();
             if state
                 .shutting_down
@@ -2855,17 +2964,22 @@ async fn start_manual(
         Some(prompt) if !prompt.trim().is_empty() => prompt,
         _ => DEFAULT_RUN_NOW_PROMPT.to_string(),
     };
-    if let Some(project_id) = input.project_id.as_ref() {
-        let bot = match get_bot(state, &input.id).await {
-            Ok(bot) => bot,
-            Err(err) => return Err(err),
-        };
-        if !works_in(&bot, project_id) {
-            return Err(invalid_params(format!(
-                "{} only works in the projects you chose for it. Add this project in its setup to use it here.",
-                bot.name
-            )));
-        }
+    let bot = match get_bot(state, &input.id).await {
+        Ok(bot) => bot,
+        Err(err) => return Err(err),
+    };
+    let outside_its_projects = || {
+        invalid_params(format!(
+            "{} only works in the projects you chose for it. Add this project in its setup to use it here.",
+            bot.name
+        ))
+    };
+    if input
+        .project_id
+        .as_ref()
+        .is_some_and(|project_id| !works_in(&bot, project_id))
+    {
+        return Err(outside_its_projects());
     }
     let project_context = match input.project_id.as_deref() {
         Some(project_id) => match state.store.get_project(project_id).await {
@@ -2874,6 +2988,19 @@ async fn start_manual(
         },
         None => None,
     };
+    let place = run_place(
+        state,
+        input.source_thread_id.as_deref(),
+        input.project_id.as_deref(),
+        project_context.as_ref(),
+    )
+    .await;
+    // The thread it was asked from may name a project the request did not.
+    if let Some(place) = &place
+        && !works_at(state, &bot, place).await
+    {
+        return Err(outside_its_projects());
+    }
     let mut facts = Vec::new();
     if let Some(thread_id) = input.source_thread_id.as_deref() {
         facts.push(("source_thread".to_string(), thread_id.to_string()));
@@ -2910,6 +3037,8 @@ async fn start_manual(
         summoned_by_bot_id: None,
         collab_depth: 0,
         project_context,
+        place,
+        asked: input.asked.filter(|asked| !asked.trim().is_empty()),
         model_override,
     };
     match crate::bot_runner::admit(
@@ -3190,7 +3319,8 @@ pub(crate) async fn dispatch(
             Ok(initial)
         }
         method if method.starts_with("bots.assignments.") => {
-            assignment_rpc(state, method, params).await
+            // Keep the nested assignment and admission futures off the RPC dispatcher stack.
+            Box::pin(assignment_rpc(state, method, params)).await
         }
         "bots.subscribe" => {
             let snapshot = match bots_snapshot(state).await {
@@ -3240,6 +3370,7 @@ pub(crate) async fn dispatch(
         "bots.schedules.upsert" => upsert_schedule(state, params).await,
         "bots.schedules.delete" => delete_schedule(state, params).await,
         "bots.schedules.runNow" => run_schedule_now(state, params).await,
+        "bots.runs.forThread" => list_runs_for_thread(state, params).await,
         "bots.runs.list" => list_runs(state, params).await,
         "bots.runOrder" => run_order(state, params).await,
         "bots.runNow" => run_now(state, params).await,

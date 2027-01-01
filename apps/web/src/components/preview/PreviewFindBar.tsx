@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
+import { CaretDownIcon, CaretUpIcon, XIcon } from "@phosphor-icons/react";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { cn } from "~/lib/utils";
@@ -120,7 +120,7 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
             disabled={navigationDisabled}
             onClick={() => step(false)}
           >
-            <ChevronUpIcon />
+            <CaretUpIcon />
           </Button>
           <Button
             size="icon-xs"
@@ -129,7 +129,7 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
             disabled={navigationDisabled}
             onClick={() => step(true)}
           >
-            <ChevronDownIcon />
+            <CaretDownIcon />
           </Button>
           <Button size="icon-xs" variant="ghost" aria-label={gt("Close find")} onClick={onClose}>
             <XIcon />

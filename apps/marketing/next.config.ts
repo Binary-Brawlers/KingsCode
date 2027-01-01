@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { createMDX } from "fumadocs-mdx/next";
 import type { NextConfig } from "next";
 
 // Fingerprint the staged bot files, so public/_headers can cache them for good
@@ -20,4 +21,4 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default createMDX({ macro: { include: "src/lib/docs.ts" } })(nextConfig);

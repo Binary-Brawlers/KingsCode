@@ -12,16 +12,16 @@ import type {
 } from "@kingscode/contracts";
 import { formatDiffCount } from "@kingscode/client-runtime/diff-count";
 import {
-  CircleCheckIcon,
+  CheckCircleIcon,
   CircleDashedIcon,
-  CircleDotIcon,
-  CircleSlashIcon,
-  CircleXIcon,
-  OctagonXIcon,
+  RecordIcon,
+  ProhibitIcon,
+  XCircleIcon,
+  WarningOctagonIcon,
   UserCheckIcon,
-  UserRoundIcon,
-  UserRoundXIcon,
-} from "lucide-react";
+  UserCircleIcon,
+  UserMinusIcon,
+} from "@phosphor-icons/react";
 import { msg, useGT, useMessages } from "gt-react";
 import { Children, type CSSProperties, isValidElement, type ReactNode, useState } from "react";
 
@@ -82,13 +82,13 @@ function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
       };
     case "changes-requested":
       return {
-        Icon: UserRoundXIcon,
+        Icon: UserMinusIcon,
         label: msg("Changes requested"),
         toneClassName: "text-amber-600/90 dark:text-amber-400/80",
       };
     case "review-required":
       return {
-        Icon: UserRoundIcon,
+        Icon: UserCircleIcon,
         label: msg("Awaiting review"),
         toneClassName: "text-muted-foreground/60",
       };
@@ -223,27 +223,27 @@ const CHECK_STATUS_PRESENTATION = {
   },
   "action-required": {
     label: msg("Awaiting action"),
-    Icon: CircleDotIcon,
+    Icon: RecordIcon,
     toneClassName: "text-amber-600 dark:text-amber-400/90",
   },
   success: {
     label: msg("Passed", { $context: "check status" }),
-    Icon: CircleCheckIcon,
+    Icon: CheckCircleIcon,
     toneClassName: "text-emerald-600 dark:text-emerald-300/90",
   },
   failure: {
     label: msg("Failed", { $context: "check status" }),
-    Icon: CircleXIcon,
+    Icon: XCircleIcon,
     toneClassName: "text-destructive",
   },
   cancelled: {
     label: msg("Cancelled", { $context: "check status" }),
-    Icon: OctagonXIcon,
+    Icon: WarningOctagonIcon,
     toneClassName: "text-muted-foreground/70",
   },
   skipped: {
     label: msg("Skipped", { $context: "check status" }),
-    Icon: CircleSlashIcon,
+    Icon: ProhibitIcon,
     toneClassName: "text-muted-foreground/70",
   },
   neutral: {
@@ -253,7 +253,7 @@ const CHECK_STATUS_PRESENTATION = {
   },
 } as const satisfies Record<
   PullRequestCheckStatus,
-  { label: string; Icon: typeof CircleCheckIcon | typeof Spinner; toneClassName: string }
+  { label: string; Icon: typeof CheckCircleIcon | typeof Spinner; toneClassName: string }
 >;
 
 function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">): boolean {
@@ -286,22 +286,22 @@ export function PullRequestCheckStatusIcon({ status }: { status: PullRequestChec
 const CHECKS_STATE_PRESENTATION = {
   passing: {
     label: msg("All checks have passed"),
-    Icon: CircleCheckIcon,
+    Icon: CheckCircleIcon,
     toneClassName: CHECK_STATUS_PRESENTATION.success.toneClassName,
   },
   failing: {
     label: msg("Some checks were not successful"),
-    Icon: CircleXIcon,
+    Icon: XCircleIcon,
     toneClassName: "text-destructive",
   },
   pending: {
     label: msg("Some checks haven't completed yet"),
-    Icon: CircleDotIcon,
+    Icon: RecordIcon,
     toneClassName: "text-amber-600 dark:text-amber-400/90",
   },
 } as const satisfies Record<
   PullRequestChecksState,
-  { label: string; Icon: typeof CircleCheckIcon; toneClassName: string }
+  { label: string; Icon: typeof CheckCircleIcon; toneClassName: string }
 >;
 
 export function pullRequestChecksStatePresentation(
@@ -328,7 +328,7 @@ const REVIEW_OUTCOME_PRESENTATION = {
     staleLabel: msg("Approved earlier changes", {
       $context: "tooltip: this approval was given before the latest commits were pushed",
     }),
-    Icon: CircleCheckIcon,
+    Icon: CheckCircleIcon,
     toneClassName: "text-emerald-600 dark:text-emerald-300/90",
     ringClassName: "ring-2 ring-emerald-500 dark:ring-emerald-400",
     staleRingClassName:
@@ -342,7 +342,7 @@ const REVIEW_OUTCOME_PRESENTATION = {
       $context:
         "tooltip: the reviewer requested changes on an older version, before the latest commits",
     }),
-    Icon: CircleXIcon,
+    Icon: XCircleIcon,
     toneClassName: "text-destructive",
     ringClassName: "ring-2 ring-destructive",
     staleRingClassName: "ring-2 ring-[color-mix(in_srgb,var(--destructive)_35%,var(--background))]",
@@ -367,7 +367,7 @@ const REVIEW_OUTCOME_PRESENTATION = {
   {
     label: string;
     staleLabel: string;
-    Icon: typeof CircleCheckIcon;
+    Icon: typeof CheckCircleIcon;
     toneClassName: string;
     ringClassName: string;
     staleRingClassName: string;

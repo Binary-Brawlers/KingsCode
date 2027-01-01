@@ -1,0 +1,55 @@
+---
+title: Write a message
+description: Add files, images and skills, and send more messages while an agent works.
+icon: PenLine
+---
+
+The message box, called the composer, is where you describe the task and choose the model, effort, permission mode and workspace.
+
+## Point at the right things
+
+Type one of these characters to search:
+
+| Type | To add |
+| --- | --- |
+| `@` | A file or folder in the project, or one of your [knights](/docs/automate/bots) |
+| `#` | A GitHub pull request |
+| `$` | A [skill](/docs/agents/skills) |
+| `/` | A [command](/docs/reference/slash-commands) from KingsCode or the agent |
+
+When you mention a knight with `@name`, you can pick a different model for just that run before sending. Mention several to [call them as a team](/docs/automate/bots#give-it-work).
+
+You can also paste or drop images and files, and drop another thread from the sidebar so the agent can read it. From the same computer or a linked one, the agent gets a reference with up to the 20 newest messages, and long ones are cut. From any other connected computer, the whole thread is attached as a file, and that computer must be online. Large pasted text becomes an attachment.
+
+Before you send an image, open it to annotate it in Excalidraw—or open the sketch button in the composer to draw from scratch. See [Boards and sketching](/docs/threads/boards-and-sketching).
+
+You can add selected terminal output and file selections with **Add to chat**. Images and short videos that an agent creates or sends appear as thumbnails in the thread and open in a thread-wide media viewer. This also works for files the agent saved outside your project.
+
+## Write a request that works
+
+Say what should change, what should stay the same and how to check it.
+
+```text
+Add a "Copy link" button to the share dialog.
+Keep the current layout on phones.
+Add a test, then run the share dialog tests.
+```
+
+## Send a message while the agent works
+
+- **Queue** holds your message until the current turn ends.
+- **Steer** sends it into the current turn.
+
+Set the default in **Settings → Chat → Follow-up behavior**. Press <kbd>⌘</kbd> <kbd>↩</kbd> or <kbd>Ctrl</kbd> <kbd>Enter</kbd> to do the opposite once.
+
+You can edit, remove or combine queued messages until they're sent. Press <kbd>⌥</kbd> <kbd>↑</kbd> or <kbd>Alt</kbd> <kbd>↑</kbd> to edit the last one.
+
+## Save a message for later
+
+Press <kbd>⌘</kbd> <kbd>S</kbd> or <kbd>Ctrl</kbd> <kbd>S</kbd> to stash what you've written and clear the box. Open the stash to bring it back. Stashed files are kept for 24 hours.
+
+To send something at a set time, use [Send later](/docs/threads/send-later).
+
+## Watch the context window
+
+The indicator in the composer shows how much of the model's memory the thread uses. When it's nearly full, start a new thread for new work, or let KingsCode compact the history when it offers to. Compacting replaces old messages with a summary, so small details can be lost.

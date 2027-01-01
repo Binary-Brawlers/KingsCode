@@ -15,7 +15,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@kingscode/contracts";
-import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
+import { CaretRightIcon, FlowArrowIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -68,7 +68,7 @@ export function WorkflowOpeningBlock(props: {
       data-workflow-opening
     >
       <header className="flex min-w-0 items-start gap-2">
-        <WorkflowIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+        <FlowArrowIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <p className="text-2xs font-medium text-muted-foreground">
             <T>Workflow started</T>
@@ -181,7 +181,7 @@ function WorkflowMemberRow(props: {
             </span>
           ) : null}
           {threadId !== null ? (
-            <ChevronRightIcon
+            <CaretRightIcon
               aria-hidden
               className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/subagent:text-foreground"
             />

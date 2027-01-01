@@ -1,5 +1,5 @@
 import type { EnvironmentId, PullRequestAction } from "@kingscode/contracts";
-import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lucide-react";
+import { EyeIcon, StackIcon, PencilLineIcon, UsersIcon, type Icon as PhosphorIcon } from "@phosphor-icons/react";
 import { useMessages } from "gt-react";
 import { useDeferredValue, type RefCallback } from "react";
 
@@ -17,8 +17,8 @@ import {
   type PullRequestSpeedActionResult,
 } from "./PullRequestSpeedActions";
 
-const GROUP_ICONS: Record<string, LucideIcon> = {
-  authored: PenLineIcon,
+const GROUP_ICONS: Record<string, PhosphorIcon> = {
+  authored: PencilLineIcon,
   reviewRequested: EyeIcon,
   others: UsersIcon,
 };
@@ -45,7 +45,7 @@ function PullRequestGroupHeader({
   count: number;
 }) {
   const resolve = useMessages();
-  const Icon = GROUP_ICONS[group.key] ?? LayersIcon;
+  const Icon = GROUP_ICONS[group.key] ?? StackIcon;
   return (
     <div className="flex items-center gap-2 px-3 pb-1 text-xs font-medium text-muted-foreground/70">
       <Icon aria-hidden className="size-3.5 shrink-0" />

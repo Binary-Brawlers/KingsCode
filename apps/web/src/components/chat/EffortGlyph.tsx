@@ -1,5 +1,5 @@
 import type { ProviderOptionDescriptor } from "@kingscode/contracts";
-import { ZapIcon } from "lucide-react";
+import { LightningIcon } from "@phosphor-icons/react";
 
 import type { ComposerControlSize } from "./ComposerControl";
 
@@ -94,16 +94,18 @@ export function EffortGlyph(props: { count: number; filled: number; size?: Compo
 export function FastBolt(props: { ultra: boolean }) {
   if (!props.ultra) {
     return (
-      <ZapIcon aria-hidden="true" data-composer-control-icon className="size-3 fill-current" />
+      <LightningIcon
+        aria-hidden="true"
+        data-composer-control-icon
+        weight="fill"
+        className="size-3"
+      />
     );
   }
   return (
     <span aria-hidden="true" className="relative h-3 w-3.75 shrink-0">
-      <ZapIcon className="absolute top-0 left-0.75 size-3" />
-      <ZapIcon
-        strokeWidth={4}
-        className="absolute top-0 left-0 size-3 fill-current stroke-(--chat-composer-glass-surface) [paint-order:stroke]"
-      />
+      <LightningIcon weight="fill" className="absolute top-0 left-0.75 size-3 opacity-45" />
+      <LightningIcon weight="fill" className="absolute top-0 left-0 size-3" />
     </span>
   );
 }

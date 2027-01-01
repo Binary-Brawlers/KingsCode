@@ -4,7 +4,7 @@ import { managedCapabilityDenial } from "@kingscode/client-runtime/contract-labe
 import { OutboundNotificationSettings } from "./OutboundNotificationSettings";
 import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
-import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
+import { CaretRightIcon, DotsThreeIcon } from "@phosphor-icons/react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -1572,7 +1572,7 @@ function ConnectionsSettingsContent({
                       />
                     }
                   >
-                    <EllipsisIcon className="size-3.5" />
+                    <DotsThreeIcon className="size-3.5" />
                   </MenuTrigger>
                   <MenuPopup align="end">
                     <EnvironmentIconMenu
@@ -1708,7 +1708,7 @@ function ConnectionsSettingsContent({
               <details className="group px-3 sm:px-4">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                   <T>Permissions</T>
-                  <ChevronRightIcon
+                  <CaretRightIcon
                     aria-hidden
                     className="size-3 text-muted-foreground group-open:rotate-90"
                   />

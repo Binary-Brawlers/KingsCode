@@ -1,0 +1,41 @@
+---
+title: Data and privacy
+description: What KingsCode stores, where it goes and how to turn sharing off.
+icon: Lock
+---
+
+## What stays on your computer
+
+KingsCode keeps your threads, settings and saved rules in `~/.kingscode`.
+
+| Path | What it is |
+| --- | --- |
+| `worktrees/` | Copies of your projects made for threads |
+| `bots/` | Each knight's instructions, notes and files |
+| `logs/` | App logs, kept for 7 days |
+| `keybindings.json` | Your keyboard shortcuts |
+
+Quit KingsCode before you copy this folder as a backup. It can contain private conversations and secrets, so store the copy safely.
+
+## What leaves your computer
+
+| Feature | Who receives data |
+| --- | --- |
+| An agent | Its model provider receives your prompts, and the files and output the task needs |
+| Git and GitHub | Your Git host receives what you push or post |
+| [Deploying](/docs/code/deploy) | KingsCode Cloud receives the project you deploy |
+| [KingsCode Cloud models](/docs/agents/kingscode-cloud) | KingsCode Cloud processes your requests |
+| [Connect](/docs/computers/connect) | Sessions are end-to-end encrypted. The service can see device names, times and sizes |
+| [Connected assistants](/docs/computers/assistants) | The assistant and the Connect service process what you share |
+
+Each provider has its own rules on storing and training on data. Check them before you use an agent with private code.
+
+## Telemetry is off unless you turn it on
+
+If you opt in, KingsCode sends anonymous counts such as the app version, agent and model names, how long turns took and which features were used. It never sends prompts, replies, code, file paths or project names.
+
+Change your choice in **Settings → About**. Setting `DO_NOT_TRACK=1` in your environment always turns it off. The totals are public at [stats.kingscode.dev](https://stats.kingscode.dev).
+
+## Discord activity
+
+**Show activity in Discord** is off by default. When it's on, people who can see your Discord activity see how many agents are running and which models they use. They don't see project names, thread titles or prompts.

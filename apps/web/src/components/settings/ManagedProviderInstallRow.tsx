@@ -8,7 +8,7 @@ import {
 } from "@kingscode/client-runtime/state/runtime";
 import type { EnvironmentId, ProviderInstanceId, ServerProvider } from "@kingscode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { Trash2Icon } from "lucide-react";
+import { TrashIcon } from "@phosphor-icons/react";
 import { useRef, useState } from "react";
 
 import { ensureLocalApi } from "../../localApi";
@@ -220,7 +220,7 @@ export function ManagedProviderInstallRow({
                   </>
                 }
               >
-                <Trash2Icon className="size-3.5" />
+                <TrashIcon className="size-3.5" />
               </SharedTooltipTrigger>
             ) : null}
           </div>

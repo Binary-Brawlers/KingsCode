@@ -5,7 +5,7 @@ import type {
   DeviceSummary,
   ScopedThreadRef,
 } from "@kingscode/contracts";
-import { ArrowUpRight, CircleAlert, Play, Smartphone, Square, X } from "lucide-react";
+import { ArrowUpRightIcon, WarningCircleIcon, PlayIcon, DeviceMobileIcon, SquareIcon, XIcon } from "@phosphor-icons/react";
 import { useAtomMount } from "@effect/atom-react";
 import { T, useGT, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
@@ -340,7 +340,7 @@ export function DevicePanel(props: {
               >
                 {grouped.length === 0 ? (
                   <>
-                    <Smartphone className="size-6 opacity-60" />
+                    <DeviceMobileIcon className="size-6 opacity-60" />
                     <p
                       className="max-h-32 w-full max-w-sm overflow-y-auto whitespace-pre-line break-words"
                       tabIndex={state.hostStatus === "failed" ? 0 : undefined}
@@ -356,7 +356,7 @@ export function DevicePanel(props: {
                     {grouped.map((group) => (
                       <section key={group.platform} className="space-y-3">
                         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                          <Smartphone className="size-4 shrink-0" />
+                          <DeviceMobileIcon className="size-4 shrink-0" />
                           <h3 className="font-medium">
                             {group.platform === "ios"
                               ? gt("iOS Simulators")
@@ -372,7 +372,7 @@ export function DevicePanel(props: {
                               className="flex items-center gap-3 px-3 py-3"
                             >
                               <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
-                                <Smartphone className="size-4" />
+                                <DeviceMobileIcon className="size-4" />
                               </span>
                               <div className="flex min-w-0 flex-1 flex-col">
                                 <span className="truncate text-sm font-medium text-foreground">
@@ -398,7 +398,7 @@ export function DevicePanel(props: {
                                       />
                                     }
                                   >
-                                    {isStopping(device) ? <Spinner size="xs" /> : <Square />}
+                                    {isStopping(device) ? <Spinner size="xs" /> : <SquareIcon />}
                                   </TooltipTrigger>
                                   <TooltipPopup>
                                     {gt("Stop", { $context: "verb, powers off a running device" })}
@@ -419,9 +419,9 @@ export function DevicePanel(props: {
                                 {pendingDeviceKey === deviceKey(device) ? (
                                   <Spinner size="xs" />
                                 ) : device.booted ? (
-                                  <ArrowUpRight />
+                                  <ArrowUpRightIcon />
                                 ) : (
-                                  <Play />
+                                  <PlayIcon />
                                 )}
                                 {device.booted
                                   ? gt("Open", { $context: "verb, opens a running device" })
@@ -489,7 +489,7 @@ function DeviceNotice(props: { readonly onDismiss: () => void; readonly children
       role="alert"
       className="flex items-start gap-2 border-b bg-destructive/5 px-3 py-2 text-xs text-destructive"
     >
-      <CircleAlert className="mt-1 size-3.5 shrink-0" />
+      <WarningCircleIcon className="mt-1 size-3.5 shrink-0" />
       <div
         className="max-h-32 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words"
         tabIndex={0}
@@ -502,7 +502,7 @@ function DeviceNotice(props: { readonly onDismiss: () => void; readonly children
         aria-label={gt("Dismiss device error")}
         onClick={props.onDismiss}
       >
-        <X />
+        <XIcon />
       </Button>
     </div>
   );
@@ -531,7 +531,7 @@ function DeviceDiscoveryWarning(props: {
       className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b px-3 py-1 text-xs text-muted-foreground"
     >
       <span className="flex min-w-0 flex-1 basis-56 items-start gap-2">
-        <CircleAlert className="mt-px size-3.5 shrink-0 text-warning-foreground" />
+        <WarningCircleIcon className="mt-px size-3.5 shrink-0 text-warning-foreground" />
         <span className="min-w-0">
           {platforms.length > 1
             ? gt("{first} and {second} lists on {host} may be incomplete.", {
@@ -584,7 +584,7 @@ function DeviceDiscoveryWarning(props: {
             setDismissedCause(cause);
           }}
         >
-          <X />
+          <XIcon />
         </Button>
       </span>
     </div>

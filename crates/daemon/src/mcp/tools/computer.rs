@@ -940,7 +940,7 @@ async fn allowed_app(ctx: &ToolContext, app_id: String) -> Result<AllowedApp, St
                 return Err("The computer use settings changed. Try again.".to_string());
             }
             if !computer.wait_for_indicator().await
-                || lease.stop().load(std::sync::atomic::Ordering::SeqCst)
+                || !computer.mark_operating(&thread.id, &turn_id, &agent_name, &lease)
             {
                 computer.revoke(&ctx.session.thread_id, &app_id);
                 return Err("Computer use stopped or the Stop bar could not be shown.".to_string());

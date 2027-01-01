@@ -4,7 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
 import { isTauriRuntime } from "../../bridge/tauriNative";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
-import { CheckIcon, LockIcon, ShieldCheckIcon } from "lucide-react";
+import { CheckIcon, LockIcon, ShieldCheckIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";

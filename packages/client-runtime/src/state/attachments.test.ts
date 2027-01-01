@@ -1,15 +1,33 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  ThreadId,
+  WS_METHODS,
   type AttachmentCreateUploadUrlInput,
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
 } from "@kingscode/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
-import type { AtomCommand } from "./runtime.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { RpcPermissionGuard } from "../rpc/client.ts";
+import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
+import type { RpcSession } from "../rpc/session.ts";
+import { createAssetEnvironmentAtoms } from "./assets.ts";
+import { executeAtomQuery, type AtomCommand } from "./runtime.ts";
 import {
   formatAttachmentSize,
   runAttachmentUploadCycle,
@@ -154,4 +172,89 @@ describe("formatAttachmentSize", () => {
   ])("formats %d bytes as %s", (sizeBytes, label) => {
     expect(formatAttachmentSize(sizeBytes)).toBe(label);
   });
+});
+
+describe("createAssetEnvironmentAtoms", () => {
+  it.effect(
+    "fails cleanly instead of throwing a yield* TypeError on non-yieldable RPC errors",
+    () =>
+      Effect.gen(function* () {
+        const target = new PrimaryConnectionTarget({
+          environmentId,
+          label: "Local",
+          httpBaseUrl: "http://127.0.0.1:8787",
+          wsBaseUrl: "ws://127.0.0.1:8787",
+        });
+        const rpcError = new Error(
+          "path '/outside/01-services-list.png' is outside workspace root",
+        );
+        const mockClient = {
+          [WS_METHODS.assetsCreateUrl]: () => Effect.fail(rpcError),
+        } as unknown as WsRpcProtocolClient;
+        const mockSession = {
+          client: mockClient,
+          initialConfig: Effect.die("unused"),
+          subscribeServerConfig: () => {
+            throw new Error("unused");
+          },
+          ready: Effect.void,
+          probe: Effect.void,
+          inboundFrames: Effect.succeed(0),
+          closed: Effect.never,
+        } as RpcSession;
+        const stateRef = yield* SubscriptionRef.make<SupervisorConnectionState>({
+          ...AVAILABLE_CONNECTION_STATE,
+          phase: "connected",
+        });
+        const sessionRef = yield* SubscriptionRef.make(Option.some(mockSession));
+        const supervisor = {
+          target,
+          state: stateRef,
+          session: sessionRef,
+        } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+        const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_id, effect) =>
+          Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const runStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["runStream"] = (
+          _id,
+          stream,
+        ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const envRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+          run,
+          runStream,
+          followStream: runStream,
+          stateChanges: () => Stream.never,
+          retryNow: () => Effect.void,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const runtime = Atom.runtime(
+          Layer.mergeAll(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, envRegistry),
+            Layer.succeed(RpcPermissionGuard, { authorize: () => Effect.void }),
+          ),
+        );
+        const liveRegistry = AtomRegistry.make();
+        const assets = createAssetEnvironmentAtoms(runtime);
+        const result = yield* Effect.promise(() =>
+          executeAtomQuery(
+            liveRegistry,
+            assets.createUrl({
+              environmentId,
+              input: {
+                resource: {
+                  _tag: "media-file",
+                  threadId: ThreadId.make("thread-1"),
+                  path: "/outside/01-services-list.png",
+                },
+              },
+            }),
+            { reportFailure: false, reportDefect: false },
+          ),
+        );
+
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") {
+          expect(Cause.hasDies(result.cause)).toBe(false);
+          expect(Cause.squash(result.cause)).toBe(rpcError);
+        }
+      }),
+  );
 });

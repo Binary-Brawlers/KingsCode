@@ -1,19 +1,20 @@
 /**
- * The Knights page: everybody at the table, what they wait for, a place to give work, and each
- * knight with what it is doing. Before there are any knights, what one is and how to get one.
+ * The Knights page: who is at work, what they wait for, a place to give work, and each knight with
+ * what it is doing. Before there are any knights, what one is and how to get one.
  */
 import type { Bot, BotTemplate } from "@kingscode/protocol";
 import { useNavigate } from "@tanstack/react-router";
 import { invoke } from "@tauri-apps/api/core";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, PictureInPicture2Icon, PlusIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { CaretDownIcon, PictureInPictureIcon, PlusIcon } from "@phosphor-icons/react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useBotDirectory } from "./BotDirectory";
 import { isTauriRuntime } from "../../bridge/tauriNative";
 import { Button } from "../ui/button";
 import { KnightFigure } from "../knights/KnightFigure";
 import { KnightsHall } from "../knights/KnightsHall";
+import { knightTeams } from "../knights/knightTeams.logic";
 import { KnightPicture } from "../knights/KnightPicture";
 import { knightLookFor, WELCOME_LOOK } from "../knights/knightLook.logic";
 import { desktopDrawsInSoftware } from "./softwareGraphics";
@@ -35,11 +36,18 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Everybody at the table, or a way back to them while they have a window of their own. */
+/**
+ * The knights at work, or a way back to them while they have a window of their own. The round
+ * table is for knights that work together; without any work there is nothing to show.
+ */
 function Hall({ onOpen }: { readonly onOpen: (botId: string) => void }) {
   const gt = useGT();
-  const { companion, showCompanion } = useBotDirectory();
+  const { bots, summaries, companion, showCompanion } = useBotDirectory();
   const [error, setError] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const teams = useMemo(() => knightTeams(bots, summaries), [bots, summaries]);
+  const team = teams.find((ids) => chosen !== null && ids.includes(chosen)) ?? teams[0];
+  const nameOf = (id: string) => bots.find((bot) => bot.id === id)?.name ?? "";
 
   async function openWindow() {
     setError(null);
@@ -74,19 +82,37 @@ function Hall({ onOpen }: { readonly onOpen: (botId: string) => void }) {
       </div>
     );
   }
+  if (team === undefined) return null;
   return (
     <div className="relative">
+      {teams.length > 1 ? (
+        <div className="mb-2 flex flex-wrap gap-1" role="group" aria-label={gt("Work going on")}>
+          {teams.map((ids) => (
+            <Button
+              key={ids.join()}
+              size="sm"
+              variant={ids === team ? "secondary" : "ghost"}
+              aria-pressed={ids === team}
+              onClick={() => setChosen(ids[0] ?? null)}
+            >
+              {ids.map(nameOf).join(", ")}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       <KnightsHall
+        key={team.length > 1 ? "table" : team[0]}
+        team={team}
         className="h-[clamp(13rem,34vh,24rem)] w-full rounded-2xl bg-muted"
         onOpen={onOpen}
       />
       {isTauriRuntime() && showCompanion ? (
         <Button
           size="sm"
-          className="absolute top-3 right-3 border-transparent bg-black/75 text-white shadow-none hover:bg-black/90 dark:bg-black/75 dark:hover:bg-black/90"
+          className="absolute right-3 bottom-3 border-transparent bg-black/75 text-white shadow-none hover:bg-black/90 dark:bg-black/75 dark:hover:bg-black/90"
           onClick={() => void openWindow()}
         >
-          <PictureInPicture2Icon />
+          <PictureInPictureIcon />
           {gt("Open in a window")}
         </Button>
       ) : null}
@@ -163,7 +189,7 @@ function TableTalk() {
   return (
     <details className="group/talk px-3 text-sm">
       <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <ChevronDownIcon
+        <CaretDownIcon
           aria-hidden="true"
           className="size-4 -rotate-90 transition-transform group-open/talk:rotate-0"
         />

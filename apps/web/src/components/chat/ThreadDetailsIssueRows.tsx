@@ -1,7 +1,7 @@
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@kingscode/contracts";
 import { scopedThreadKey } from "@kingscode/client-runtime/environment";
 import { useGT } from "gt-react";
-import { MessageSquareIcon } from "lucide-react";
+import { ChatIcon } from "@phosphor-icons/react";
 import { useState, type MouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
@@ -74,7 +74,7 @@ function LinkedIssueRow({
         })}
         className="inline-flex shrink-0 items-center gap-0.5 tabular-nums"
       >
-        <MessageSquareIcon aria-hidden className="size-3" />
+        <ChatIcon aria-hidden className="size-3" />
         <span aria-hidden>{detail.commentCount}</span>
       </span>
     ) : null;

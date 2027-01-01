@@ -1,0 +1,90 @@
+---
+title: KingsCode Connect
+description: Reach all your computers by signing in. No open ports needed.
+icon: Waypoints
+---
+
+KingsCode Connect finds your computers and links them, directly when it can and through a relay when it can't. Sessions between your devices are end-to-end encrypted.
+
+## Add your first computer
+
+<Steps>
+<Step>
+
+Open **Settings → Environments**. Under KingsCode Connect, sign in with GitHub or email.
+
+</Step>
+<Step>
+
+Connect turns on for this computer when you've signed in. If you were signed in already, choose **Turn on KingsCode Connect**.
+
+</Step>
+</Steps>
+
+## Add another computer
+
+<Steps>
+<Step>
+
+Sign in with the same account on the new computer.
+
+</Step>
+<Step>
+
+Both screens show an 8-digit code. Check that the codes match.
+
+</Step>
+<Step>
+
+Approve it on the first computer, then confirm on the new one.
+
+</Step>
+</Steps>
+
+If the codes differ, decline. Once connected, the computers can start work on each other straight away.
+
+For a server without a screen, use [the terminal](/docs/computers/headless-server#connect-it).
+
+<Callout type="warn" title="Computers on one account trust each other">
+  Agents on each computer can use all projects on the others. Add only computers that you control.
+</Callout>
+
+To use your other computers from this one without sharing it, open **Connect without sharing this computer** instead.
+
+## Remove a phone or other device
+
+Find it in **Settings → Environments** and choose **Remove**. It loses access to every computer on your account. This needs the Connect service.
+
+**Revoke** only stops it from using the computer you're on, so other computers still let it in. It also works when the Connect service can't be reached.
+
+## Stop using Connect on a computer
+
+On that computer, open **Settings → Environments** and choose **Turn off**. To keep two computers connected but stop their agents from working on each other, choose **Forget** on their link. Do this on both computers, because each one only ends its own agents' access to the other.
+
+## If you lose a computer
+
+Every computer on your account holds the key to the whole account, so removing a lost one from a list doesn't cut it off. Start a new account from a computer you still have:
+
+<Steps>
+<Step>
+
+In **Settings → Environments**, choose **Turn off**, then turn Connect on again.
+
+</Step>
+<Step>
+
+When it asks you to approve this computer on another one, choose **Start a new account instead**. On a server, run `kingscode connect disable`, then `kingscode connect sign-in --replace`.
+
+</Step>
+<Step>
+
+Connect your other computers and phones again. Decline any request you don't recognize, because the lost computer may still be signed in.
+
+</Step>
+</Steps>
+
+This disconnects everything on the old account, including the lost computer. Also change any passwords, tokens and SSH keys that were stored on it.
+
+## Use your own relay
+
+The relay is open source, and you can run it in your own Cloudflare account. Follow the [self-hosting guide](https://github.com/Binary-Brawlers/KingsCode/blob/main/workers/connect/README.md).

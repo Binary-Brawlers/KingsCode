@@ -1,0 +1,53 @@
+---
+title: Maintenance, archive and diagnostics
+description: Keep your computer awake during runs, recover threads after restarts, clean up storage, restore archived threads and inspect processes.
+icon: Activity
+---
+
+Use **Settings → Maintenance** and **Settings → Archive** to keep KingsCode reliable during long runs and clean up disk space over time.
+
+## Reliability and power
+
+In **Settings → Maintenance**:
+
+- **Keep awake while agents work:** prevents your computer from sleeping while an agent is actively running. Closing a laptop lid still puts the machine to sleep.
+- **Continue threads after restarts:** automatically resumes interrupted active threads after a desktop update, server restart or reboot.
+- **Background activity:** controls how often KingsCode refreshes Git remotes and checks provider health:
+  - **Balanced:** pauses background probes for idle clients, locked hosts or low power mode.
+  - **Performance:** keeps probes running while any client is connected.
+  - **Battery saver:** also pauses probes when the host or client is running on battery.
+  - **Advanced:** customize individual Git fetch, provider health and power check intervals per environment.
+- **Provider update checks:** periodically checks whether newer CLI versions are available for your installed agents.
+
+## Storage and worktree cleanup
+
+Old worktrees, browser captures, rotated logs and tool calls can add up over time.
+
+- Configure **Worktree location** and **Worktree cleanup** rules in **Settings → Worktrees** (for example, keeping worktrees that still have uncommitted changes or edited tracked files, and removing merged or settled ones after a set number of days).
+- Configure **Artifacts and logs** retention in **Settings → Maintenance** to trim old browser screenshots, captures and rotated logs.
+- Turn on **Delete old tool calls** in **Settings → Maintenance** to keep thread history small. Tool calls, their output and reasoning are usually most of the database. The rule permanently deletes them after the number of days you choose, or after 2 days in a subagent's thread that is no longer active. It is off by default.
+  - **Kept:** messages, plans, questions, subagent calls, checkpoints, denied requests, steps that failed or were interrupted, and calls to KingsCode's own tools.
+  - Agents are not affected. They continue from their own sessions, not from this history.
+- Click **Delete now** in **Settings → Maintenance** to run your enabled cleanup rules immediately and see how many items were removed or kept and how much space was recovered.
+
+### Database size
+
+KingsCode gives the space that cleanup frees back to your disk in the background. A database created by an older version has to be rebuilt once before it can shrink:
+
+- Up to 256 MiB, this happens by itself while no agent is working.
+- For a larger one, **Settings → Maintenance → Database** offers **Reclaim** once cleanup has freed at least 1 GiB. Messages can't be sent and agents can't start until it finishes, and it needs free disk space of about twice the size of the remaining data.
+
+## Restore archived threads
+
+Archiving a thread removes it from the active sidebar without deleting its history.
+
+- Open **Settings → Archive** to browse archived threads across connected environments.
+- Choose **Unarchive** to bring a thread back into your sidebar, or **Delete** to remove it permanently.
+
+## Diagnostics and live processes
+
+Open **Settings → Maintenance → Diagnostics** when troubleshooting a stuck command, unexpected permission behavior or high CPU usage:
+
+- **Live processes:** inspect the daemon's child and agent processes with average and peak CPU stats, and send a signal (including `SIGKILL`) to a runaway child process if needed.
+- **Logs and traces:** copy trace IDs or open the logs folder directly when filing a [problem report](/docs/help/report-a-problem).
+- **Provider rule checks:** inspect Claude Code rules or hooks that may have auto-approved an action outside KingsCode's own approval rules.

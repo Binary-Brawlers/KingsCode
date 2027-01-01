@@ -15,7 +15,7 @@ import type {
   EnvironmentId,
   ProviderInstanceConfig,
 } from "@kingscode/contracts";
-import { ExternalLinkIcon, SearchIcon } from "lucide-react";
+import { ArrowSquareOutIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type FormEvent, useState } from "react";
 
@@ -176,7 +176,7 @@ export function AcpRegistrySearchStep({
       <form className="flex flex-wrap items-center gap-2" onSubmit={handleSearch}>
         <InputGroup className="min-w-40 flex-1">
           <InputGroupAddon>
-            <SearchIcon />
+            <MagnifyingGlassIcon />
           </InputGroupAddon>
           {/* Native search inputs clear on Escape even during IME composition. */}
           <InputGroupInput
@@ -326,7 +326,7 @@ function AcpRegistryAgentRow({
                   aria-label={gt("About {name}", { name: agent.name })}
                   render={<a href={aboutUrl} target="_blank" rel="noreferrer" />}
                 >
-                  <ExternalLinkIcon />
+                  <ArrowSquareOutIcon />
                 </Button>
               }
               label={

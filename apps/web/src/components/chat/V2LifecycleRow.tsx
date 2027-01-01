@@ -42,15 +42,15 @@ import {
 } from "@kingscode/contracts";
 import type { TimestampFormat } from "@kingscode/contracts/settings";
 import {
-  BotIcon,
-  ChevronRightIcon,
-  CircleStopIcon,
-  ArrowRightLeftIcon,
+  RobotIcon,
+  CaretRightIcon,
+  StopCircleIcon,
+  ArrowsLeftRightIcon,
   ArrowRightIcon,
   EraserIcon,
   GitForkIcon,
-  MessageSquareIcon,
-} from "lucide-react";
+  ChatIcon,
+} from "@phosphor-icons/react";
 
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -91,7 +91,7 @@ export function V2LifecycleRow(props: {
       <TimelineSystemDivider
         label={gt("Run interrupted")}
         detail={item.message}
-        icon={CircleStopIcon}
+        icon={StopCircleIcon}
         wrapDetail
       />
     );
@@ -126,7 +126,7 @@ export function V2LifecycleRow(props: {
           className="flex min-w-0 items-center gap-3 rounded-lg border border-border/60 p-3"
         >
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60">
-            <MessageSquareIcon className="size-4 text-secondary-label" aria-hidden />
+            <ChatIcon className="size-4 text-secondary-label" aria-hidden />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">
             {item.title ?? gt("Created thread")}
@@ -278,7 +278,7 @@ function SubagentAvatar({
           iconClassName="size-3.5"
         />
       ) : (
-        <BotIcon className="size-3.5 text-muted-foreground" />
+        <RobotIcon className="size-3.5 text-muted-foreground" />
       )}
       {status ? (
         <span
@@ -538,7 +538,7 @@ function SubagentTimelineLink(props: {
         {props.event ? props.event.timestamp : <SubagentElapsed agent={timing} />}
       </span>
       {open !== null ? (
-        <ChevronRightIcon
+        <CaretRightIcon
           aria-hidden
           className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/subagent:text-foreground"
         />
@@ -687,7 +687,7 @@ export function HandoffRow(props: {
   return (
     <TimelineSystemDivider
       label={props.pending ? gt("Context handoff pending") : gt("Context handoff")}
-      icon={ArrowRightLeftIcon}
+      icon={ArrowsLeftRightIcon}
       showDetailSeparator={false}
       tone={props.failed ? "danger" : "neutral"}
       detail={

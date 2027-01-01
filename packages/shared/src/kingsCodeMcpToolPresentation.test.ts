@@ -57,6 +57,11 @@ describe("resolveKingsCodeMcpToolDefinition", () => {
   it("labels Cloud calls by the custom-domain operation they ran", () => {
     for (const [tool, displayName] of [
       ["set_site_address", "Set a free kingscode.site address"],
+      ["delete_storage_file", "Delete storage file"],
+      ["connect_storage", "Connect storage to app"],
+      ["create_storage", "Create file store"],
+      ["list_storage_files", "List storage files"],
+      ["list_storage", "List file stores"],
       ["list_custom_domains", "List custom domains"],
       ["add_custom_domain", "Add a custom domain"],
       ["verify_custom_domain", "Verify a custom domain"],

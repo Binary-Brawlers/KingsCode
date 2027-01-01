@@ -1,93 +1,223 @@
 import {
-  SymbolView as ExpoSymbolView,
-  type AndroidSymbol,
-  type SFSymbol,
-  type SymbolViewProps,
-} from "expo-symbols";
+  ArrowBendUpLeftIcon,
+  ArrowSquareOutIcon,
+  ArrowUpIcon,
+  BellIcon,
+  BellSlashIcon,
+  CameraIcon,
+  CaretDownIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
+  ChatCircleIcon,
+  ChatTextIcon,
+  CheckCircleIcon,
+  CheckIcon,
+  CheckSquareIcon,
+  CircleDashedIcon,
+  CircleIcon,
+  ClipboardTextIcon,
+  ClockCounterClockwiseIcon,
+  ClockIcon,
+  CompassIcon,
+  CpuIcon,
+  DesktopIcon,
+  DeviceMobileIcon,
+  DotsThreeIcon,
+  EnvelopeOpenIcon,
+  FileMagnifyingGlassIcon,
+  FileTextIcon,
+  FolderIcon,
+  GaugeIcon,
+  GearSixIcon,
+  GitBranchIcon,
+  GitDiffIcon,
+  GitPullRequestIcon,
+  GlobeIcon,
+  GraphIcon,
+  HouseIcon,
+  InfoIcon,
+  KeyboardIcon,
+  LaptopIcon,
+  LinkIcon,
+  ListBulletsIcon,
+  ListChecksIcon,
+  LockIcon,
+  MagnifyingGlassIcon,
+  MinusCircleIcon,
+  NotePencilIcon,
+  PaperPlaneTiltIcon,
+  PaperclipIcon,
+  PathIcon,
+  PauseIcon,
+  PencilSimpleIcon,
+  PlayIcon,
+  PlayPauseIcon,
+  PlusIcon,
+  QrCodeIcon,
+  ShareNetworkIcon,
+  ShieldCheckIcon,
+  SparkleIcon,
+  SquareIcon,
+  StopIcon,
+  TerminalIcon,
+  TrashIcon,
+  TreeStructureIcon,
+  UserMinusIcon,
+  WarningCircleIcon,
+  WarningIcon,
+  WrenchIcon,
+  XCircleIcon,
+  XIcon,
+  type Icon,
+  type IconWeight,
+} from "phosphor-react-native";
+import type { ColorValue, StyleProp, ViewStyle } from "react-native";
 
-// String names only render on Apple platforms. Require an Android equivalent for every glyph.
-const material = {
-  "arrow.triangle.branch": "account_tree",
-  "arrow.triangle.pull": "merge",
-  "arrow.up": "arrow_upward",
-  "arrow.up.right.square": "open_in_new",
-  "arrowshape.turn.up.left": "reply",
-  bell: "notifications",
-  "bell.fill": "notifications",
-  "bell.slash": "notifications_off",
-  "bubble.left": "chat_bubble",
-  camera: "photo_camera",
-  "camera.fill": "photo_camera",
-  checklist: "checklist",
-  checkmark: "check",
-  "checkmark.circle": "check_circle",
-  "checkmark.circle.fill": "check_circle",
-  "checkmark.shield.fill": "verified_user",
-  "checkmark.square.fill": "check_box",
-  "chevron.down": "expand_more",
-  "chevron.left": "arrow_back",
-  "chevron.right": "chevron_right",
-  circle: "radio_button_unchecked",
-  "circle.dotted": "pending",
-  clock: "schedule",
-  "clock.arrow.circlepath": "history",
-  cpu: "memory",
-  desktopcomputer: "computer",
-  "doc.text.magnifyingglass": "find_in_page",
-  ellipsis: "more_vert",
-  "envelope.open": "drafts",
-  "exclamationmark.circle": "error",
-  "exclamationmark.circle.fill": "error",
-  "exclamationmark.triangle": "warning",
-  folder: "folder",
-  "folder.fill": "folder",
-  "gauge.with.dots.needle.50percent": "speed",
-  gear: "settings",
-  gearshape: "settings",
-  globe: "language",
-  house: "home",
-  "info.circle": "info",
-  iphone: "smartphone",
-  keyboard: "keyboard",
-  laptopcomputer: "laptop",
-  link: "link",
-  "list.bullet.clipboard": "assignment",
-  "list.bullet.indent": "format_indent_increase",
-  "list.bullet.rectangle": "list_alt",
-  "lock.fill": "lock",
-  magnifyingglass: "search",
-  "minus.circle": "do_not_disturb_on",
-  network: "hub",
-  paperclip: "attach_file",
-  paperplane: "send",
-  "pause.fill": "pause",
-  pencil: "edit",
-  "person.2.slash": "person_remove",
-  "play.fill": "play_arrow",
-  playpause: "play_pause",
-  plus: "add",
-  "plus.bubble": "add_comment",
-  "plus.forwardslash.minus": "difference",
-  "point.3.connected.trianglepath.dotted": "account_tree",
-  "point.topleft.down.to.point.bottomright.curvepath": "route",
-  "qrcode.viewfinder": "qr_code_scanner",
-  safari: "explore",
-  sparkles: "auto_awesome",
-  square: "check_box_outline_blank",
-  "square.and.pencil": "edit_square",
-  "stop.fill": "stop",
-  terminal: "terminal",
-  trash: "delete",
-  "wrench.and.screwdriver": "build",
-  xmark: "close",
-  "xmark.circle.fill": "cancel",
-} satisfies Partial<Record<SFSymbol, AndroidSymbol>>;
+type SymbolWeight =
+  | "unspecified"
+  | "ultraLight"
+  | "thin"
+  | "light"
+  | "regular"
+  | "medium"
+  | "semibold"
+  | "bold"
+  | "heavy"
+  | "black"
+  | IconWeight;
 
-export type SymbolName = keyof typeof material;
+type IconEntry = {
+  readonly component: Icon;
+  readonly filled?: true;
+};
+
+const icons = {
+  "arrow.triangle.branch": { component: GitBranchIcon },
+  "arrow.triangle.pull": { component: GitPullRequestIcon },
+  "arrow.up": { component: ArrowUpIcon },
+  "arrow.up.right.square": { component: ArrowSquareOutIcon },
+  "arrowshape.turn.up.left": { component: ArrowBendUpLeftIcon },
+  bell: { component: BellIcon },
+  "bell.fill": { component: BellIcon, filled: true },
+  "bell.slash": { component: BellSlashIcon },
+  "bubble.left": { component: ChatCircleIcon },
+  camera: { component: CameraIcon },
+  "camera.fill": { component: CameraIcon, filled: true },
+  checklist: { component: ListChecksIcon },
+  checkmark: { component: CheckIcon },
+  "checkmark.circle": { component: CheckCircleIcon },
+  "checkmark.circle.fill": { component: CheckCircleIcon, filled: true },
+  "checkmark.shield.fill": { component: ShieldCheckIcon, filled: true },
+  "checkmark.square.fill": { component: CheckSquareIcon, filled: true },
+  "chevron.down": { component: CaretDownIcon },
+  "chevron.left": { component: CaretLeftIcon },
+  "chevron.right": { component: CaretRightIcon },
+  circle: { component: CircleIcon },
+  "circle.dotted": { component: CircleDashedIcon },
+  clock: { component: ClockIcon },
+  "clock.arrow.circlepath": { component: ClockCounterClockwiseIcon },
+  cpu: { component: CpuIcon },
+  desktopcomputer: { component: DesktopIcon },
+  doc: { component: FileTextIcon },
+  "doc.text.magnifyingglass": { component: FileMagnifyingGlassIcon },
+  ellipsis: { component: DotsThreeIcon },
+  "envelope.open": { component: EnvelopeOpenIcon },
+  "exclamationmark.circle": { component: WarningCircleIcon },
+  "exclamationmark.circle.fill": { component: WarningCircleIcon, filled: true },
+  "exclamationmark.triangle": { component: WarningIcon },
+  folder: { component: FolderIcon },
+  "folder.fill": { component: FolderIcon, filled: true },
+  "gauge.with.dots.needle.50percent": { component: GaugeIcon },
+  gear: { component: GearSixIcon },
+  gearshape: { component: GearSixIcon },
+  globe: { component: GlobeIcon },
+  house: { component: HouseIcon },
+  "info.circle": { component: InfoIcon },
+  iphone: { component: DeviceMobileIcon },
+  keyboard: { component: KeyboardIcon },
+  laptopcomputer: { component: LaptopIcon },
+  link: { component: LinkIcon },
+  "list.bullet.clipboard": { component: ClipboardTextIcon },
+  "list.bullet.indent": { component: TreeStructureIcon },
+  "list.bullet.rectangle": { component: ListBulletsIcon },
+  "lock.fill": { component: LockIcon, filled: true },
+  magnifyingglass: { component: MagnifyingGlassIcon },
+  "minus.circle": { component: MinusCircleIcon },
+  network: { component: ShareNetworkIcon },
+  paperclip: { component: PaperclipIcon },
+  paperplane: { component: PaperPlaneTiltIcon },
+  "pause.fill": { component: PauseIcon, filled: true },
+  pencil: { component: PencilSimpleIcon },
+  "person.2.slash": { component: UserMinusIcon },
+  "play.fill": { component: PlayIcon, filled: true },
+  playpause: { component: PlayPauseIcon },
+  plus: { component: PlusIcon },
+  "plus.bubble": { component: ChatTextIcon },
+  "plus.forwardslash.minus": { component: GitDiffIcon },
+  "point.3.connected.trianglepath.dotted": { component: GraphIcon },
+  "point.topleft.down.to.point.bottomright.curvepath": { component: PathIcon },
+  "qrcode.viewfinder": { component: QrCodeIcon },
+  safari: { component: CompassIcon },
+  sparkles: { component: SparkleIcon },
+  square: { component: SquareIcon },
+  "square.and.pencil": { component: NotePencilIcon },
+  "stop.fill": { component: StopIcon, filled: true },
+  terminal: { component: TerminalIcon },
+  trash: { component: TrashIcon },
+  "wrench.and.screwdriver": { component: WrenchIcon },
+  xmark: { component: XIcon },
+  "xmark.circle.fill": { component: XCircleIcon, filled: true },
+} satisfies Record<string, IconEntry>;
+
+export type SymbolName = keyof typeof icons;
+
+function resolveWeight(entry: IconEntry, weight?: SymbolWeight): IconWeight {
+  if (entry.filled) return "fill";
+  switch (weight) {
+    case "ultraLight":
+    case "thin":
+      return "thin";
+    case "light":
+      return "light";
+    case "semibold":
+    case "bold":
+    case "heavy":
+    case "black":
+      return "bold";
+    case "fill":
+    case "duotone":
+      return weight;
+    default:
+      return "regular";
+  }
+}
+
+export interface SymbolViewProps {
+  readonly name: SymbolName;
+  readonly size?: number;
+  readonly tintColor?: ColorValue;
+  readonly weight?: SymbolWeight;
+  readonly style?: StyleProp<ViewStyle>;
+  readonly testID?: string;
+}
 
 export function SymbolView({
   name,
-  ...props
-}: Omit<SymbolViewProps, "name"> & { name: SymbolName }) {
-  return <ExpoSymbolView {...props} name={{ ios: name, android: material[name] }} />;
+  size = 24,
+  tintColor,
+  weight,
+  style,
+  testID,
+}: SymbolViewProps) {
+  const entry = icons[name];
+  const PhosphorIcon = entry.component;
+  return (
+    <PhosphorIcon
+      size={size}
+      color={typeof tintColor === "string" ? tintColor : undefined}
+      weight={resolveWeight(entry, weight)}
+      style={style}
+      testID={testID}
+    />
+  );
 }

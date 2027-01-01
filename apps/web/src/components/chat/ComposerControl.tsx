@@ -46,7 +46,11 @@ export function ComposerControlIcon({
   opticalSize = "default",
   size = "sm",
 }: {
-  icon: ComponentType<SVGProps<SVGSVGElement>>;
+  icon: ComponentType<{
+    "aria-hidden"?: boolean | "true" | "false";
+    className?: string;
+    "data-composer-control-icon"?: boolean;
+  }>;
   className?: string | undefined;
   opticalSize?: "default" | "large";
   size?: ComposerControlSize;

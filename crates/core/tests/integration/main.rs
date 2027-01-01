@@ -9,5 +9,6 @@ mod sqlite_optimizations_tests;
 mod store_tests;
 mod subagent_lineage_tests;
 mod thread_messages_tests;
+mod tool_history_tests;
 mod tool_images_tests;
 mod usage_limit_tests;

@@ -1,5 +1,5 @@
 import { T } from "gt-react";
-import { ChevronDownIcon, PaperclipIcon } from "lucide-react";
+import { CaretDownIcon, PaperclipIcon } from "@phosphor-icons/react";
 
 import { Button } from "../ui/button";
 
@@ -42,7 +42,7 @@ export function ScrollToEndButton(props: {
         size="xs"
         variant="glass"
       >
-        <ChevronDownIcon className="size-3.5" />
+        <CaretDownIcon className="size-3.5" />
         <T>Scroll to end</T>
         {props.summary === null ? null : (
           <span className="text-muted-foreground">

@@ -1,6 +1,6 @@
 import type { EnvironmentId, PullRequestContextMetadata } from "@kingscode/contracts";
 import { useGT } from "gt-react";
-import { CircleDashedIcon, FilmIcon, ImageIcon } from "lucide-react";
+import { CircleDashedIcon, FilmStripIcon, ImageIcon } from "@phosphor-icons/react";
 import {
   useEffect,
   useState,
@@ -323,7 +323,7 @@ function FileChipContent(props: {
       {props.unresolved ? (
         <CircleDashedIcon />
       ) : props.isVideo ? (
-        <FilmIcon />
+        <FilmStripIcon />
       ) : (
         <PierreEntryIcon pathValue={props.name} kind="file" theme={props.theme} />
       )}

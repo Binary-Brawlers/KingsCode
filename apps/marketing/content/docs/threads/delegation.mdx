@@ -1,0 +1,35 @@
+---
+title: Delegate work to other agents
+description: Let an agent split a task and hand parts of it to others.
+icon: Network
+---
+
+Every agent session can use KingsCode's own tools. With them, an agent can start other agents, read their threads and collect what they find. You ask in plain words:
+
+```text
+Ask Codex to review the changes in this thread for security problems.
+Fix what it finds, then show me both the findings and the fixes.
+```
+
+## Two ways to split work
+
+| | Subagent | Separate thread |
+| --- | --- | --- |
+| **Best for** | One part of the current task | Work you want to follow yourself |
+| **Result** | Comes back to the agent that asked | Stays in its own thread |
+| **Ask for it with** | "Delegate this to..." | "Start a new thread that..." |
+
+Some agents also have subagents of their own. Those appear in the thread too.
+
+## Stay in control
+
+- A thread started by an agent gets the same permissions as the thread that started it.
+- If a subagent needs an approval, it shows in the parent thread.
+- An agent can't message a thread in another project that has more access than its own.
+- Work that is still running stays visible above the composer, and you can stop it there.
+
+## Split work well
+
+Give each agent a part that doesn't depend on the others, and say which files it may change. Use separate [worktrees](/docs/threads/worktrees) when more than one of them edits. Every agent you add uses its own tokens, so don't split a task that one agent can finish quickly.
+
+To let agents use your other machines, see [Your other computers](/docs/computers).

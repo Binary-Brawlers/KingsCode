@@ -1742,6 +1742,20 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
             );
             let (inherited_project_id, inherited_project_context) =
                 resolve_inherited_project_context(ctx, &peer).await;
+            // A team stays together: the peer works in the caller's project, shown in the same thread.
+            let place = match ctx.state.store.get_thread(&ctx.session.thread_id).await {
+                Ok(thread) if crate::bot_rpc::works_in(&peer, &thread.project_id) => {
+                    crate::bot_runner::RunPlace::beside(&ctx.state, &thread)
+                        .await
+                        .map(|mut place| {
+                            if let Some(asked_from) = thread.asked_from_thread_id() {
+                                place.asked_from = Some(asked_from.to_string());
+                            }
+                            place
+                        })
+                }
+                _ => None,
+            };
             let request = crate::bot_runner::BotRunRequest {
                 target_thread_id: None,
                 assignment_id: None,
@@ -1766,6 +1780,8 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
                 summoned_by_bot_id: Some(caller.id.clone()),
                 collab_depth: next_depth,
                 project_context: inherited_project_context,
+                place,
+                asked: None,
                 model_override: model_override.clone(),
             };
             crate::bot_runner::admit_with_options(

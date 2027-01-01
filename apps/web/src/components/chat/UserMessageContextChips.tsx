@@ -29,7 +29,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
-import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
+import { ChatCircleIcon, CursorClickIcon, PaintBrushIcon } from "@phosphor-icons/react";
 import type { ComposerContextId, KnownComposerContextRecord } from "@kingscode/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 import { WorkspaceEntryIcon, WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
@@ -201,7 +201,7 @@ function UserMessagePreviewAnnotationDetails(props: {
           {targetText ? <span className="truncate">{targetText}</span> : null}
           {(props.record.styleChanges?.length ?? 0) > 0 ? (
             <span className="inline-flex shrink-0 items-center gap-1">
-              <PaintbrushIcon className="size-3" />
+              <PaintBrushIcon className="size-3" />
               {props.record.styleChanges?.length ?? 0}
             </span>
           ) : null}
@@ -466,7 +466,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             copyMarkdown={context.copyMarkdown}
             accessibleLabel={context.m(msg("Browser element, {label}", { label: record.label }))}
             kind="element"
-            icon={<MousePointerClickIcon />}
+            icon={<CursorClickIcon />}
             label={record.label}
           >
             <UserMessageElementDetails record={record} />
@@ -512,7 +512,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
                 : context.m(msg("{kind}, {label}", { kind: kindLabel, label }))
             }
             kind={isPullRequest ? PULL_REQUEST_CHIP_KINDS[pullRequestState] : "review-comment"}
-            icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
+            icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <ChatCircleIcon />}
             label={label}
           >
             <UserMessageReviewCommentCard
@@ -545,7 +545,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             copyMarkdown={context.copyMarkdown}
             accessibleLabel={context.m(msg("Preview annotation, {label}", { label: record.label }))}
             kind="preview-annotation"
-            icon={<MousePointerClickIcon />}
+            icon={<CursorClickIcon />}
             label={record.label}
           >
             <UserMessagePreviewAnnotationDetails record={record} image={context.annotationImage} />

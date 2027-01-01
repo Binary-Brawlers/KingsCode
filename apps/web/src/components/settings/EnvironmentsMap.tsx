@@ -20,20 +20,20 @@ import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react";
 import {
   AppWindowIcon,
-  ArrowUpDownIcon,
+  ArrowsDownUpIcon,
   CheckIcon,
-  CircleHelpIcon,
+  QuestionIcon,
   CloudIcon,
   GlobeIcon,
-  MaximizeIcon,
+  CornersOutIcon,
   MinusIcon,
   PlusIcon,
-  SearchIcon,
-  TriangleAlertIcon,
-  UnfoldVerticalIcon,
-  FoldVerticalIcon,
+  MagnifyingGlassIcon,
+  WarningIcon,
+  ArrowsOutLineVerticalIcon,
+  ArrowsInLineVerticalIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import {
   memo,
   type FocusEvent,
@@ -893,7 +893,7 @@ function FleetCanvas({
         <div className="w-48">
           <InputGroup>
             <InputGroupAddon>
-              <SearchIcon aria-hidden />
+              <MagnifyingGlassIcon aria-hidden />
             </InputGroupAddon>
             {/* Native search inputs clear on Escape even during IME composition. */}
             <InputGroupInput
@@ -988,7 +988,7 @@ function FleetCanvas({
             <PopoverTrigger
               render={
                 <Button size="icon-xs" variant="ghost" aria-label={gt("How to use the map")}>
-                  <CircleHelpIcon />
+                  <QuestionIcon />
                 </Button>
               }
             />
@@ -1091,7 +1091,7 @@ function FleetCanvas({
             disabled={held === null}
             onClick={fit}
           >
-            <MaximizeIcon />
+            <CornersOutIcon />
           </Button>
         </div>
       </div>
@@ -1816,7 +1816,7 @@ const FleetScene = memo(function FleetScene({
             {...hoverProps(target)}
           >
             {back === undefined ? null : (
-              <ArrowUpDownIcon aria-hidden className="size-3 shrink-0" />
+              <ArrowsDownUpIcon aria-hidden className="size-3 shrink-0" />
             )}
             <AccessMeter
               access={edge.link.access}
@@ -1865,7 +1865,7 @@ const FleetScene = memo(function FleetScene({
         const partial = fleetStackPartial(stack);
         // The room the card adds below its name when some machines do not answer.
         const partialBand = partial ? 20 : 0;
-        const ToggleIcon = stack.expanded ? FoldVerticalIcon : UnfoldVerticalIcon;
+        const ToggleIcon = stack.expanded ? ArrowsInLineVerticalIcon : ArrowsOutLineVerticalIcon;
         const hidden = count - stack.shownIds.length;
         return (
           <div key={stack.id} className={fade(stackDimmed(stack))}>
@@ -1941,7 +1941,7 @@ const FleetScene = memo(function FleetScene({
                   style={{ height: partialBand }}
                   className="flex shrink-0 items-center gap-1.5 border-t border-warning/30 bg-warning/16 px-2.5 text-2xs leading-none font-semibold text-warning-foreground forced-colors:border-t-2"
                 >
-                  <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-warning" />
+                  <WarningIcon aria-hidden className="size-3 shrink-0 text-warning" />
                   <span className="shrink-0 whitespace-nowrap tabular-nums">
                     {gt("{reachable, plural, =0 {None reachable} other {# reachable}}", {
                       reachable: stack.reachable,
@@ -2252,7 +2252,7 @@ const FleetScene = memo(function FleetScene({
                 )}
                 {...handleProps(node.id)}
               >
-                <PlusIcon aria-hidden className="size-3" strokeWidth={2.5} />
+                <PlusIcon aria-hidden className="size-3" weight="bold" />
               </button>
             ) : null}
           </div>
@@ -2274,7 +2274,7 @@ const FleetScene = memo(function FleetScene({
             className="pointer-events-none absolute rounded-xl border-2 border-primary bg-primary/6"
           >
             <span className="absolute -top-2 -left-2 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground forced-colors:border">
-              <CheckIcon className="size-2.5" strokeWidth={3} />
+              <CheckIcon className="size-2.5" weight="bold" />
             </span>
           </span>
         );

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createStore } from "zustand";
 
 import { type ResizableWidthHandlers, useResizableWidth } from "./useResizableWidth";
 import { observeResize } from "../lib/observeResize";
@@ -27,10 +28,12 @@ export function usePreviewPanelInlineSize(
 ): PreviewPanelInlineSize {
   const enabled = options.enabled ?? true;
   const container = options.container;
-  const [maxWidth, setMaxWidth] = useState(() =>
-    getPreviewPanelMaxWidth(typeof window === "undefined" ? 1280 : window.innerWidth),
+  const [maxWidth] = useState(() =>
+    createStore<number>(() =>
+      getPreviewPanelMaxWidth(typeof window === "undefined" ? 1280 : window.innerWidth),
+    ),
   );
-  const { width, handlers } = useResizableWidth({
+  const { width, handlers, restoreWidth } = useResizableWidth({
     storageKey: options.widthStorageKey ?? PREVIEW_PANEL_WIDTH_STORAGE_KEY,
     defaultWidth: options.defaultWidth ?? PREVIEW_PANEL_DEFAULT_WIDTH,
     minWidth: PREVIEW_PANEL_MIN_WIDTH,
@@ -38,14 +41,17 @@ export function usePreviewPanelInlineSize(
     edge: "left",
   });
   const observeRow = (host: HTMLElement) => {
-    const row = container ?? (enabled ? host.parentElement : null) ?? null;
-    // Ref callbacks run before paint, so the width is clamped without an over-wide
-    // flash on mount. Only the derived cap is stored: the row resizes every frame
-    // of a sidebar drag, but an unchanged cap skips re-rendering the owner.
+    if (!enabled) return () => {};
+    const row = container ?? host.parentElement;
+    // Measure before paint on each inline attachment. A sidebar drag changes
+    // the cap every frame, but only the clamped width is a React snapshot.
     const measure = () => {
-      setMaxWidth(getPreviewPanelMaxWidth(window.innerWidth, row?.clientWidth));
+      maxWidth.setState(getPreviewPanelMaxWidth(window.innerWidth, row?.clientWidth));
     };
+    // The host ref can attach before useSyncExternalStore subscribes.
+    const previousCap = maxWidth.getState();
     measure();
+    if (maxWidth.getState() !== previousCap) restoreWidth(host);
     let frame = 0;
     const onResize = () => {
       if (frame !== 0) return;

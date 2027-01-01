@@ -10,7 +10,7 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@kingscode/contracts";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import { WarningCircleIcon, CaretDownIcon, InfoIcon, SlidersHorizontalIcon } from "@phosphor-icons/react";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@kingscode/client-runtime/state/runtime";
@@ -77,6 +77,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { UsageBudget } from "./UsageBudget";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
@@ -727,6 +728,13 @@ function UsageOverview({
                 </Popover>
               )}
             </p>
+            {metric === "cost" ? (
+              <UsageBudget
+                environmentIds={
+                  new Set(selectedEnvironments.map((environment) => environment.environmentId))
+                }
+              />
+            ) : null}
           </div>
 
           {showChatGptSharing ? (
@@ -1229,12 +1237,12 @@ function UsageEnvironmentFilter({
         <WorkspaceBreadcrumbText>{label}</WorkspaceBreadcrumbText>
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
           {showUsageStatus && hasIssue ? (
-            <CircleAlertIcon
+            <WarningCircleIcon
               className="size-3.5 text-warning-foreground"
               aria-label={gt("Some environments could not report usage")}
             />
           ) : (
-            <ChevronDownIcon
+            <CaretDownIcon
               className="size-3.5 opacity-60 transition-opacity group-hover/usage-environment:opacity-100 group-focus-visible/usage-environment:opacity-100 group-data-popup-open/usage-environment:opacity-100"
               aria-hidden
             />
@@ -1352,7 +1360,7 @@ function UsageProviderFilter({
     <Menu>
       <MenuTrigger render={<InlineButton />} className="group/usage-provider min-w-0 max-w-full">
         <span className="min-w-0 truncate">{label}</span>
-        <ChevronDownIcon
+        <CaretDownIcon
           className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/usage-provider:opacity-100 group-focus-visible/usage-provider:opacity-100 group-data-popup-open/usage-provider:opacity-100"
           aria-hidden
         />

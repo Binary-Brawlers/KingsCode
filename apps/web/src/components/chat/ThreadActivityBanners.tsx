@@ -18,14 +18,14 @@ import * as DateTime from "effect/DateTime";
 import { msg, T, Var } from "gt-react";
 import {
   CircleDashedIcon,
-  CircleStopIcon,
+  StopCircleIcon,
   GitBranchIcon,
-  MessageCircleIcon,
-  ShieldQuestionIcon,
+  ChatCircleIcon,
+  ShieldWarningIcon,
   TargetIcon,
   TerminalIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
+  WarningIcon,
+} from "@phosphor-icons/react";
 import { Fragment } from "react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { tickTextContent } from "~/lib/tickTextContent";
@@ -65,9 +65,9 @@ export function childInputNowItem(
     id: `child-input:${first.id}`,
     // The only line at the end of the timeline that needs you gets the info color.
     icon: first.hasPendingApprovals ? (
-      <ShieldQuestionIcon className="text-info-foreground" />
+      <ShieldWarningIcon className="text-info-foreground" />
     ) : (
-      <MessageCircleIcon className="text-info-foreground" />
+      <ChatCircleIcon className="text-info-foreground" />
     ),
     title: childThreadInputsTitle(childThreadInputs, resolve),
     waitingLabel: childThreadInputs.every((child) => child.lineage.sideChat === true)
@@ -163,9 +163,9 @@ export function runStopNowItem(input: {
   return {
     id: `run-stop:${input.threadId}`,
     icon: unresponsive ? (
-      <TriangleAlertIcon className="text-warning-foreground" />
+      <WarningIcon className="text-warning-foreground" />
     ) : (
-      <CircleStopIcon />
+      <StopCircleIcon />
     ),
     title: unresponsive ? (
       <T>Agent not responding to Stop</T>

@@ -10,7 +10,7 @@ import {
   squashAtomCommandFailure,
 } from "@kingscode/client-runtime/state/runtime";
 import { useGT } from "gt-react";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { CheckIcon, CopyIcon } from "@phosphor-icons/react";
 import {
   type FormEvent,
   useEffect,

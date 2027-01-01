@@ -1,5 +1,5 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { ChevronDownIcon } from "lucide-react";
+import { CaretDownIcon } from "@phosphor-icons/react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { useState, type ReactNode } from "react";
@@ -333,7 +333,7 @@ function DiscoveryItemRow({
                 aria-expanded={isExpanded}
                 aria-label={gt("Toggle {label} details", { label: item.label })}
               >
-                <ChevronDownIcon
+                <CaretDownIcon
                   className={cn("size-3.5 transition-transform", isExpanded && "rotate-180")}
                 />
               </Button>

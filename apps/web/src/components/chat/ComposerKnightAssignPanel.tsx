@@ -8,7 +8,7 @@ import {
   ShieldIcon,
   SlidersHorizontalIcon,
   XIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { memo, useState } from "react";
 import { cn } from "../../lib/utils";
 import { useBotDirectory } from "../bots/BotDirectory";

@@ -278,8 +278,10 @@ export function createAssetEnvironmentAtoms<R, E>(
       resource.hostOnly ||
       !(resource.path.startsWith("/") || isWindowsAbsolutePath(resource.path)) ||
       mediaMimeTypeFromExtension(resource.path.slice(resource.path.lastIndexOf("."))) === null
-    )
-      return yield* error;
+    ) {
+      // @effect-diagnostics-next-line unnecessaryFailYieldableError:off -- daemon RPC adapters can fail with plain Errors that are not Effect yieldables
+      return yield* Effect.fail(error);
+    }
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     // Map the full cause so retry defects and interruption survive.
     const asset = yield* registry

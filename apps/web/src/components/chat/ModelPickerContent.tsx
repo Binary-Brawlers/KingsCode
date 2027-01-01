@@ -26,7 +26,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { CaretRightIcon } from "@phosphor-icons/react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -1208,7 +1208,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         </div>
                       </div>
                       {unavailable ? null : (
-                        <ChevronRightIcon
+                        <CaretRightIcon
                           className={cn(
                             "size-4 shrink-0 transition-transform",
                             subProviderSection.isExpanded && "rotate-90",

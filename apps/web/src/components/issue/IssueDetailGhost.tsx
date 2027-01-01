@@ -1,6 +1,6 @@
 import type { IssueListEntry } from "@kingscode/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
+import { ArrowSquareOutIcon } from "@phosphor-icons/react";
 
 import { cn } from "~/lib/utils";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -46,7 +46,7 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
               aria-label={gt("Open on {provider}", { provider: tracker.providerName })}
               render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
             >
-              <ExternalLinkIcon aria-hidden className="size-3.5" />
+              <ArrowSquareOutIcon aria-hidden className="size-3.5" />
             </Button>
           </PullRequestDetailTitleRow>
           {/* Leaves room for the edit button, so the title wraps the same once loaded. */}

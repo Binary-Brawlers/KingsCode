@@ -11,7 +11,7 @@ import { pickModelSelection } from "@kingscode/shared/model";
 import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { CheckIcon, MoreVertical, PlusIcon, ServerIcon } from "lucide-react";
+import { CheckIcon, DotsThreeVerticalIcon, PlusIcon, HardDrivesIcon } from "@phosphor-icons/react";
 import { useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
@@ -149,7 +149,7 @@ export function TextGeneratorsSettings({
                           />
                         }
                       >
-                        <MoreVertical />
+                        <DotsThreeVerticalIcon />
                       </MenuTrigger>
                       <MenuPopup align="end">
                         <MenuItem onClick={() => setEditing({ id, config })}>
@@ -405,7 +405,7 @@ function TextGeneratorWizard({
                             }}
                           >
                             {candidate.id === "custom" ? (
-                              <ServerIcon className="size-5" aria-hidden />
+                              <HardDrivesIcon className="size-5" aria-hidden />
                             ) : (
                               <ProviderInstanceIcon
                                 driverKind={textGeneratorBrand(candidate)}

@@ -9,7 +9,7 @@ import {
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@kingscode/contracts";
 import { threadContextRecord } from "@kingscode/shared/composerContextReferences";
 import { T, useGT } from "gt-react";
-import { Trash2Icon, XIcon } from "lucide-react";
+import { TrashIcon, XIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -185,7 +185,7 @@ export default function SideThreadPane(props: {
             disabled={!canOperate || shell === null || deleting}
             onClick={() => void deleteSideChat()}
           >
-            <Trash2Icon />
+            <TrashIcon />
           </Button>
           <Button
             variant="ghost"

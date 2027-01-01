@@ -3,7 +3,7 @@ import {
   type WorktreeRepositoryChoice,
 } from "@kingscode/client-runtime/state/thread-repositories";
 import type { EnvironmentProject } from "@kingscode/client-runtime/state/shell";
-import { FolderGitIcon } from "lucide-react";
+import { FolderSimpleIcon } from "@phosphor-icons/react";
 import { T, useGT, useMessages } from "gt-react";
 import { memo, useState } from "react";
 
@@ -94,7 +94,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
         })}
         data-composer-context-control
       >
-        <FolderGitIcon className="size-3 shrink-0" aria-hidden />
+        <FolderSimpleIcon className="size-3 shrink-0" aria-hidden />
         <ComposerContextLabel>{selection.label}</ComposerContextLabel>
       </MenuTrigger>
       <MenuPopup align="start" side="top" {...composerFloatingLayerProps}>

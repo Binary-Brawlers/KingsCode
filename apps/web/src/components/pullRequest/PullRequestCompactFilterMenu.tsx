@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { CaretDownIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -61,7 +61,7 @@ export function PullRequestCompactFilterMenu<Value extends string>({
         ) : (
           <>
             <span className="truncate">{current.label}</span>
-            <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/70" />
+            <CaretDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/70" />
           </>
         )}
       </MenuTrigger>

@@ -5,7 +5,7 @@ import { scopeThreadRef } from "@kingscode/client-runtime/environment";
 import { visibleLinkedThreads } from "@kingscode/client-runtime/state/threads";
 import { settlePromise, squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestRef, ScopedThreadRef, ThreadId } from "@kingscode/contracts";
-import { MessageSquareIcon } from "lucide-react";
+import { ChatIcon } from "@phosphor-icons/react";
 import { Branch, msg, T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -168,7 +168,7 @@ function EnabledPullRequestThreadLinks({
                 })
               }
             >
-              <MessageSquareIcon aria-hidden className="size-3.5" />
+              <ChatIcon aria-hidden className="size-3.5" />
               <span aria-hidden>{linkedThreads.length || "?"}</span>
             </Button>
           }

@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { ArrowLeftIcon, FileDiffIcon, LockIcon } from "lucide-react";
+import { ArrowLeftIcon, GitDiffIcon, LockIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -76,7 +76,7 @@ export function PullRequestDetailHeaderBody({
         </span>
         <span className="ml-auto inline-flex shrink-0 items-baseline justify-end gap-2">
           <span className="inline-flex min-w-16 items-baseline justify-end gap-1.5 tabular-nums">
-            <FileDiffIcon aria-hidden className="size-3.5 self-center" />
+            <GitDiffIcon aria-hidden className="size-3.5 self-center" />
             {files}
           </span>
           {diffStat}

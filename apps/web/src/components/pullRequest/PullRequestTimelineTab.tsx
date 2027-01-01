@@ -15,14 +15,14 @@ import type {
   ScopedThreadRef,
 } from "@kingscode/contracts";
 import {
-  ChevronDownIcon,
-  CircleCheckIcon,
-  ExternalLinkIcon,
-  FileCode2Icon,
-  GitCommitHorizontalIcon,
-  MessageSquareIcon,
-  MessageSquarePlusIcon,
-} from "lucide-react";
+  CaretDownIcon,
+  CheckCircleIcon,
+  ArrowSquareOutIcon,
+  FileCodeIcon,
+  GitCommitIcon,
+  ChatIcon,
+  ChatTextIcon,
+} from "@phosphor-icons/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
 import { m } from "~/i18n/messages";
@@ -214,7 +214,7 @@ function AddToChatButton({
         </>
       }
     >
-      <MessageSquarePlusIcon className="size-3" />
+      <ChatTextIcon className="size-3" />
     </SharedTooltipTrigger>
   );
 }
@@ -234,7 +234,7 @@ function OpenOnHostButton({ url, onOpen }: { url: string | null; onOpen: OpenOnH
       aria-label={gt("Open activity on host")}
       onClick={(event) => onOpen(url, event)}
     >
-      <ExternalLinkIcon className="size-3" />
+      <ArrowSquareOutIcon className="size-3" />
     </Button>
   );
 }
@@ -327,7 +327,7 @@ function ConversationCard({
               </span>
               {showPath && event.path ? (
                 <span className="inline-flex min-w-0 items-center gap-1">
-                  <FileCode2Icon aria-hidden className="size-3 shrink-0" />
+                  <FileCodeIcon aria-hidden className="size-3 shrink-0" />
                   <span className="truncate">{event.path}</span>
                 </span>
               ) : null}
@@ -425,7 +425,7 @@ function ConversationGroup({
       <ActorTimelineMarker
         actors={actors}
         className="top-6"
-        fallback={<MessageSquareIcon className="size-3.5" />}
+        fallback={<ChatIcon className="size-3.5" />}
         muted={!open}
       />
       <Collapsible open={open} onOpenChange={setOpen}>
@@ -451,7 +451,7 @@ function ConversationGroup({
                 · <RelativeTime timestamp={first.at} />
               </span>
             </span>
-            <ChevronDownIcon
+            <CaretDownIcon
               aria-hidden
               className={cn(
                 "size-3.5 shrink-0 text-muted-foreground transition-transform",
@@ -518,7 +518,7 @@ function ReviewThreadEvent({
       <ActorTimelineMarker
         actors={event.actor ? [event.actor] : []}
         className="top-4"
-        fallback={<MessageSquareIcon className="size-3.5" />}
+        fallback={<ChatIcon className="size-3.5" />}
         muted={!expanded}
       />
       <button
@@ -533,7 +533,7 @@ function ReviewThreadEvent({
           </span>
         ) : (
           <>
-            <FileCode2Icon aria-hidden className="size-3 shrink-0" />
+            <FileCodeIcon aria-hidden className="size-3 shrink-0" />
             <span className="min-w-0 truncate font-mono">
               {thread.line === null ? thread.path : `${thread.path}:${thread.line}`}
             </span>
@@ -541,7 +541,7 @@ function ReviewThreadEvent({
         )}
         {thread.isResolved ? (
           <span className="inline-flex shrink-0 items-center gap-1 font-medium text-success-foreground">
-            <CircleCheckIcon aria-hidden className="size-3" />
+            <CheckCircleIcon aria-hidden className="size-3" />
             <T context="review thread state">Resolved</T>
           </span>
         ) : null}
@@ -570,7 +570,7 @@ function ReviewThreadEvent({
             ) : null}
           </span>
         )}
-        <ChevronDownIcon
+        <CaretDownIcon
           aria-hidden
           className={cn("ml-auto size-3.5 shrink-0 transition-transform", expanded && "rotate-180")}
         />
@@ -638,7 +638,7 @@ function CommitEvent({
     >
       <ActorTimelineMarker
         actors={event.commitAuthors}
-        fallback={<GitCommitHorizontalIcon className="size-3.5" />}
+        fallback={<GitCommitIcon className="size-3.5" />}
       />
       <div className="flex min-w-0 items-center gap-2.5 py-1.5">
         <div className="min-w-0 flex-1">
@@ -787,7 +787,7 @@ function ReviewVerdictEvent({
               </span>
               {event.path ? (
                 <span className="inline-flex min-w-0 items-center gap-1">
-                  <FileCode2Icon aria-hidden className="size-3 shrink-0" />
+                  <FileCodeIcon aria-hidden className="size-3 shrink-0" />
                   <span className="truncate">{event.path}</span>
                 </span>
               ) : null}

@@ -788,4 +788,161 @@ describe("KingsCodeDaemonClient", () => {
     unsubB();
     client.dispose();
   });
+
+  it("advertises frameParts=1 and frameEncoding=gzip when DecompressionStream is available, and omits gzip when absent", async () => {
+    const client = new KingsCodeDaemonClient(() => SAMPLE_BOOTSTRAP);
+    try {
+      const connecting = client.ensureConnected();
+      const ws = FakeWebSocket.instances[0]!;
+      const parsed = new URL(ws.url);
+      expect(parsed.searchParams.get("frameParts")).toBe("1");
+      expect(parsed.searchParams.get("frameEncoding")).toBe("gzip");
+      authenticateSocket(ws);
+      await connecting;
+    } finally {
+      client.dispose();
+    }
+
+    vi.stubGlobal("DecompressionStream", undefined);
+    const fallbackClient = new KingsCodeDaemonClient(() => SAMPLE_BOOTSTRAP);
+    try {
+      const connecting = fallbackClient.ensureConnected();
+      const ws = FakeWebSocket.instances[1]!;
+      const parsed = new URL(ws.url);
+      expect(parsed.searchParams.get("frameParts")).toBe("1");
+      expect(parsed.searchParams.get("frameEncoding")).toBeNull();
+      authenticateSocket(ws);
+      await connecting;
+    } finally {
+      fallbackClient.dispose();
+    }
+  });
+
+  it("reassembles multi-part text frames and keeps heartbeat alive across slow multi-part transfers", async () => {
+    vi.useFakeTimers();
+    const client = new KingsCodeDaemonClient(() => SAMPLE_BOOTSTRAP);
+    try {
+      const connecting = client.ensureConnected();
+      const ws = FakeWebSocket.instances[0]!;
+      authenticateSocket(ws);
+      await connecting;
+
+      const request = client.request<{ payload: string }>("thread.subscribe", {
+        threadId: "t-slow",
+      });
+      await Promise.resolve();
+      const { id } = JSON.parse(String(ws.sent[1])) as { id: string };
+
+      const fullJson = JSON.stringify({
+        type: "res",
+        id,
+        ok: true,
+        result: { payload: "hello-slow-link" },
+        error: null,
+      });
+      const split1 = Math.floor(fullJson.length / 3);
+      const split2 = Math.floor((fullJson.length * 2) / 3);
+
+      // Deliver parts 8s apart (total 24s > 15s PING_TIMEOUT_MS). Each part refreshes liveness.
+      await vi.advanceTimersByTimeAsync(8_000);
+      ws.emitMessage(`\u001e${fullJson.slice(0, split1)}`);
+      expect(client.getState()).toBe("connected");
+
+      await vi.advanceTimersByTimeAsync(8_000);
+      ws.emitMessage(`\u001e${fullJson.slice(split1, split2)}`);
+      expect(client.getState()).toBe("connected");
+
+      await vi.advanceTimersByTimeAsync(8_000);
+      ws.emitMessage(fullJson.slice(split2));
+      expect(client.getState()).toBe("connected");
+
+      await expect(request).resolves.toEqual({ payload: "hello-slow-link" });
+      expect(ws.closeCalls).toBe(0);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("decodes single-part and multi-part gzipped binary JSON frames while preserving FIFO order with plain text frames", async () => {
+    const { gzipSync } = await import("node:zlib");
+    const client = new KingsCodeDaemonClient(() => SAMPLE_BOOTSTRAP);
+    try {
+      const connecting = client.ensureConnected();
+      const ws = FakeWebSocket.instances[0]!;
+      authenticateSocket(ws);
+      await connecting;
+
+      const receivedOrder: Array<string> = [];
+      const unsub = client.subscribeTopic("order-check", (payload) => {
+        receivedOrder.push(`topic:${String((payload as { step: number }).step)}`);
+      });
+
+      const request = client
+        .request<{ snapshot: string }>("thread.subscribe", { threadId: "t-gzip" })
+        .then((res) => {
+          receivedOrder.push(`res:${res.snapshot}`);
+          return res;
+        });
+      await Promise.resolve();
+      const { id } = JSON.parse(String(ws.sent[1])) as { id: string };
+
+      const compressed = new Uint8Array(
+        gzipSync(
+          Buffer.from(
+            JSON.stringify({
+              type: "res",
+              id,
+              ok: true,
+              result: { snapshot: "from-gzip-parts" },
+              error: null,
+            }),
+          ),
+        ),
+      );
+      const mid = Math.floor(compressed.byteLength / 2);
+      const part1 = new Uint8Array(1 + mid);
+      part1[0] = 3;
+      part1.set(compressed.subarray(0, mid), 1);
+      const part2 = new Uint8Array(1 + (compressed.byteLength - mid));
+      part2[0] = 2;
+      part2.set(compressed.subarray(mid), 1);
+
+      ws.emitMessage(part1.buffer);
+      ws.emitMessage(part2.buffer);
+      // Immediately send a plain text frame behind the gzipped frame before decompression finishes.
+      ws.emitMessage(
+        JSON.stringify({
+          type: "topic_event",
+          topic: "order-check",
+          payload: { step: 2 },
+        }),
+      );
+
+      // Also test a single-part gzipped binary frame (tag 2 directly).
+      const singleCompressed = new Uint8Array(
+        gzipSync(
+          Buffer.from(
+            JSON.stringify({
+              type: "topic_event",
+              topic: "order-check",
+              payload: { step: 3 },
+            }),
+          ),
+        ),
+      );
+      const singleFrame = new Uint8Array(1 + singleCompressed.byteLength);
+      singleFrame[0] = 2;
+      singleFrame.set(singleCompressed, 1);
+      ws.emitMessage(singleFrame.buffer);
+
+      await expect(request).resolves.toEqual({ snapshot: "from-gzip-parts" });
+      await vi.waitFor(() => {
+        expect(receivedOrder).toEqual(["res:from-gzip-parts", "topic:2", "topic:3"]);
+      });
+
+      unsub();
+    } finally {
+      client.dispose();
+    }
+  });
 });

@@ -418,8 +418,14 @@ describe("multi-environment KingsCode sessions", () => {
     // Two distinct WebSocket connections were opened to their respective URLs with their own tokens.
     expect(MultiDaemonWebSocket.instances).toHaveLength(2);
     const [wsA, wsB] = MultiDaemonWebSocket.instances;
-    expect(wsA!.url).toBe("ws://127.0.0.1:43123/ws");
-    expect(wsB!.url).toBe("ws://127.0.0.1:43124/ws?connectionMethod=ssh&orchestrationProtocol=2");
+    const urlA = new URL(wsA!.url);
+    const urlB = new URL(wsB!.url);
+    expect(`${urlA.origin}${urlA.pathname}`).toBe("ws://127.0.0.1:43123/ws");
+    expect(urlA.searchParams.get("frameParts")).toBe("1");
+    expect(`${urlB.origin}${urlB.pathname}`).toBe("ws://127.0.0.1:43124/ws");
+    expect(urlB.searchParams.get("connectionMethod")).toBe("ssh");
+    expect(urlB.searchParams.get("orchestrationProtocol")).toBe("2");
+    expect(urlB.searchParams.get("frameParts")).toBe("1");
     expect(wsA!.sentFrames[0]).toEqual({ type: "auth", token: "token-local" });
     expect(wsB!.sentFrames[0]).toEqual({ type: "auth", token: "token-remote-b" });
     expect(beforeFirstReply).toEqual([

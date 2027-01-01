@@ -1,5 +1,5 @@
 import { useAuth, useClerk } from "@clerk/react";
-import { MessageSquareIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
+import { ChatIcon, HardDrivesIcon, DeviceMobileIcon } from "@phosphor-icons/react";
 import { msg, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
@@ -12,19 +12,19 @@ export const KINGSCODE_CONNECT_ACCOUNT_PAGES = [
   {
     label: msg("Mobile clients"),
     url: "mobile-clients",
-    icon: <SmartphoneIcon className="size-4" />,
+    icon: <DeviceMobileIcon className="size-4" />,
     content: <MobileClientsUserProfilePage />,
   },
   {
     label: "KingsCode Connect",
     url: "kingscode-connect",
-    icon: <ServerIcon className="size-4" />,
+    icon: <HardDrivesIcon className="size-4" />,
     content: <KingsCodeConnectUserProfilePage />,
   },
   {
     label: "KingsCode Chat",
     url: "kingscode-chat",
-    icon: <MessageSquareIcon className="size-4" />,
+    icon: <ChatIcon className="size-4" />,
     content: <KingsCodeChatUserProfilePage />,
   },
 ] as const;

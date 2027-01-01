@@ -10,7 +10,7 @@ import {
 import type { EnvironmentId } from "@kingscode/contracts";
 import { resolvePastedPath } from "@kingscode/shared/path";
 import { T, useGT } from "gt-react";
-import { ArrowUpIcon, FolderIcon, FolderPlusIcon } from "lucide-react";
+import { ArrowUpIcon, FolderIcon, FolderPlusIcon } from "@phosphor-icons/react";
 import { useId, useRef, useState } from "react";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { useEnvironmentQuery } from "../state/query";

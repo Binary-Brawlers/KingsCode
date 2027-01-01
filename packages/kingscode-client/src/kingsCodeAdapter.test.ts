@@ -81,6 +81,7 @@ import {
   agentIdForInstanceId,
   applyProviderInstanceMutationToAgents,
   buildThreadProjection,
+  providerHealthDelayMs,
   createIncrementalThreadProjection,
   continuationDispatchText,
   createKingsCodeRpcSessionLayer,
@@ -768,6 +769,33 @@ describe("KingsCode adapter preview forwarding", () => {
       ["preview.open", input],
       ["preview.list", { threadId }],
       ["preview.close", { threadId }],
+    ]);
+  });
+
+  it("stops a local server and explains why one can't be stopped", async () => {
+    const input = { pid: 4242, port: 3000 };
+    const rpc = vi
+      .fn()
+      .mockReturnValueOnce({ stopped: true })
+      .mockImplementationOnce(() => {
+        throw new DaemonRpcError({ code: "local_server_shared_group", message: "shared" });
+      });
+    await runPreview(
+      remoteConnection,
+      (client) =>
+        Effect.gen(function* () {
+          yield* client[WS_METHODS.previewStopLocalServer](input);
+          const error = yield* Effect.flip(client[WS_METHODS.previewStopLocalServer](input));
+          expect(error).toMatchObject({
+            _tag: "PreviewStopLocalServerError",
+            reason: "shared-group",
+          });
+        }),
+      rpc,
+    );
+    expect(rpc.mock.calls).toEqual([
+      ["local_servers.stop", input],
+      ["local_servers.stop", input],
     ]);
   });
 });
@@ -1536,9 +1564,7 @@ describe("kingsCodeAdapter", () => {
     expect(result.cwdResult.providers.length).toBeGreaterThan(0);
     for (const provider of result.cwdResult.providers) {
       expect(provider.workspaceSnapshots).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ cwd: "/tmp/empty-repo", skills: [] }),
-        ]),
+        expect.arrayContaining([expect.objectContaining({ cwd: "/tmp/empty-repo", skills: [] })]),
       );
     }
     expect(
@@ -1546,6 +1572,93 @@ describe("kingsCodeAdapter", () => {
         .filter((call) => call.method === "agent.probe")
         .map((call) => (call.params as { readonly agentId: string }).agentId),
     ).toEqual(["codex-acp"]);
+  });
+
+  it("scopes server.refreshProviders to instanceId and caps concurrent agent probes", async () => {
+    const settings = sampleAppSettings();
+    const expectedAgentIds = settings.acpAgents.map((agent) => agent.id).toSorted();
+
+    const probedAgents: Array<{ readonly agentId: string; readonly refresh: boolean }> = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let resolveInitialProbes: (() => void) | null = null;
+    const initialProbesDone = new Promise<void>((resolve) => {
+      resolveInitialProbes = resolve;
+    });
+
+    const mockClient = {
+      ensureConnected: async () => undefined,
+      request: async <T>(method: string, params?: unknown): Promise<T> => {
+        if (method === "system.info") return sampleSystemInfo() as T;
+        if (method === "system.env_health") return sampleEnvHealth() as T;
+        if (method === "system.settings_get") {
+          return { settings } satisfies SystemSettingsGetResult as T;
+        }
+        if (method === "system.ui_settings_get") {
+          return { settings: null } satisfies SystemUiSettingsGetResult as T;
+        }
+        if (method === "system.keybindings_get") return { rules: [] } as T;
+        if (method === "agent.list_skills") return { agents: [] } as T;
+        if (method === "agent.install.status") {
+          const { agentId } = params as { agentId: string };
+          return {
+            install: {
+              agentId,
+              installId: null,
+              phase: "idle",
+              canInstall: false,
+              downloadedBytes: 0,
+              totalBytes: null,
+              version: null,
+              installedVersion: null,
+              message: null,
+            },
+          } as T;
+        }
+        if (method === "agent.probe") {
+          const { agentId, refresh } = params as { agentId: string; refresh: boolean };
+          probedAgents.push({ agentId, refresh });
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          inFlight -= 1;
+          if (!refresh && probedAgents.length >= expectedAgentIds.length) {
+            resolveInitialProbes?.();
+          }
+          return {
+            probe: sampleClaudeProbe({ agentId }),
+          } as T;
+        }
+        throw new Error(`Unexpected mock RPC method: ${method}`);
+      },
+    } as unknown as KingsCodeDaemonClient;
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const factory = yield* RpcSessionFactory;
+          const session = yield* factory.connect(preparedKingsCodeConnection());
+          yield* Effect.promise(() => initialProbesDone);
+          expect(probedAgents.map((entry) => entry.agentId).toSorted()).toEqual(expectedAgentIds);
+          expect(maxInFlight).toBeLessThanOrEqual(2);
+
+          probedAgents.length = 0;
+          maxInFlight = 0;
+          yield* session.client[WS_METHODS.serverRefreshProviders]({
+            instanceId: ProviderInstanceId.make("opencode"),
+            refreshModels: true,
+          });
+          expect(probedAgents).toEqual([{ agentId: "opencode", refresh: true }]);
+
+          probedAgents.length = 0;
+          maxInFlight = 0;
+          yield* session.client[WS_METHODS.serverRefreshProviders]({});
+          expect(probedAgents.map((entry) => entry.agentId).toSorted()).toEqual(expectedAgentIds);
+          expect(probedAgents.every((entry) => entry.refresh)).toBe(true);
+          expect(maxInFlight).toBeLessThanOrEqual(2);
+        }),
+      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
+    );
   });
 
   it("opens a pull request through git.run_stacked_action and resolves pull request references", async () => {
@@ -5068,6 +5181,124 @@ describe("kingsCodeAdapter", () => {
             cwd: "/tmp/wt-path",
             path: "logo.png",
           });
+
+          const hostMediaRes = yield* session.client[WS_METHODS.assetsCreateUrl]({
+            resource: {
+              _tag: "media-file",
+              threadId: ThreadId.make("t-wt"),
+              path: "/home/dev/.gemini/antigravity-cli/brain/123/scratch/01-services-list.png",
+            },
+          });
+          expect(hostMediaRes.relativeUrl).toBe("/api/assets/tok123/logo.png");
+          expect(rpcCalls.filter(([m]) => m === "attachment.create_asset_url").at(-1)?.[1]).toEqual(
+            {
+              cwd: "/tmp/wt-path",
+              path: "/home/dev/.gemini/antigravity-cli/brain/123/scratch/01-services-list.png",
+              allowHostMedia: true,
+            },
+          );
+        }),
+      ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
+    );
+  });
+
+  it("maps daemon attachment.create_asset_url errors to typed AssetAccessError instances", async () => {
+    let nextError: DaemonRpcError | null = null;
+    const mockClient = {
+      ensureConnected: async () => undefined,
+      subscribeTopic: () => () => undefined,
+      subscribePtyBinary: () => () => undefined,
+      onConnectionStateChange: () => () => undefined,
+      onAuthError: () => () => undefined,
+      getConnectionState: () => ({ status: "connected" as const }),
+      dispose: () => undefined,
+      request: async <T>(method: string): Promise<T> => {
+        switch (method) {
+          case "system.info":
+            return sampleSystemInfo() as T;
+          case "system.env_health":
+            return sampleEnvHealth() as T;
+          case "system.settings_get":
+            return { settings: sampleAppSettings() } satisfies SystemSettingsGetResult as T;
+          case "system.ui_settings_get":
+            return { settings: null } satisfies SystemUiSettingsGetResult as T;
+          case "thread.get":
+            return {
+              thread: {
+                id: "t-wt",
+                projectId: "p-1",
+                title: "WT",
+                providerAgentId: "claude",
+                model: null,
+                worktreePath: "/tmp/wt-path",
+                branch: null,
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                status: "idle",
+                createdAtMs: 1_700_000_000_000,
+                updatedAtMs: 1_700_000_000_000,
+                archivedAtMs: null,
+                lastViewedAtMs: null,
+                pinnedAtMs: null,
+                isUnread: false,
+                activeTurnId: null,
+                latestTurnStatus: null,
+                latestTurnStartedAtMs: null,
+                latestTurnFinishedAtMs: null,
+              },
+              turns: [],
+              pendingApprovals: [],
+            } as T;
+          case "attachment.create_asset_url":
+            if (nextError) throw nextError;
+            throw new Error("Expected nextError to be set");
+          default:
+            throw new Error(`Unexpected RPC: ${method}`);
+        }
+      },
+    } as unknown as KingsCodeDaemonClient;
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const factory = yield* RpcSessionFactory;
+          const session = yield* factory.connect(preparedKingsCodeConnection());
+          const resource = {
+            _tag: "media-file" as const,
+            threadId: ThreadId.make("t-wt"),
+            path: "/home/dev/.gemini/antigravity-cli/brain/123/scratch/01-services-list.png",
+          };
+
+          nextError = new DaemonRpcError({ code: "not_found", message: "missing" });
+          const notFound = yield* Effect.flip(
+            session.client[WS_METHODS.assetsCreateUrl]({ resource }),
+          );
+          expect(notFound._tag).toBe("AssetWorkspaceAssetNotFoundError");
+
+          nextError = new DaemonRpcError({ code: "outside_root", message: "outside" });
+          const outside = yield* Effect.flip(
+            session.client[WS_METHODS.assetsCreateUrl]({ resource }),
+          );
+          expect(outside._tag).toBe("AssetWorkspacePathValidationError");
+
+          nextError = new DaemonRpcError({
+            code: "invalid_params",
+            message:
+              "only previewable media and document files can be loaded outside the workspace",
+          });
+          const unsupported = yield* Effect.flip(
+            session.client[WS_METHODS.assetsCreateUrl]({ resource }),
+          );
+          expect(unsupported._tag).toBe("AssetPreviewTypeValidationError");
+
+          nextError = new DaemonRpcError({
+            code: "forbidden",
+            message: "This client lacks the filesystem:read permission",
+          });
+          const forbidden = yield* Effect.flip(
+            session.client[WS_METHODS.assetsCreateUrl]({ resource }),
+          );
+          expect(forbidden._tag).toBe("EnvironmentAuthorizationError");
         }),
       ).pipe(Effect.provide(createKingsCodeRpcSessionLayer(testKingsCodePlatform, mockClient))),
     );
@@ -7286,6 +7517,28 @@ describe("usage mapping", () => {
       rootThreadId: "thread-bot",
       botId: "bot-1",
     });
+
+    const lineageOf = (thread: Thread) =>
+      buildThreadProjection({
+        thread,
+        turns: [],
+        events: [],
+        inFlight: { messages: [], pendingApprovals: [] },
+      }).thread.lineage;
+    expect(lineageOf({ ...botThread, botChat: { kind: "bot_page" } }).botPage).toBe(true);
+    // Asked from a thread, it works under that thread.
+    expect(lineageOf({ ...botThread, botChat: { kind: "thread", threadId: "mine" } })).toEqual({
+      parentThreadId: "mine",
+      relationshipToParent: "subagent",
+      rootThreadId: "mine",
+      botId: "bot-1",
+    });
+  });
+
+  it("spaces provider checks out where they take long", () => {
+    expect(providerHealthDelayMs(300_000, 2_000)).toBe(300_000);
+    expect(providerHealthDelayMs(300_000, 45_000)).toBe(900_000);
+    expect(providerHealthDelayMs(0, 0)).toBe(60_000);
   });
 
   it("maps daemon thread runtimeMode into shell and thread projections and forwards runtime mode commands", async () => {

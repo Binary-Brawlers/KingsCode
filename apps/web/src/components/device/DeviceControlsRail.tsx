@@ -1,23 +1,23 @@
 import type { DeviceHostSummary, DevicePlatform } from "@kingscode/contracts";
 import {
-  Camera,
-  ChevronLeft,
-  Home,
-  Keyboard,
-  Box,
-  Maximize,
-  MoreHorizontal,
-  PictureInPicture2,
-  Power,
-  RotateCcw,
-  SlidersHorizontal,
-  Smartphone,
-  Square,
-  Type,
-  X,
+  CameraIcon,
+  CaretLeftIcon,
+  HouseIcon,
+  KeyboardIcon,
+  CubeIcon,
+  CornersOutIcon,
+  DotsThreeIcon,
+  PictureInPictureIcon,
+  PowerIcon,
+  ArrowCounterClockwiseIcon,
+  SlidersHorizontalIcon,
+  DeviceMobileIcon,
+  SquareIcon,
+  TextTIcon,
+  XIcon,
   MoonIcon,
   SunIcon,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { T, useGT, useMessages, msg } from "gt-react";
 import type { ReactNode } from "react";
 import { Button } from "~/components/ui/button";
@@ -70,7 +70,7 @@ export function DeviceControlsRail(props: {
           disabled={inputDisabled}
           onClick={() => handle?.pressButton("home")}
         >
-          <Home />
+          <HouseIcon />
         </RailButton>
         {props.platform === "android" ? (
           <>
@@ -80,7 +80,7 @@ export function DeviceControlsRail(props: {
               disabled={inputDisabled}
               onClick={() => handle?.pressButton("back")}
             >
-              <ChevronLeft />
+              <CaretLeftIcon />
             </RailButton>
             <RailButton
               tooltipSide={popupSide}
@@ -88,7 +88,7 @@ export function DeviceControlsRail(props: {
               disabled={inputDisabled}
               onClick={() => handle?.pressButton("recents")}
             >
-              <Square />
+              <SquareIcon />
             </RailButton>
             {runsHostCommands ? (
               <Menu>
@@ -102,7 +102,7 @@ export function DeviceControlsRail(props: {
                     />
                   }
                 >
-                  <RotateCcw />
+                  <ArrowCounterClockwiseIcon />
                 </MenuTrigger>
                 <MenuPopup side={popupSide}>
                   <MenuItem
@@ -128,7 +128,7 @@ export function DeviceControlsRail(props: {
             disabled={inputDisabled || !!view.keyboard?.attached}
             onClick={() => handle?.rotate()}
           >
-            <RotateCcw />
+            <ArrowCounterClockwiseIcon />
           </RailButton>
         )}
         {runsHostCommands ? (
@@ -158,7 +158,7 @@ export function DeviceControlsRail(props: {
                   />
                 }
               >
-                <Type />
+                <TextTIcon />
               </MenuTrigger>
               <MenuPopup side={popupSide} className="min-w-40">
                 <MenuRadioGroup
@@ -197,7 +197,7 @@ export function DeviceControlsRail(props: {
               pressed={props.toolsOpen}
               onClick={props.onTools}
             >
-              <SlidersHorizontal />
+              <SlidersHorizontalIcon />
             </RailButton>
           </>
         ) : null}
@@ -208,7 +208,7 @@ export function DeviceControlsRail(props: {
             disabled={!view.streaming || props.screenshotPending}
             onClick={props.onScreenshot}
           >
-            <Camera />
+            <CameraIcon />
           </RailButton>
         )}
         <Menu>
@@ -222,20 +222,20 @@ export function DeviceControlsRail(props: {
               />
             }
           >
-            <MoreHorizontal />
+            <DotsThreeIcon />
           </MenuTrigger>
           <MenuPopup side={popupSide} align="end">
             <MenuItem onClick={props.onFloat}>
-              <PictureInPicture2 />
+              <PictureInPictureIcon />
               <T>Float device over chat</T>
             </MenuItem>
             <MenuItem onClick={props.onClose}>
-              <X />
+              <XIcon />
               <T>Close device panel</T>
             </MenuItem>
             <MenuSeparator />
             <MenuItem variant="destructive" onClick={props.onPowerOff}>
-              <Power />
+              <PowerIcon />
               {props.hostKind === "simlock"
                 ? gt("Return device to the pool")
                 : gt("Power off device")}
@@ -251,7 +251,7 @@ export function DeviceControlsRail(props: {
           description={view.phoneUnavailableReason ?? undefined}
           onClick={view.showPhone}
         >
-          <Box />
+          <CubeIcon />
         </RailButton>
         <RailButton
           tooltipSide={popupSide}
@@ -260,7 +260,7 @@ export function DeviceControlsRail(props: {
           disabled={!view.streaming}
           onClick={view.showFlat}
         >
-          <Smartphone />
+          <DeviceMobileIcon />
         </RailButton>
         {view.keyboard ? (
           <RailButton
@@ -271,7 +271,7 @@ export function DeviceControlsRail(props: {
             pressed={view.keyboard.attached}
             onClick={view.keyboard.toggle}
           >
-            <Keyboard />
+            <KeyboardIcon />
           </RailButton>
         ) : null}
         {view.phone ? (
@@ -280,7 +280,7 @@ export function DeviceControlsRail(props: {
             label={gt("Restore 3D view")}
             onClick={view.resetView}
           >
-            <Maximize />
+            <CornersOutIcon />
           </RailButton>
         ) : null}
       </div>

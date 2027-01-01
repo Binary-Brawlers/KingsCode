@@ -1,26 +1,26 @@
 import {
   GitMergeIcon,
-  GitPullRequestArrowIcon,
-  GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon,
-  LayersIcon,
-  Link2Icon,
-  Unlink2Icon,
-  TriangleAlertIcon,
-} from "lucide-react";
+  GitPullRequestIcon,
+  XCircleIcon,
+  CircleDashedIcon,
+  StackIcon,
+  LinkSimpleIcon,
+  LinkSimpleBreakIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
 import type { PullRequestState } from "@kingscode/contracts";
 import { msg } from "gt-react";
 
 export const PullRequestGlyph = {
-  pullRequest: GitPullRequestArrowIcon,
-  reopen: GitPullRequestArrowIcon,
-  draft: GitPullRequestDraftIcon,
-  closed: GitPullRequestClosedIcon,
+  pullRequest: GitPullRequestIcon,
+  reopen: GitPullRequestIcon,
+  draft: CircleDashedIcon,
+  closed: XCircleIcon,
   merged: GitMergeIcon,
-  conflicting: TriangleAlertIcon,
-  stack: LayersIcon,
-  link: Link2Icon,
-  unlink: Unlink2Icon,
+  conflicting: WarningIcon,
+  stack: StackIcon,
+  link: LinkSimpleIcon,
+  unlink: LinkSimpleBreakIcon,
 } as const;
 
 export type PullRequestGlyphIcon = (typeof PullRequestGlyph)[keyof typeof PullRequestGlyph];

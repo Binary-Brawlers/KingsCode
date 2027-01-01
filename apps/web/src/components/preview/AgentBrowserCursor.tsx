@@ -1,5 +1,5 @@
 import type { DesktopPreviewPointerEvent } from "@kingscode/contracts";
-import { MousePointer2 } from "lucide-react";
+import { CursorIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
@@ -88,7 +88,7 @@ export function AgentCursorMark(props: {
           className="absolute left-0.5 top-0.5 size-4 animate-status-ping rounded-full bg-primary/25 motion-reduce:animate-none"
         />
       ) : null}
-      <MousePointer2 className="relative size-5 -translate-x-0.5 -translate-y-0.5 fill-background stroke-2 text-primary drop-shadow-sm" />
+      <CursorIcon className="relative size-5 -translate-x-0.5 -translate-y-0.5 fill-background stroke-2 text-primary drop-shadow-sm" />
     </div>
   );
 }
