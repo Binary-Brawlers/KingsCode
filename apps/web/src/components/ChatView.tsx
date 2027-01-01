@@ -659,15 +659,18 @@ export default function ChatView(props: ChatViewProps) {
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
-  // Selects primitives: an object here is new on every router store update, which
-  // re-renders ChatView on unrelated navigation state changes.
-  const citationHref = useLocation({ select: (location) => location.href });
-  const citationKey = useLocation({
-    select: (location) => location.state.assistantCitationActivation ?? location.state.__TSR_key,
+  // Ordinary navigation already arrives through the route props. Only subscribe
+  // to location changes independently for a citation, including repeated reveals.
+  const citationHref = useLocation({
+    select: (location) => (location.hash ? location.href : ""),
   });
-  const citationLocation = { href: citationHref, key: citationKey };
-  const locationCitation = assistantCitationFromLocation(citationLocation.href);
-  const citationActivation = citationLocation.key ?? citationLocation.href;
+  const citationActivation = useLocation({
+    select: (location) =>
+      location.hash
+        ? (location.state.assistantCitationActivation ?? location.state.__TSR_key ?? location.href)
+        : "",
+  });
+  const locationCitation = assistantCitationFromLocation(citationHref);
   const citationRequest = (
     locationCitation &&
     locationCitation.environmentId === environmentId &&
@@ -4745,7 +4748,9 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      <SketchAttachContext value={handleAttachSketchToComposerStable}>{content}</SketchAttachContext>
+      <SketchAttachContext value={handleAttachSketchToComposerStable}>
+        {content}
+      </SketchAttachContext>
     </FileMetadataThreadProvider>
   );
 }

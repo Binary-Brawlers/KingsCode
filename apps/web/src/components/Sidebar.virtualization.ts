@@ -4,9 +4,6 @@
  * active-row scroll-into-view, and folder collapse/expand behavior.
  */
 
-/** Thread-row count above which the sidebar enables windowing. */
-export const SIDEBAR_VIRTUALIZATION_THRESHOLD = 50;
-
 /** Extra viewport pixels rendered above and below the visible scroll window. */
 export const SIDEBAR_VIRTUAL_OVERSCAN_PX = 400;
 
@@ -60,16 +57,15 @@ export type SidebarVirtualSegment =
       readonly heightPx: number;
     };
 
-/**
- * Returns true when the sidebar thread list is long enough to benefit from
- * windowing; short lists (<= threshold) render every row directly to keep
- * existing motion and layout behavior identical.
- */
-export function shouldVirtualizeSidebarList(
-  threadRowCount: number,
-  threshold = SIDEBAR_VIRTUALIZATION_THRESHOLD,
-): boolean {
-  return threadRowCount > threshold;
+// Keep the previous budget of 50 compact rows. Cards occupy more than
+// twice the space, so start windowing them sooner on populated workspaces.
+export function shouldVirtualizeSidebarList(items: readonly SidebarVirtualLayoutItem[]): boolean {
+  let height = 0;
+  for (const item of items) {
+    height += item.estimatedHeightPx;
+    if (height > 50 * SIDEBAR_ROW_ESTIMATED_HEIGHT_PX.slim) return true;
+  }
+  return false;
 }
 
 /**

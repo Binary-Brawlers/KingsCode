@@ -82,6 +82,17 @@ type SidebarInstanceContextProps = {
 };
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
+// Desktop visibility changes should not invalidate the thread list, dock
+// or chat controls that only interact with the mobile sheet.
+type MobileSidebar = Pick<SidebarContextProps, "isMobile" | "setOpenMobile" | "mobileSheetMounted">;
+const MobileSidebarContext = React.createContext<MobileSidebar | null>(null);
+
+function useMobileSidebar() {
+  const context = React.use(MobileSidebarContext);
+  if (!context) throw new Error("useMobileSidebar must be used within a SidebarProvider.");
+  return context;
+}
+
 const SidebarInstanceContext = React.createContext<SidebarInstanceContextProps | null>(null);
 
 function useSidebar() {
@@ -100,7 +111,7 @@ function useSidebarVisibility() {
 
 /** Whether the mobile sidebar sheet covers the page; false outside a SidebarProvider. */
 function useMobileSidebarSheetMounted() {
-  const context = React.use(SidebarContext);
+  const context = React.use(MobileSidebarContext);
   return context !== null && context.isMobile && context.mobileSheetMounted;
 }
 
@@ -214,6 +225,10 @@ function SidebarProvider({
 
   const state = resolveSidebarState({ isMobile, open, openMobile });
 
+  const mobileControls = React.useMemo(
+    () => ({ isMobile, setOpenMobile: store.setOpenMobile, mobileSheetMounted }),
+    [isMobile, store, mobileSheetMounted],
+  );
   const contextValue: SidebarContextProps = {
     isMobile,
     open,
@@ -248,7 +263,7 @@ function SidebarProvider({
         }
         {...props}
       >
-        {children}
+        <MobileSidebarContext value={mobileControls}>{children}</MobileSidebarContext>
       </div>
     </SidebarContext>
   );
@@ -387,7 +402,7 @@ function Sidebar({
       >
         <div
           className={cn(
-            "relative w-(--sidebar-width) bg-transparent",
+            "relative w-(--sidebar-width) bg-transparent [[data-sidebar-resizing]_&]:transition-none!",
             "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             "group-data-[collapsible=offcanvas]:w-0",
             "group-data-[side=right]:rotate-180",
@@ -399,7 +414,7 @@ function Sidebar({
         />
         <div
           className={cn(
-            "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex",
+            "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex [[data-sidebar-resizing]_&]:transition-none!",
             "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             side === "left"
               ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
@@ -478,11 +493,38 @@ function useRefreshSidebarBounds(
   }, [readBounds, refresh]);
 }
 
+// Only move a composited line during a drag. Changing the flex gap also reflows
+// the entire conversation, even when React has no new work to do.
+function createSidebarResizeGuide(side: "left" | "right") {
+  const guide = document.createElement("div");
+  guide.dataset.slot = "sidebar-resize-guide";
+  guide.setAttribute("aria-hidden", "true");
+  guide.className =
+    "pointer-events-none fixed inset-y-0 z-50 w-0.5 bg-primary will-change-transform";
+  guide.style[side] = "0";
+  return {
+    move(width: number) {
+      const offset = Math.max(0, width - 1);
+      guide.style.transform = `translateX(${side === "left" ? offset : -offset}px)`;
+      if (!guide.isConnected) document.body.append(guide);
+    },
+    remove: () => guide.remove(),
+  };
+}
+
 function commitSidebarWidth(
   wrapper: HTMLElement,
   options: SidebarResolvedResizableOptions,
   width: number,
 ) {
+  // The guide already showed the destination. Skip the toggle transition
+  // through the first paint of the committed width and open state.
+  if (wrapper.dataset.panelAnimations === "true") {
+    wrapper.dataset.sidebarResizing = "";
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => delete wrapper.dataset.sidebarResizing);
+    });
+  }
   wrapper.style.setProperty("--sidebar-width", `${width}px`);
   if (options.storageKey) {
     try {
@@ -503,30 +545,20 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
   const resize = useResizeDrag<HTMLButtonElement>((event) => {
     if (event.pointerType !== "mouse") return null;
     const wrapper = event.currentTarget.closest<HTMLElement>('[data-slot="sidebar-wrapper"]');
-    const sidebar = wrapper?.querySelector<HTMLElement>('[data-slot="sidebar"][data-side="left"]');
-    const container = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
-    const gap = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-gap"]');
-    if (!wrapper || !container || !gap) return null;
+    if (!wrapper) return null;
+    const guide = createSidebarResizeGuide("left");
     readBounds.current = () => ({ min: 0, max: sidebarResizeBounds(options).max });
     let restorePending = false;
-    wrapper.dataset.sidebarDragState = "collapsed";
     return {
       width: 0,
       edge: "right",
       bounds: readBounds.current(),
+      immediate: true,
       cancelOnInterrupt: true,
       resize(nextWidth) {
-        const shouldRestore = nextWidth >= 48;
-        if (shouldRestore !== restorePending) {
-          restorePending = shouldRestore;
-          wrapper.dataset.sidebarDragState = restorePending ? "expanded" : "collapsed";
-        }
+        restorePending = nextWidth >= 48;
         const width = Math.max(options.minWidth, nextWidth);
-        container.style.left = restorePending ? "0px" : `${-width}px`;
-        for (const element of [container, gap]) {
-          element.style.width = `${restorePending || element === container ? width : 0}px`;
-          element.style.transitionDuration = "0ms";
-        }
+        guide.move(restorePending ? width : 0);
         return width;
       },
       finish(width, moved) {
@@ -538,12 +570,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
       },
       cleanup() {
         readBounds.current = null;
-        delete wrapper.dataset.sidebarDragState;
-        container.style.removeProperty("left");
-        for (const element of [container, gap]) {
-          element.style.removeProperty("width");
-          element.style.removeProperty("transition-duration");
-        }
+        guide.remove();
       },
     };
   });
@@ -631,40 +658,16 @@ function SidebarRail({
       Math.min(sidebarContainer.getBoundingClientRect().width, bounds.max),
     );
     let collapsePending = false;
-    if (canCollapse) wrapper.dataset.sidebarDragState = "expanded";
-    // Write width only to gap/container during drag; inherited --sidebar-width restyles the whole app, so
-    // update it at commit.
-    const widthTargets = [
-      sidebarRoot.querySelector<HTMLElement>("[data-slot='sidebar-gap']"),
-      sidebarContainer,
-    ].filter((element): element is HTMLElement => element !== null);
-    const setTargetWidth = (value: number) => {
-      widthTargets.forEach((element) => {
-        element.style.setProperty(
-          "width",
-          `${collapsePending && element !== sidebarContainer ? 0 : value}px`,
-        );
-      });
-      // Match the offcanvas left offset so releasing a drag cannot restart the slide.
-      if (canCollapse) sidebarContainer.style.left = collapsePending ? `${-value}px` : "0px";
-    };
-    widthTargets.forEach((element) => {
-      element.style.setProperty("transition-duration", "0ms");
-    });
-    setTargetWidth(width);
-
+    const guide = createSidebarResizeGuide(side);
     return {
       width,
       edge: side === "left" ? "right" : "left",
       bounds,
+      immediate: true,
       cancelOnInterrupt: canCollapse,
       resize(nextWidth, rawWidth) {
-        const shouldCollapse =
+        collapsePending =
           canCollapse && rawWidth < options.minWidth * (1 - SIDEBAR_COLLAPSE_DRAG_RATIO);
-        if (shouldCollapse !== collapsePending) {
-          collapsePending = shouldCollapse;
-          wrapper.dataset.sidebarDragState = collapsePending ? "collapsed" : "expanded";
-        }
         const accepted =
           options.shouldAcceptWidth?.({
             currentWidth: width,
@@ -678,7 +681,7 @@ function SidebarRail({
         if (accepted) {
           width = nextWidth;
         }
-        setTargetWidth(width);
+        guide.move(collapsePending ? 0 : width);
         return width;
       },
       finish(finalWidth, moved) {
@@ -689,14 +692,7 @@ function SidebarRail({
       },
       cleanup() {
         readBounds.current = null;
-        if (canCollapse) {
-          delete wrapper.dataset.sidebarDragState;
-          sidebarContainer.style.removeProperty("left");
-        }
-        widthTargets.forEach((element) => {
-          element.style.removeProperty("width");
-          element.style.removeProperty("transition-duration");
-        });
+        guide.remove();
       },
     };
   });
@@ -1054,6 +1050,7 @@ export {
   SidebarProvider,
   SidebarRail,
   SidebarTrigger,
+  useMobileSidebar,
   useMobileSidebarSheetMounted,
   useSidebar,
   useSidebarVisibility,

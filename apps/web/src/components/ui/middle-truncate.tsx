@@ -30,32 +30,36 @@ export function MiddleTruncate({
     trackHead(element);
     let unsubscribe: (() => void) | undefined;
     let lastHeight: number | undefined;
-    const stopResize = observeResize(element, ([entry]) => {
-      const height = entry?.contentRect.height;
-      const heightChanged = height !== lastHeight;
-      lastHeight = height;
-      if (!isPanelResizeDragging()) {
-        // Pointer-up may commit one final width before ResizeObserver delivers
-        // it. The settle microtask already fitted that box, including the ellipsis.
-        if (
-          !heightChanged &&
-          entry &&
-          fittedWidths.get(element) === Math.round(entry.contentRect.width)
-        ) {
+    const stopResize = observeResize(
+      element,
+      ([entry]) => {
+        const height = entry?.contentRect.height;
+        const heightChanged = height !== lastHeight;
+        lastHeight = height;
+        if (!isPanelResizeDragging()) {
+          // Pointer-up may commit one final width before ResizeObserver delivers
+          // it. The settle microtask already fitted that box, including the ellipsis.
+          if (
+            !heightChanged &&
+            entry &&
+            fittedWidths.get(element) === Math.round(entry.contentRect.width)
+          ) {
+            return;
+          }
+          scheduleFit(element);
           return;
         }
-        scheduleFit(element);
-        return;
-      }
-      // Subscribe only while dirty. All deferred heads join the same fit microtask.
-      if (unsubscribe) return;
-      unsubscribe = subscribePanelResizeDrag((dragging) => {
-        if (dragging) return;
-        unsubscribe?.();
-        unsubscribe = undefined;
-        scheduleFit(element);
-      });
-    });
+        // Subscribe only while dirty. All deferred heads join the same fit microtask.
+        if (unsubscribe) return;
+        unsubscribe = subscribePanelResizeDrag((dragging) => {
+          if (dragging) return;
+          unsubscribe?.();
+          unsubscribe = undefined;
+          scheduleFit(element);
+        });
+      },
+      { syncReact: false },
+    );
     return () => {
       stopResize();
       unsubscribe?.();

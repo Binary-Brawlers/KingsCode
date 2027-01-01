@@ -72,30 +72,52 @@ export function preserveReadingPosition(
       anchor.range.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.top;
     if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
   };
-  const stop = observeResize(scroller, () => {
-    const nextWidth = scroller.clientWidth;
-    if (width === null) width = nextWidth;
-    if (nextWidth === width) {
-      capture();
-      return;
-    }
-    width = nextWidth;
-    restore();
-    if (frame !== null) cancelAnimationFrame(frame);
-    // Virtualized rows can finish measuring in the next frame. Keep the same text anchor then.
-    frame = requestAnimationFrame(() => {
+  const stop = observeResize(
+    scroller,
+    () => {
+      const nextWidth = scroller.clientWidth;
+      if (width === null) width = nextWidth;
+      if (nextWidth === width) {
+        capture();
+        return;
+      }
+      width = nextWidth;
       restore();
-      frame = null;
-      capture();
-    });
-  });
-  scroller.addEventListener("scroll", capture, { passive: true });
+      if (frame !== null) cancelAnimationFrame(frame);
+      // Virtualized rows can finish measuring in the next frame. Keep the same text anchor then.
+      frame = requestAnimationFrame(() => {
+        restore();
+        frame = null;
+        capture();
+      });
+    },
+    { syncReact: false },
+  );
+  // Capture a single jump immediately, since a resize may follow in the same
+  // task. During a continuous scroll avoid hit-testing text on every tick.
+  // Discard the old anchor until the new position settles.
+  const useScrollEnd = !scroller.isContentEditable && "onscrollend" in scroller;
+  let scrolling = false;
+  const onScroll = () => {
+    if (!useScrollEnd) return capture();
+    if (frame !== null || (width !== null && scroller.clientWidth !== width)) return;
+    if (scrolling) anchor = null;
+    else capture();
+    scrolling = true;
+  };
+  const onScrollEnd = () => {
+    scrolling = false;
+    if (!anchor) capture();
+  };
+  scroller.addEventListener("scroll", onScroll, { passive: true });
+  if (useScrollEnd) scroller.addEventListener("scrollend", onScrollEnd);
   scroller.addEventListener("input", capture);
   const captureSelection = () => {
     if (document.activeElement === scroller) capture();
   };
   if (scroller.isContentEditable) document.addEventListener("selectionchange", captureSelection);
   const interrupt = () => {
+    if (useScrollEnd && frame === null) return;
     if (frame !== null) cancelAnimationFrame(frame);
     anchor = null;
     // Scrolling wins over a pending resize correction; the next frame captures the reader's new place.
@@ -110,7 +132,8 @@ export function preserveReadingPosition(
   return () => {
     stop();
     if (frame !== null) cancelAnimationFrame(frame);
-    scroller.removeEventListener("scroll", capture);
+    scroller.removeEventListener("scroll", onScroll);
+    if (useScrollEnd) scroller.removeEventListener("scrollend", onScrollEnd);
     scroller.removeEventListener("input", capture);
     document.removeEventListener("selectionchange", captureSelection);
     scroller.removeEventListener("wheel", interrupt);
