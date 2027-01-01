@@ -6,6 +6,7 @@ import {
   resolvePerformancePolicy,
   subscribeMemoryRelease,
   updateMemoryPressure,
+  updatePowerSource,
 } from "./performancePolicy";
 
 it("trims caches once per low-memory episode and waits for recovery", () => {
@@ -51,4 +52,24 @@ it("keeps custom caps bounded and respects a user's smaller limit under pressure
     reduceMotion: true,
     refreshMultiplier: 4,
   });
+});
+
+it("saves power on battery without shrinking caches, unless the user opts out", () => {
+  const plugged = getPerformancePolicy();
+  updatePowerSource(true);
+  try {
+    expect(getPerformancePolicy()).toEqual({
+      ...plugged,
+      savingPower: true,
+      reduceMotion: true,
+      refreshMultiplier: 4,
+    });
+  } finally {
+    updatePowerSource(false);
+  }
+  expect(getPerformancePolicy()).toEqual(plugged);
+  const optedOut = { ...defaultPreferences, saveOnBattery: false };
+  expect(resolvePerformancePolicy(optedOut, false, true)).toEqual(plugged);
+  const fast = { ...defaultPreferences, profile: "performance" as const };
+  expect(resolvePerformancePolicy(fast, false, true).savingPower).toBe(false);
 });

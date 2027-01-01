@@ -21,6 +21,8 @@ const preferencesSchema = Schema.Struct({
   maxPreviews: Schema.Number,
   maxTimelines: Schema.Number,
   reducedMotion: Schema.Boolean,
+  // Absent in preferences saved before this option existed, where it counts as on.
+  saveOnBattery: Schema.optionalKey(Schema.Boolean),
 });
 export type PerformancePreferences = typeof preferencesSchema.Type;
 export const defaultPreferences: PerformancePreferences = {
@@ -35,15 +37,22 @@ function limit(value: number, max: number) {
   return Number.isFinite(value) ? Math.max(1, Math.min(max, Math.round(value))) : 1;
 }
 
-export function resolvePerformancePolicy(settings: PerformancePreferences, pressure: boolean) {
+export function resolvePerformancePolicy(
+  settings: PerformancePreferences,
+  pressure: boolean,
+  onBattery = false,
+) {
   const { profile } = settings;
   const custom = profile === "custom";
   const saver = profile === "battery-saver";
   const lean = saver || profile === "lightweight" || pressure;
   const fast = profile === "performance";
+  // Caches keep their size on battery: rebuilding them costs more power than holding them.
+  const savingPower = onBattery && !fast && settings.saveOnBattery !== false;
   return {
     memoryConstrained: lean,
     pressure,
+    savingPower,
     maxIdleAgents: lean ? 1 : custom ? limit(settings.maxIdleAgents, 8) : fast ? 6 : 4,
     idleMinutes: lean ? 3 : fast ? 20 : 15,
     maxPreviews: lean ? 1 : custom ? limit(settings.maxPreviews, 5) : 3,
@@ -57,8 +66,8 @@ export function resolvePerformancePolicy(settings: PerformancePreferences, press
           : 4,
     maxHiddenTerminalThreads: lean ? 0 : 2,
     highlightCacheBytes: (lean ? 4 : 16) * 1024 * 1024,
-    reduceMotion: lean || (custom && settings.reducedMotion),
-    refreshMultiplier: saver ? 4 : lean ? 2 : 1,
+    reduceMotion: lean || savingPower || (custom && settings.reducedMotion),
+    refreshMultiplier: saver || savingPower ? 4 : lean ? 2 : 1,
   };
 }
 
@@ -70,6 +79,7 @@ export function memoryPressure(previous: boolean, availableBytes: number, totalB
 
 const read = () => readLocalStorageValue(key, defaultPreferences, preferencesSchema);
 let preferences = read();
+let onBattery = false;
 let policy = resolvePerformancePolicy(preferences, false);
 const changes = new Set<() => void>();
 const releases = new Set<() => void>();
@@ -94,13 +104,18 @@ export function releaseWorkspaceMemory() {
 function publish(next: PerformancePreferences, pressure: boolean) {
   const enteringPressure = pressure && !policy.pressure;
   preferences = next;
-  policy = resolvePerformancePolicy(next, pressure);
+  policy = resolvePerformancePolicy(next, pressure, onBattery);
   for (const listener of changes) listener();
   if (enteringPressure) releaseWorkspaceMemory();
 }
 export function updateMemoryPressure(availableBytes: number, totalBytes: number) {
   const next = memoryPressure(policy.pressure, availableBytes, totalBytes);
   if (next !== policy.pressure) publish(preferences, next);
+}
+export function updatePowerSource(next: boolean) {
+  if (next === onBattery) return;
+  onBattery = next;
+  publish(preferences, policy.pressure);
 }
 export function savePerformancePreferences(next: PerformancePreferences) {
   writeLocalStorageValue(key, next, defaultPreferences, preferencesSchema);

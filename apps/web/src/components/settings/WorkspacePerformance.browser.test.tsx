@@ -8,6 +8,7 @@ import {
   savePerformancePreferences,
   defaultPreferences,
   getPerformancePolicy,
+  updatePowerSource,
 } from "../../lib/performancePolicy";
 
 const bridge = vi.hoisted(() => ({ sample: vi.fn(), release: vi.fn() }));
@@ -55,6 +56,12 @@ it("samples only while open and applies device limits without changing active wo
   await expect.element(screen.getByText(/released 2 idle resources/)).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Hide task manager" }));
   await expect.element(screen.getByText("1.7%")).not.toBeInTheDocument();
+  updatePowerSource(true);
+  await expect.element(screen.getByText("On battery. Saving power now.")).toBeVisible();
+  await userEvent.click(screen.getByRole("switch", { name: "Save power on battery" }));
+  expect(getPerformancePolicy().savingPower).toBe(false);
+  await expect.element(screen.getByText("On battery. Saving power now.")).not.toBeInTheDocument();
+  updatePowerSource(false);
   await userEvent.click(screen.getByRole("combobox", { name: "Performance profile" }));
   await userEvent.click(page.getByRole("option", { name: "Lightweight" }));
   expect(getPerformancePolicy().memoryConstrained).toBe(true);
