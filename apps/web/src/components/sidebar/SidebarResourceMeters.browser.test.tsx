@@ -3,6 +3,7 @@ import { RESOURCE_METER_POLL_MS } from "@kingscode/shared/hostResourceMeters";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import stylesheet from "~/index.css?inline";
 import { act, fakeTimers, render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { SidebarResourceMeters, SidebarResourceMetersRestoreItem } from "./SidebarResourceMeters";
@@ -122,7 +123,7 @@ describe("SidebarResourceMeters", () => {
   it("flags a resource that is running low with an icon, not only a color", async () => {
     state.data = snapshot({ disk: { availableBytes: 5 * GB, totalBytes: 512 * GB } });
     await using screen = await render(<Footer />);
-    expect(screen.container.querySelectorAll("svg.lucide-triangle-alert")).toHaveLength(1);
+    expect(screen.container.querySelectorAll('[role="meter"] + span svg')).toHaveLength(1);
   });
 
   it("toggles between detailed and compact with its button", async () => {
@@ -161,6 +162,18 @@ describe("SidebarResourceMeters", () => {
 
     await screen.getByRole("button", { name: "Show system resources" }).click();
     expect(screen.container.querySelector("[data-resource-meters]")).not.toBeNull();
+  });
+
+  it("does not animate readings, which would keep the whole window redrawing", async () => {
+    await using screen = await render(
+      <>
+        <style>{stylesheet}</style>
+        <Footer />
+      </>,
+    );
+    const bar = screen.container.querySelector('[role="meter"]')!.firstElementChild!;
+    expect(getComputedStyle(bar).height).toBe("4px");
+    expect(getComputedStyle(bar).transitionDuration).toBe("0s");
   });
 
   it("asks for a new sample on an interval", async () => {

@@ -567,10 +567,9 @@ function DetailedMeterRow({
         className="h-1 overflow-hidden rounded-full bg-muted-foreground/15"
       >
         <div
-          className={cn(
-            "h-full rounded-full transition-[width,background-color] duration-500 ease-out motion-reduce:transition-none",
-            BAR_CLASS[meter.level],
-          )}
+          // No transition: a reading arrives every few seconds, and animating the width
+          // would keep the whole window redrawing for as long as the sidebar is open.
+          className={cn("h-full rounded-full", BAR_CLASS[meter.level])}
           style={{ width: `${meter.fraction === null ? 0 : meter.fraction * 100}%` }}
         />
       </div>
