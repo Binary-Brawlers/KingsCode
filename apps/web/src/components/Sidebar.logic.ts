@@ -17,7 +17,11 @@ import {
   threadSearchSubject,
   type ThreadSearchShell,
 } from "@kingscode/client-runtime/state/thread-search";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@kingscode/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  rankSearchItems,
+  scoreThreadSearch,
+} from "@kingscode/shared/paletteSearch";
 import {
   type ContextMenuItem,
   type EnvironmentId,
@@ -27,7 +31,10 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@kingscode/contracts";
-import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@kingscode/contracts/settings";
+import type {
+  SidebarProjectSortOrder,
+  SidebarThreadSortOrder,
+} from "@kingscode/contracts/settings";
 import type { AsyncResult } from "effect/reactivity";
 import {
   effectiveSnoozed,
@@ -47,6 +54,7 @@ import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@kingscode/client-runtime/state/thread-activity-announcement";
+import { SidebarActivityContext } from "./sidebar/SidebarActivity";
 import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@kingscode/client-runtime/clock";
 import { useDeadlinePassed } from "../hooks/useDeadline";
@@ -102,7 +110,8 @@ export function useSidebarRowSubscriptionLease(isActive: boolean): {
   const canObserve = typeof IntersectionObserver !== "undefined";
 
   return {
-    leaseLiveStatus: isActive || isNearViewport || !canObserve,
+    leaseLiveStatus:
+      (isActive || isNearViewport || !canObserve) && React.use(SidebarActivityContext),
     rowRef: (row) => {
       if (row === null || isActive || !canObserve) return undefined;
       // The overscan has to apply to the sidebar's own scroller; a viewport-rooted

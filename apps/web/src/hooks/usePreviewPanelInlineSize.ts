@@ -43,8 +43,8 @@ export function usePreviewPanelInlineSize(
   const observeRow = (host: HTMLElement) => {
     if (!enabled) return () => {};
     const row = container ?? host.parentElement;
-    // Measure before paint on each inline attachment. A sidebar drag changes
-    // the cap every frame, but only the clamped width is a React snapshot.
+    // Measure before paint on each inline attachment. Expose only a change
+    // to the clamped width as a React snapshot.
     const measure = () => {
       maxWidth.setState(getPreviewPanelMaxWidth(window.innerWidth, row?.clientWidth));
     };

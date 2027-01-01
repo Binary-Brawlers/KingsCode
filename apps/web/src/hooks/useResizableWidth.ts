@@ -8,6 +8,7 @@ import {
 import type { StoreApi } from "zustand";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./useLocalStorage";
+import { createPanelResizeGuide } from "./panelResizeGuide";
 import { useResizeDrag } from "./useResizeDrag";
 import { useStableCallback } from "./useStableCallback";
 
@@ -81,13 +82,12 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
     } catch (error) {
       console.error("Could not persist panel width.", error);
     }
-    return storageKey === nextStorageKey;
   });
 
   const drag = useResizeDrag<HTMLElement>((event) => {
     const host = event.currentTarget.parentElement;
-    // Disable drag transitions through transition-property; the host renders transition-duration.
-    host?.style.setProperty("transition-property", "none");
+    if (!host) return null;
+    const guide = createPanelResizeGuide(edge === "left" ? "right" : "left", host);
     // The drag commits to the key and width it started from, even if the panel
     // switches keys before the pointer is released.
     const startStorageKey = storageKey;
@@ -96,22 +96,16 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
       width: startWidth,
       edge,
       bounds: { min: minWidth, max: readMaxWidth() },
+      immediate: true,
+      cancelOnInterrupt: true,
       resize(nextWidth) {
-        host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${nextWidth}px`);
+        guide.move(nextWidth);
         return nextWidth;
       },
       finish(finalWidth, moved) {
-        if (!moved) {
-          restoreWidth(host);
-          return;
-        }
-        const stillActive = commitWidth(startStorageKey, finalWidth);
-        if (!stillActive) restoreWidth(host);
+        if (moved) commitWidth(startStorageKey, finalWidth);
       },
-      cleanup(committed) {
-        host?.style.removeProperty("transition-property");
-        if (!committed) restoreWidth(host);
-      },
+      cleanup: guide.remove,
     };
   });
 
