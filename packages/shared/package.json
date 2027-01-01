@@ -263,6 +263,10 @@
       "types": "./src/promptLinks.ts",
       "import": "./src/promptLinks.ts"
     },
+    "./knightLinks": {
+      "types": "./src/knightLinks.ts",
+      "import": "./src/knightLinks.ts"
+    },
     "./threadLinks": {
       "types": "./src/threadLinks.ts",
       "import": "./src/threadLinks.ts"

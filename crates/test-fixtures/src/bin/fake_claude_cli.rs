@@ -1407,6 +1407,7 @@ fn handle_user_turn(msg: &Value, rx: &Receiver<Value>, state: &mut SessionState)
 
     if prompt_text.contains("report_args") {
         let report = json!({
+            "pid": std::process::id(),
             "session_id": state.session_id,
             "model": state.model,
             "effort": state.effort,

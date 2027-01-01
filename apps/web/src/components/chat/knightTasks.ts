@@ -1,12 +1,5 @@
-import type {
-  Bot,
-  BotMessage,
-  BotRun,
-  BotRunNowInput,
-  TaskModelSelection,
-} from "@kingscode/protocol";
+import type { Bot, BotMessage } from "@kingscode/protocol";
 import type { BotSummary } from "../bots/botStatus.logic";
-import { runBotNow, runKnightOrder } from "../bots/useBots";
 
 export type Assignment = { id: string; members: Array<[string, string]> };
 
@@ -32,112 +25,68 @@ export function taskRoster(
   }
   return ids;
 }
-/** What each knight of a team is told beside your message. One knight alone needs nothing more. */
-export function teamBrief(bot: Bot, team: readonly Bot[], ordered = false) {
-  if (team.length === 1) return "";
+export function teamBrief(
+  raw: string,
+  clean: string,
+  bot: Bot,
+  team: readonly Bot[],
+  ordered = false,
+  leadBotId?: string,
+) {
+  const lead = (leadBotId ? team.find((b) => b.id === leadBotId) : undefined) ?? team[0];
+  if (team.length === 1) return clean;
+  if (ordered) {
+    const roster = team
+      .map(
+        (b, i) =>
+          `${i + 1}. @${b.slug}${b.id === lead?.id ? " (Lead)" : ""} — ${b.name} (${b.purpose})`,
+      )
+      .join("\n");
+    const index = team.findIndex((b) => b.id === bot.id);
+    const next = index >= 0 ? team[index + 1] : undefined;
+    if (next) {
+      return [
+        `Ordered relay (step ${index + 1} of ${team.length}). Your identity is @${bot.slug}.`,
+        roster,
+        `Knights run one after another in mention order. Complete only your step from the brief; do not claim another Knight's work. KingsCode automatically passes your finished report to @${next.slug} — do not wake peers.`,
+        "Original brief",
+        raw,
+      ].join("\n\n");
+    }
+    return [
+      `Ordered relay (final step, ${team.length} of ${team.length}). Your identity is @${bot.slug}.`,
+      roster,
+      "Knights ran in mention order before you and their finished reports are attached below. Complete your step from the brief. If the brief asks you to send corrections or follow-up work back to an earlier Knight, use bot_message_peer with wake=true and include the workspace and exact file paths; otherwise report the final result to the owner without waking peers.",
+      "Original brief",
+      raw,
+    ].join("\n\n");
+  }
   const roster = team
     .map(
-      (b, i) => (i === 0 ? "Lead " : "") + "@" + b.slug + " — " + b.name + " (" + b.purpose + ")",
+      (b) =>
+        (b.id === lead?.id ? "Lead " : "") + "@" + b.slug + " — " + b.name + " (" + b.purpose + ")",
     )
     .join("\n");
   return [
     "You work on the message below as a team. Your identity is @" + bot.slug + ".",
     roster,
-    "Each tagged Knight receives a separate run. Follow your named assignment in the message. If none is named, contribute only your specialty. Avoid duplicate edits. Use bot_message_peer with wake=false for progress or a handoff to an already running teammate. Do not claim another Knight's work.",
-    bot.id === team[0]?.id
+    "Each tagged Knight receives a separate run. Follow your named assignment in the brief. If none is named, contribute only your specialty. Avoid duplicate edits. Use bot_message_peer with wake=false for progress or a handoff to an already running teammate. Do not claim another Knight's work.",
+    bot.id === lead?.id
       ? "Coordinate dependencies, report your own findings and identify any outstanding work."
       : "Return your contribution and dependencies to @" +
-        team[0]?.slug +
+        lead?.slug +
         " via bot_message_peer (kind reply, wake=false).",
-    ...(ordered
-      ? [
-          "Work in mention order. Complete only your step. KingsCode handles the next handoff. Do not wake peers.",
-        ]
-      : []),
+    raw,
   ].join("\n\n");
 }
-
-export interface KnightsStart {
-  readonly started: ReadonlyArray<BotRun>;
-  readonly failed: ReadonlyArray<{ readonly bot: Bot; readonly reason: string }>;
-  /** Where the work shows: the thread it was asked in, or the new one the first knight leads. */
-  readonly threadId: string | null;
-}
-
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/**
- * Gives a team one task. Asked in a thread, the work shows there. Otherwise the first knight opens
- * a thread in the project, and the others work in it too.
- */
-export async function startKnights({
-  team,
-  asked,
-  subject,
-  projectId,
-  sourceThreadId,
-  ordered = false,
-  references = "",
-  modelOverride,
-}: {
-  readonly team: readonly Bot[];
-  readonly asked: string;
-  readonly subject?: string | undefined;
-  readonly projectId?: string | undefined;
-  readonly sourceThreadId?: string | undefined;
-  readonly ordered?: boolean;
-  /** Files that came with the task, as text for the knights only. */
-  readonly references?: string;
-  readonly modelOverride?: (botId: string) => TaskModelSelection | undefined;
-}): Promise<KnightsStart> {
-  const step = (bot: Bot, source = sourceThreadId): BotRunNowInput => {
-    const model = modelOverride?.(bot.id);
-    const brief = teamBrief(bot, team, ordered) + references;
-    return {
-      id: bot.id,
-      asked,
-      prompt: brief.trim() === "" ? asked : brief,
-      ...(projectId ? { projectId } : {}),
-      ...(source ? { sourceThreadId: source } : {}),
-      ...(subject ? { subject } : {}),
-      ...(model ? { modelOverride: model } : {}),
-    };
-  };
-  const [lead, ...others] = team;
-  if (!lead) return { started: [], failed: [], threadId: null };
-  if (ordered && others.length > 0) {
-    try {
-      const { run } = await runKnightOrder(team.map((bot) => step(bot)));
-      return { started: [run], failed: [], threadId: sourceThreadId ?? run.threadId };
-    } catch (error) {
-      const reason = reasonOf(error);
-      return { started: [], failed: team.map((bot) => ({ bot, reason })), threadId: null };
-    }
-  }
-  const started: BotRun[] = [];
-  const failed: Array<{ bot: Bot; reason: string }> = [];
-  let host = sourceThreadId;
-  const waiting = [...team];
-  // Without a thread to work in, the first knight that starts opens it for the rest.
-  while (host === undefined && waiting.length > 0) {
-    const bot = waiting.shift()!;
-    try {
-      const { run } = await runBotNow(bot.id, step(bot));
-      started.push(run);
-      host = run.threadId ?? undefined;
-      if (host === undefined) break;
-    } catch (error) {
-      failed.push({ bot, reason: reasonOf(error) });
-    }
-  }
-  const results = await Promise.allSettled(
-    waiting.map((bot) => runBotNow(bot.id, step(bot, host))),
-  );
-  results.forEach((result, index) => {
-    if (result.status === "fulfilled") started.push(result.value.run);
-    else failed.push({ bot: waiting[index]!, reason: reasonOf(result.reason) });
-  });
-  return { started, failed, threadId: started.length > 0 ? (host ?? null) : null };
+export function leadBrief(raw: string, lead: Bot, teammates: readonly Bot[]): string {
+  return [
+    `You are @${lead.slug}, the Lead Knight. Coordinate the work, delegate steps using bot_assign_step to the selected teammates below, and consolidate their reports into a final answer.`,
+    ...teammates.map((b) => `- @${b.slug} — ${b.name} (${b.purpose})`),
+    "",
+    "Original brief",
+    raw,
+  ].join("\n");
 }
 
 export async function taskFiles(files: readonly (File | null)[]) {

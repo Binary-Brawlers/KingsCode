@@ -3,25 +3,30 @@
  * that project, the same as when you mention them in a new chat.
  */
 import { type ModelSelection, ThreadId } from "@kingscode/contracts";
-import type { Bot } from "@kingscode/protocol";
-import { useNavigate } from "@tanstack/react-router";
-import * as Schema from "effect/Schema";
+import type { Bot, BotAssignmentMode } from "@kingscode/protocol";
 import { useGT, useMessages } from "gt-react";
 import { SlidersHorizontalIcon } from "@phosphor-icons/react";
-import { type Ref, useId, useState } from "react";
+import { type Ref, useEffect, useId, useRef, useState } from "react";
 
-import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { isKingsCodeDaemonActive } from "@kingscode/client/daemonBootstrap";
+import { getKingsCodeDaemonClient } from "../../client/webDaemonClient";
 import { cn } from "../../lib/utils";
+import { inferLeadKnight, inferSummonMode } from "../chat/composerBotMentions";
+import { KnightCrown, KnightExecutionSummary, KnightModeSwitch } from "./KnightAssignmentControls";
+import { leadBrief, recordableSubject, teamBrief } from "../chat/knightTasks";
+import { useNavigate } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useProjects } from "../../state/entities";
-import { recordableSubject, startKnights } from "../chat/knightTasks";
 import { BotKnight } from "../knights/BotKnight";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { useBotDirectory } from "./BotDirectory";
 import { BotQuickModelButton } from "./BotQuickModelButton";
-import { taskModelSelection } from "./botModel.logic";
+import { modelSelectionFromTask, taskModelSelection } from "./botModel.logic";
 import { exampleTasks } from "./knightDesk.logic";
+import { createBotAssignment } from "./useBots";
 
 export function GiveWork({
   knights,
@@ -50,7 +55,7 @@ export function GiveWork({
   const [models, setModels] = useState<ReadonlyMap<string, ModelSelection>>(() => new Map());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [given, setGiven] = useState<{ names: string; threadId: string | null } | null>(null);
+  const [given, setGiven] = useState<{ message: string; threadId: string | null } | null>(null);
   const navigate = useNavigate();
   const { environmentId } = useBotDirectory();
   const everyProject = useProjects();
@@ -59,8 +64,15 @@ export function GiveWork({
     null,
     Schema.NullOr(Schema.String),
   );
-  const team = knights.filter((bot) => chosen.includes(bot.id));
-  const lead = team[0];
+  const [criteria, setCriteria] = useState("");
+  const [mode, setMode] = useState<BotAssignmentMode>();
+  const [manualLead, setManualLead] = useState<string>();
+  const [leadSummarizes, setLeadSummarizes] = useState(true);
+  const team = chosen.flatMap((id) => knights.find((bot) => bot.id === id) ?? []);
+  const inferredLead = inferLeadKnight(task, team);
+  const inferredMode = inferSummonMode(task, team, inferredLead);
+  const effectiveMode = team.length > 1 && mode ? mode : inferredMode.mode;
+  const lead = team.find((bot) => bot.id === manualLead) ?? inferredLead?.bot ?? team[0];
   const names = team.map((bot) => bot.name).join(gt(" and "));
   const projects = everyProject.filter(
     (project) =>
@@ -73,32 +85,90 @@ export function GiveWork({
   const projectId = projects.some(({ id }) => id === wantedProject) ? wantedProject : null;
   const mustChoose = projectId === null && team.some((bot) => bot.projectIds.length > 0);
 
+  const lastWarmedRef = useRef<string | null>(null);
+  const target = effectiveMode === "lead" ? lead : team[0];
+  const override = target && models.get(target.id);
+  const agentId = target
+    ? taskModelSelection(override ?? modelSelectionFromTask(target.modelSelection)).agentId
+    : undefined;
+  const hasTask = task.trim().length > 0;
+  useEffect(() => {
+    if (offline || !hasTask || !agentId || !isKingsCodeDaemonActive()) {
+      lastWarmedRef.current = null;
+      return;
+    }
+    const key = [agentId, projectId].join(":");
+    if (lastWarmedRef.current === key) return;
+    const timer = window.setTimeout(() => {
+      lastWarmedRef.current = key;
+      void getKingsCodeDaemonClient()
+        .request("agent.warm", { agentId, ...(projectId ? { projectId } : {}) })
+        .catch(() => undefined);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [agentId, hasTask, offline, projectId]);
+
   const give = async () => {
     const wanted = task.trim();
     if (!wanted || busy || offline || team.length === 0 || mustChoose) return;
     setBusy(true);
     setError(null);
     setGiven(null);
-    const { started, failed, threadId } = await startKnights({
-      team,
-      asked: wanted,
-      subject: recordableSubject(wanted),
-      projectId: projectId ?? undefined,
-      modelOverride: (botId) => {
-        const model = models.get(botId);
-        return model ? taskModelSelection(model) : undefined;
-      },
-    });
-    setBusy(false);
-    if (failed.length > 0) {
-      setError(failed.map(({ bot, reason }) => `${bot.name}: ${reason}`).join("\n"));
-    }
-    if (started.length > 0) {
-      // Keep the words when somebody could not start, so they can be sent again.
-      if (failed.length === 0) setTask("");
+    try {
+      const coordinate = effectiveMode === "lead";
+      const resume = team.length > 1 && (coordinate || leadSummarizes);
+      const participants = coordinate && lead ? [lead] : team;
+      const leadInstructions =
+        coordinate && lead
+          ? leadBrief(
+              wanted,
+              lead,
+              team.filter((bot) => bot.id !== lead.id),
+            )
+          : undefined;
+      const assignment = await createBotAssignment({
+        title: recordableSubject(wanted),
+        brief: wanted,
+        ...(projectId ? { projectId } : {}),
+        ...(criteria.trim() ? { acceptanceCriteria: criteria.trim() } : {}),
+        mode: effectiveMode,
+        ...(resume && lead ? { leadBotId: lead.id } : {}),
+        autoResumeLead: resume,
+        steps: participants.map((bot) => {
+          const model = models.get(bot.id);
+          return {
+            botId: bot.id,
+            ...(team.length > 1 && bot.id === lead?.id ? { roleLabel: "Lead" } : {}),
+            instructions:
+              leadInstructions ??
+              teamBrief(wanted, wanted, bot, team, effectiveMode === "ordered", lead?.id),
+            ...(model ? { modelOverride: taskModelSelection(model) } : {}),
+          };
+        }),
+      });
+      if (assignment.status === "failed") {
+        setError(assignment.steps.find((s) => s.error)?.error ?? gt("Could not start assignment"));
+        return;
+      }
+      const started = participants.map((bot) => bot.name).join(gt(" and "));
+      setGiven({
+        threadId: projectId ? (assignment.steps.find((s) => s.threadId)?.threadId ?? null) : null,
+        message:
+          assignment.steps.some((s) => s.status === "queued") || assignment.status === "queued"
+            ? gt("{names} queued — will start when free", { names: started })
+            : gt("{names} started", { names: started }),
+      });
+      setTask("");
+      setCriteria("");
+      setMode(undefined);
+      setManualLead(undefined);
+      setLeadSummarizes(true);
       setModels(new Map());
-      setGiven({ names, threadId: projectId === null ? null : threadId });
       onGiven?.();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -116,28 +186,72 @@ export function GiveWork({
           {knights.map((bot) => {
             const on = chosen.includes(bot.id);
             return (
-              <button
+              <div
                 key={bot.id}
-                type="button"
-                aria-pressed={on}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-full py-1 pr-3 pl-1 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  on
-                    ? "bg-background font-medium text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
+                  "inline-flex max-w-full items-center rounded-full",
+                  on && "bg-background shadow-sm",
+                  team.length > 1 && lead?.id === bot.id && "ring-1 ring-primary/40",
                 )}
-                onClick={() => {
-                  setGiven(null);
-                  onChoose(on ? chosen.filter((id) => id !== bot.id) : [...chosen, bot.id]);
-                }}
               >
-                <BotKnight bot={bot} className="size-7" />
-                {bot.name}
-              </button>
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  className={cn(
+                    "flex min-w-0 items-center gap-1.5 rounded-full py-1 pr-3 pl-1 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    on
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  onClick={() => {
+                    setGiven(null);
+                    setManualLead(undefined);
+                    setMode(undefined);
+                    onChoose(on ? chosen.filter((id) => id !== bot.id) : [...chosen, bot.id]);
+                  }}
+                >
+                  <BotKnight bot={bot} className="size-7" />
+                  <span className="truncate">{bot.name}</span>
+                </button>
+                {on && team.length > 1 && (
+                  <KnightCrown
+                    bot={bot}
+                    active={lead?.id === bot.id}
+                    autoReason={
+                      !manualLead &&
+                      (inferredLead?.source === "prompt" || inferredLead?.source === "profile")
+                        ? inferredLead.reason
+                        : undefined
+                    }
+                    disabled={busy}
+                    onSelect={setManualLead}
+                  />
+                )}
+              </div>
             );
           })}
         </fieldset>
       ) : null}
+      {team.length > 1 && lead && (
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <KnightModeSwitch
+            mode={effectiveMode}
+            auto={!mode && inferredMode.source === "prompt"}
+            disabled={busy}
+            onChange={setMode}
+          />
+          <label className="flex items-center gap-1.5 text-muted-foreground">
+            <input
+              type="checkbox"
+              className="accent-primary"
+              checked={effectiveMode === "lead" || leadSummarizes}
+              disabled={busy || effectiveMode === "lead"}
+              onChange={(e) => setLeadSummarizes(e.target.checked)}
+            />
+            {gt("Lead summarizes ({name})", { name: lead.name })}
+          </label>
+        </div>
+      )}
       <label htmlFor={taskId} className="sr-only">
         {gt("Task")}
       </label>
@@ -200,8 +314,19 @@ export function GiveWork({
       ) : null}
       {options && team.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <label className="flex w-full items-center gap-2">
+            {gt("Done means")}
+            <input
+              className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1.5 text-foreground"
+              disabled={busy}
+              placeholder={gt("Optional acceptance criteria")}
+              value={criteria}
+              onChange={(e) => setCriteria(e.target.value)}
+            />
+          </label>
           {gt("Model for this task")}
-          {team.map((bot) => (
+          {/* In lead mode only the lead's run starts here. The lead picks the others' models. */}
+          {(effectiveMode === "lead" && lead ? [lead] : team).map((bot) => (
             <span key={bot.id} className="flex items-center gap-1.5">
               {team.length > 1 ? bot.name : null}
               <BotQuickModelButton
@@ -248,7 +373,7 @@ export function GiveWork({
       <p className="text-xs text-muted-foreground" aria-live="polite">
         {given !== null ? (
           <>
-            {gt("{names} started. You can leave this page.", { names: given.names })}{" "}
+            {given.message}{" "}
             {given.threadId !== null && environmentId !== null ? (
               <button
                 type="button"
@@ -268,9 +393,12 @@ export function GiveWork({
           gt("Without a project, the work shows on the knight's page only.")
         ) : lead ? (
           team.length > 1 ? (
-            gt("They work together. In any thread, mention them: {mentions}", {
-              mentions: team.map((bot) => `@${bot.slug}`).join(" "),
-            })
+            <KnightExecutionSummary
+              team={team}
+              lead={lead}
+              mode={effectiveMode}
+              summarizes={leadSummarizes}
+            />
           ) : (
             gt("You can also write @{slug} in any thread.", { slug: lead.slug })
           )

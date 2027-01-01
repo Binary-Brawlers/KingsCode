@@ -3497,3 +3497,118 @@ async fn agent_handoff_and_session_eviction_settle_open_background_tool_calls() 
 
     manager.shutdown_all().await;
 }
+
+/// The pid of the one agent process running, once there is one.
+async fn only_agent_pid(store: &CoreStore) -> i64 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let processes = ok_or_panic(store.list_processes().await, "processes");
+        if let [only] = processes.as_slice() {
+            return only.leader_pid;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "expected one agent process: {processes:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn acp_warm_agent_and_warm_thread_complete_without_spurious_exits() {
+    let (_data_dir, proj_dir, store, manager) = setup_manager().await;
+    let project = ok_or_panic(
+        store
+            .add_project(ProjectAddParams {
+                id: None,
+                root_path: proj_dir.path().to_string_lossy().into_owned(),
+                name: Some("WarmAcpRepo".to_string()),
+                setup_script: None,
+            })
+            .await,
+        "add_project",
+    );
+    let thread = ok_or_panic(
+        store
+            .create_thread(
+                ThreadCreateParams {
+                    id: None,
+                    project_id: project.id.clone(),
+                    title: Some("Warm ACP".to_string()),
+                    provider: None,
+                    provider_agent_id: None,
+                    model: None,
+                    workspace_mode: None,
+                    runtime_mode: None,
+                    interaction_mode: None,
+                    branch: None,
+                    base_ref: None,
+                    worktree_path: None,
+                    start_from_origin: None,
+                    initial_message: None,
+                    worktree_submodules: None,
+                    group: None,
+                },
+                "opencode",
+            )
+            .await,
+        "create_thread",
+    );
+    let mut sub = ok_or_panic(store.subscribe_thread(&thread.id, 0).await, "subscribe");
+
+    manager.warm_agent("opencode", Some(&project.id)).await;
+    let standby = only_agent_pid(&store).await;
+    manager.warm_thread(&thread.id, None, None).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let before = ok_or_panic(store.subscribe_thread(&thread.id, 0).await, "before");
+    assert!(
+        before.initial.events.is_empty(),
+        "warming must not emit timeline events: {:?}",
+        before.initial.events
+    );
+
+    ok_or_panic(
+        manager
+            .send_turn(
+                &thread.id,
+                "hello warmed acp".to_string(),
+                Vec::new(),
+                None,
+                Vec::new(),
+                None,
+                None,
+                None,
+            )
+            .await,
+        "send warmed turn",
+    );
+    let completed = wait_for_event(&mut sub.live_rx, |ev| {
+        matches!(
+            ev,
+            DurableEvent::TurnCompleted { .. } | DurableEvent::TurnFailed { .. }
+        )
+    })
+    .await;
+    assert!(
+        matches!(completed, DurableEvent::TurnCompleted { .. }),
+        "{completed:?}"
+    );
+    let after = ok_or_panic(store.subscribe_thread(&thread.id, 0).await, "after");
+    assert!(
+        !after
+            .initial
+            .events
+            .iter()
+            .any(|rec| matches!(rec.event, DurableEvent::SessionExited { .. })),
+        "unexpected SessionExited during warmed ACP turn: {:?}",
+        after.initial.events
+    );
+    assert_eq!(
+        only_agent_pid(&store).await,
+        standby,
+        "the thread takes the standby"
+    );
+
+    manager.shutdown_all().await;
+}

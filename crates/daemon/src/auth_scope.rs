@@ -274,6 +274,8 @@ pub fn required_scope_for_method(method: &str) -> AuthScope {
         "project.create_new" => AuthScope::OrchestrationOperate,
         "project.remove" => AuthScope::OrchestrationOperate,
         "thread.create" => AuthScope::OrchestrationOperate,
+        "thread.warm" => AuthScope::OrchestrationOperate,
+        "agent.warm" => AuthScope::OrchestrationOperate,
         "thread.retry_setup" => AuthScope::OrchestrationOperate,
         "thread.organize" => AuthScope::OrchestrationOperate,
         "thread.limit_recovery" => AuthScope::OrchestrationOperate,

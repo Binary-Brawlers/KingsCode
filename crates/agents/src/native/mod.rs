@@ -401,6 +401,7 @@ impl NativeActor {
                 self.shutdown_session().await;
                 Some(reply)
             }
+            SessionCommand::Warm => None,
             SessionCommand::ReportIdleState { reply } => {
                 let _ = reply.send(crate::acp::SessionIdleState {
                     busy: self.running.is_some() || !self.shared.approvals.lock().is_empty(),

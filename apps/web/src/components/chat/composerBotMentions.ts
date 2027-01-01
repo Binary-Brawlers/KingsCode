@@ -2,7 +2,7 @@
  * Matches and extracts on-demand `@<slug>` Agent summons and optional per-run
  * provider/model overrides in the chat composer.
  */
-import type { Bot } from "@kingscode/protocol";
+import type { Bot, BotAssignmentMode } from "@kingscode/protocol";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 
 type ComposerBotItem = Extract<ComposerCommandItem, { type: "bot" }>;
@@ -64,7 +64,7 @@ export function matchComposerBotItems(bots: ReadonlyArray<Bot>, query: string): 
 
 // A period only ends a handle at the end of a word, so `@ui-designer.ts` stays a file name.
 const MENTION_WITH_INLINE_RE =
-  /(^|\s)@([a-z0-9][a-z0-9-]{0,39})(?:\(([^()]{1,80})\)|\[([^\[\]]{1,80})\])?(?=\s|$|[,!?;:]|\.(?![a-z0-9_]))/gi;
+  /(^|\s)@([a-z0-9][a-z0-9-]{0,39})(?:\(([^()]{1,80})\)|\[([^[\]]{1,80})\])?(?=\s|$|[,!?;:]|\.(?![a-z0-9_]))/gi;
 
 /** Stands in for a removed handle while the space around it is tidied. */
 const REMOVED = "\uE000";
@@ -361,7 +361,7 @@ export function extractPromptModelOverrides(
     if (overrides.has(current.bot.id)) continue;
 
     // 1. Explicit inline tag (`@slug(codex:gpt-5)` or `@slug[claude opus]`) always wins.
-    if (current.inlineHint) {
+    if (current.inlineHint && !/^lead$/i.test(current.inlineHint)) {
       const resolved = resolveProviderModelHint(current.inlineHint, entries);
       if (resolved) {
         overrides.set(current.bot.id, { botId: current.bot.id, ...resolved });
@@ -387,11 +387,9 @@ export function extractPromptModelOverrides(
   );
   const shared = common?.[1] ? resolveProviderModelHint(common[1], entries) : null;
   for (const bot of summonedBots) {
-    if (matches.some((m) => m.bot.id === bot.id && m.inlineHint)) continue;
-    const names = [bot.slug, bot.name]
-      .filter(Boolean)
-      .map((n) => n.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&"))
-      .join("|");
+    if (matches.some((m) => m.bot.id === bot.id && m.inlineHint && !/^lead$/i.test(m.inlineHint)))
+      continue;
+    const names = [bot.slug, bot.name].filter(Boolean).map(escapeRegExp).join("|");
     const clause = new RegExp(
       "(?:^|[.!?;,\\n]\\s*|\\band\\s+)(?:" +
         names +
@@ -403,4 +401,316 @@ export function extractPromptModelOverrides(
     else if (shared && !overrides.has(bot.id)) overrides.set(bot.id, { botId: bot.id, ...shared });
   }
   return overrides;
+}
+
+const EXPLICIT_PARALLEL_RE =
+  /\b(?:in parallel|at the same time|simultaneously|concurrently|side[\s-]by[\s-]side|separately|independently|both at once|all at once|run (?:them |both |all )?together|don'?t wait for (?:each other|one another))\b/gi;
+const EXPLICIT_UNORDERED_RE = /\b(?:not in order|out of order|no need to wait)\b/i;
+const EXPLICIT_SEQUENCE_RE =
+  /\b(?:(?:run|work|go|execute|proceed|do (?:this|it|them))\s+in order|in mention order|one by one|one after (?:another|the other)|sequentially|in sequence|take turns)\b/i;
+const NEGATION_BEFORE_RE =
+  /\b(?:not|never|don['’]?t|shouldn['’]?t|can['’]?t|cannot|mustn['’]?t|avoid|without|instead of|rather than)\b/i;
+const SAME_TIME_RE =
+  /^(?:in parallel|at the same time|simultaneously|concurrently|side[\s-]by[\s-]side|(?:both|all) at once)$/i;
+
+/** What a prompt says outright about working at once. "Not in parallel" asks for turns. */
+function explicitParallelCue(prompt: string): "parallel" | "ordered" | null {
+  if (EXPLICIT_UNORDERED_RE.test(prompt)) return "parallel";
+  let cue: "ordered" | null = null;
+  for (const match of prompt.matchAll(EXPLICIT_PARALLEL_RE)) {
+    const clause = prompt
+      .slice(Math.max(0, match.index - 60), match.index)
+      .split(/[,;:.!?\n]|\b(?:and|but)\b/i)
+      .at(-1)!;
+    if (!NEGATION_BEFORE_RE.test(clause)) return "parallel";
+    if (SAME_TIME_RE.test(match[0])) cue = "ordered";
+  }
+  return cue;
+}
+
+const DIRECT_ARROW_RE = /^\s*(?:->|-->|=>|→|➜|➔)\s*$/;
+const STEP_ONE_BEFORE_RE = /(?:^|\n)\s*(?:1[.)]|step\s*1\b[:.)-]?\s*)\s*$/i;
+const STEP_TWO_BETWEEN_RE = /(?:^|[.!?\n])\s*(?:2[.)]|step\s*2\b[:.)-]?\s*)\s*$/i;
+const FIRST_BEFORE_RE = /(?:^|[.!?\n]\s*)first(?:ly)?\s*[,:-]?\s*(?:have|let|ask|get)?\s*$/i;
+const NEXT_AFTER_FIRST_RE =
+  /(?:^|[,.;:!?\n—–-]|\band\b)\s*(?:second(?:ly)?|then|next|after(?:wards?|\s+that)?|finally|lastly)\s*(?:[,:-]\s*)?(?:have|let|ask|get)?\s*$/i;
+const GOES_FIRST_RE = /^\s*(?:goes?\s+|works?\s+|runs?\s+)?first\b/i;
+const GOES_SECOND_RE = /^\s*(?:goes?\s+|works?\s+|runs?\s+)?(?:second|next|after)\b/i;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function knightNameAlternatives(bots: ReadonlyArray<Bot>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const bot of bots) {
+    for (const raw of [bot.slug, bot.name]) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(escapeRegExp(trimmed));
+    }
+  }
+  return out;
+}
+
+/**
+ * Infers whether a multi-knight summon prompt requests sequential execution
+ * in mention order (e.g., handoffs, staged steps, or downstream review).
+ */
+export function inferOrderedSummon(prompt: string, summonedBots: ReadonlyArray<Bot>): boolean {
+  if (summonedBots.length < 2 || !prompt.trim()) return false;
+  const cue = explicitParallelCue(prompt);
+  if (cue) return cue === "ordered";
+  if (EXPLICIT_SEQUENCE_RE.test(prompt)) return true;
+
+  const bySlug = new Map<string, Bot>();
+  for (const bot of summonedBots) {
+    bySlug.set(bot.slug.toLowerCase(), bot);
+  }
+
+  const spans: Array<{ bot: Bot; startIndex: number; endIndex: number }> = [];
+  const seen = new Set<string>();
+  MENTION_WITH_INLINE_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MENTION_WITH_INLINE_RE.exec(prompt)) !== null) {
+    const rawSlug = match[2];
+    if (!rawSlug) continue;
+    const bot = bySlug.get(rawSlug.toLowerCase());
+    if (!bot || seen.has(bot.id)) continue;
+    seen.add(bot.id);
+    spans.push({
+      bot,
+      startIndex: match.index,
+      endIndex: match.index + match[0].length,
+    });
+  }
+  if (spans.length < 2) return false;
+
+  const firstSpan = spans[0]!;
+  // The patterns below allow spaces in several places, so a long run of them is slow to rule out.
+  const collapse = (text: string) =>
+    text.replace(/\s+/g, (run) => (run.includes("\n") ? "\n" : " "));
+  const beforeFirst = collapse(prompt.slice(0, firstSpan.startIndex));
+  const clauses = spans.map((span, index) => {
+    const nextStart = spans[index + 1]?.startIndex ?? prompt.length;
+    return collapse(prompt.slice(span.endIndex, nextStart));
+  });
+
+  for (let i = 0; i < spans.length - 1; i += 1) {
+    if (DIRECT_ARROW_RE.test(clauses[i]!)) return true;
+  }
+
+  const firstClause = clauses[0]!;
+  const secondClause = clauses[1]!;
+  if (STEP_ONE_BEFORE_RE.test(beforeFirst) && STEP_TWO_BETWEEN_RE.test(firstClause)) {
+    return true;
+  }
+  if (FIRST_BEFORE_RE.test(beforeFirst) && NEXT_AFTER_FIRST_RE.test(firstClause)) {
+    return true;
+  }
+  if (GOES_FIRST_RE.test(firstClause) && GOES_SECOND_RE.test(secondClause)) {
+    return true;
+  }
+
+  for (let i = 0; i < spans.length - 1; i += 1) {
+    const between = clauses[i]!;
+    const earlierNames = knightNameAlternatives(spans.slice(0, i + 1).map((s) => s.bot));
+    const earlierSubjects = ["that", "it", "they", "he", "she", ...earlierNames].join("|");
+    const tailTransitionRe = new RegExp(
+      `(?:^|[,.;:!?\\n—–-]|\\band\\b)\\s*(?:then|next|after that|afterwards?|following that|followed by|finally|lastly|(?:once|when|after)\\s+(?:(?:${earlierSubjects})(?:\\s+knight)?(?:'s|'re|\\s+is|\\s+are)?\\s+)?(?:done|finished|finishes|complete[sd]?|ready)|(?:hand(?:ing)?(?:\\s+(?:it|this|that|everything|the\\s+work|your\\s+work|its\\s+work|it's\\s+work))?\\s+off|handoff|pass(?:ing)?\\s+(?:it|this|that|everything|the\\s+\\w+|your\\s+\\w+|its\\s+\\w+|it's\\s+\\w+)(?:\\s+on)?|submit(?:ting)?\\s+(?:it|this|that|everything|the\\s+\\w+|your\\s+\\w+|its\\s+\\w+|it's\\s+\\w+)|send(?:ing)?\\s+(?:it|this|that|everything|the\\s+\\w+|your\\s+\\w+|its\\s+\\w+|it's\\s+\\w+))\\s+to)\\s*(?:[,:-]?\\s*(?:have|let|ask|get)?\\s*)$`,
+      "i",
+    );
+    if (tailTransitionRe.test(between)) return true;
+
+    const laterNames = knightNameAlternatives(spans.slice(i + 1).map((s) => s.bot));
+    const laterTargets = [...laterNames, "the\\s+next\\s+(?:knight|agent|one)"].join("|");
+    const handoffToLaterRe = new RegExp(
+      `\\b(?:hand(?:ing)?(?:\\s+(?:it|this|that|everything|the\\s+work|your\\s+work|its\\s+work))?\\s+off|handoff|pass(?:ing)?\\s+(?:it|this|that|everything|the\\s+\\w+|your\\s+\\w+|its\\s+\\w+)(?:\\s+on)?|submit(?:ting)?\\s+(?:it|this|that|everything|the\\s+\\w+|your\\s+\\w+|its\\s+\\w+|it's\\s+\\w+))\\s+to\\s+@?(?:${laterTargets})(?:\\s+knight)?\\b`,
+      "i",
+    );
+    if (handoffToLaterRe.test(between)) return true;
+  }
+
+  for (let i = 1; i < spans.length; i += 1) {
+    const clause = clauses[i]!;
+    const earlierNames = knightNameAlternatives(spans.slice(0, i).map((s) => s.bot));
+    const earlierRef = [
+      ...earlierNames,
+      "the\\s+other\\s+knights?",
+      "the\\s+previous\\s+knights?",
+      "the\\s+prior\\s+knights?",
+      "earlier\\s+knights?",
+    ].join("|");
+    const artifact =
+      "(?:work|results?|output|changes|code|draft|report|findings|implementation|design|build)";
+    const downstreamReviewRe = new RegExp(
+      `\\b(?:review(?:ing)?|approv(?:e|ing)|verif(?:y|ying)|audit(?:ing)?|critiqu(?:e|ing)|check(?:ing)?|test(?:ing)?|refin(?:e|ing)|polish(?:ing)?|evaluat(?:e|ing)|validat(?:e|ing)|integrat(?:e|ing)|implement(?:ing)?|continu(?:e|ing)\\s+from|build(?:ing)?\\s+on(?:\\s+top\\s+of)?|take\\s+over\\s+from)\\b[^.!?;@\\n]{0,50}(?:(?:the\\s+)?${artifact}\\s+(?:from|of|by)\\s+(?:${earlierRef})\\b|(?:${earlierRef})(?:'s)?\\s+${artifact}\\b|what\\s+(?:${earlierRef}|they)\\s+(?:built|wrote|created|produced|made|did|changed|submitted|finished|delivered)\\b|(?:their|its|it's)\\s+${artifact}\\b)`,
+      "i",
+    );
+    if (downstreamReviewRe.test(clause)) return true;
+
+    const submitsToYouRe = new RegExp(
+      `(?:${earlierRef})(?:\\s+knight)?\\s+(?:(?:will|would|should|can|is\\s+going\\s+to)\\s+)?(?:submit|pass|hand(?:\\s+it)?\\s+off|send)\\s+(?:it|this|the\\s+\\w+|their\\s+\\w+|its\\s+\\w+|it's\\s+\\w+|your\\s+\\w+)\\s+to\\s+you\\b`,
+      "i",
+    );
+    if (submitsToYouRe.test(clause)) return true;
+  }
+
+  return false;
+}
+
+export interface InferredLeadKnight {
+  readonly bot: Bot;
+  readonly source: "prompt" | "profile" | "default";
+  readonly reason: "explicit" | "coordinates" | "summarizes" | "role" | "first";
+}
+
+export interface InferredSummonMode {
+  readonly mode: BotAssignmentMode;
+  readonly source: "prompt" | "default";
+}
+
+const NEGATED =
+  /\b(?:no|not|never|don['’]?t|shouldn['’]?t|won['’]?t|avoid|instead of|rather than|mustn['’]?t|isn['’]?t)\b/i;
+const LEAD_TITLE =
+  /^\s+(?:(?:as|to be|be)\s+)?(?:the\s+)?(?:lead(?: knight)?|team lead|coordinator|manager|owner|orchestrator|in charge)\b/i;
+const COORDINATION =
+  /\b(?:coordinat(?:e[sd]?|ing)|delegat(?:e[sd]?|ing)|orchestrat(?:e[sd]?|ing)|recruit(?:s|ing)?|assign(?:s|ing)?(?=\s+(?:work|tasks?|steps?|subtasks?)\b))\b/gi;
+
+const LEAD_ROLE =
+  /\b(?:boss|team\s+lead|lead(?:\s+knight)?|leader|manager|coordinator|orchestrator|supervisor|director|chief|commander|overseer|head\s+knight)\b/i;
+
+function leadershipScore(bot: Bot): number {
+  if (LEAD_ROLE.test(bot.name) || LEAD_ROLE.test(bot.slug)) return 2;
+  const clauses = bot.purpose.split(/[,;.!?\n]|\bbut\b/i);
+  return clauses.some((clause) => LEAD_ROLE.test(clause) && !NEGATED.test(clause)) ? 1 : 0;
+}
+
+// Scan names once. Limit loose verb matches to the current Knight's clause, so
+// a list like "@a @b summarizes results" never attributes the work to @a.
+export function inferLeadKnight(
+  prompt: string,
+  summonedBots: ReadonlyArray<Bot>,
+): InferredLeadKnight | null {
+  const first = summonedBots[0];
+  if (!first || summonedBots.length < 2) return null;
+  const aliases = new Map<string, Bot>();
+  for (const bot of summonedBots) {
+    if (bot.name.trim()) aliases.set(bot.name.trim().toLowerCase(), bot);
+  }
+  for (const bot of summonedBots) {
+    aliases.set(bot.slug.toLowerCase(), bot);
+    aliases.set("@" + bot.slug.toLowerCase(), bot);
+  }
+  const names = [...aliases.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
+  const pattern = new RegExp(
+    "(?<![\\p{L}\\p{N}_@-])(?:" + names.join("|") + ")(?![\\p{L}\\p{N}_-])",
+    "giu",
+  );
+  const mentions = Array.from(prompt.matchAll(pattern));
+  let coordinator: Bot | undefined;
+  let reporter: Bot | undefined;
+  for (const [index, match] of mentions.entries()) {
+    const bot = aliases.get(match[0].toLowerCase());
+    if (!bot) continue;
+    const before = prompt.slice(Math.max(0, match.index - 90), match.index);
+    const start = match.index + match[0].length;
+    const after = prompt.slice(start, start + 130);
+    const clause = prompt.slice(
+      start,
+      Math.min(start + 130, mentions[index + 1]?.index ?? prompt.length),
+    );
+    const prefix = before.split(/[,;.!?\n]|\b(?:but|instead(?! of)|and)\b/i).at(-1) ?? "";
+    if (NEGATED.test(prefix)) continue;
+    if (
+      (match[0].startsWith("@") && /^(?:\(lead\)|\[lead\])/i.test(after)) ||
+      (/^\s+is\b/i.test(after) && LEAD_TITLE.test(after.replace(/^\s+is/i, ""))) ||
+      (/\b(?:make|set|assign|have|let|put|use|pick|choose)\s+$/i.test(before) &&
+        LEAD_TITLE.test(after)) ||
+      /\blead(?: knight)?\s*(?::|is|=|-)\s*$/i.test(before) ||
+      /^\s+(?:leads|will lead|should lead|to lead|leading|(?:is\s+)?in charge)\b/i.test(after) ||
+      /\b(?:led|coordinated|managed|orchestrated|overseen) by\s+$/i.test(before)
+    )
+      return { bot, source: "prompt", reason: "explicit" };
+
+    const delegation =
+      /^[^.!?;\n]{0,60}?\b(?:delegate|assign|dispatch|hand out)\s+(?:work|tasks?|steps?|subtasks?)\s+to\b/i.exec(
+        clause,
+      );
+    if (
+      /^\s+(?:coordinates?|orchestrates?|manages?|oversees?|delegates?|directs?|runs?)\s+(?:(?:the team|the knights|the others|this|the work|the task|tasks|work|them)\b|@)/i.test(
+        after,
+      ) ||
+      (/\b(?:have|let|ask|get)\s+$/i.test(before) &&
+        /^\s+(?:to\s+)?(?:coordinate|orchestrate|manage|oversee|delegate|assign|direct|recruit)\b/i.test(
+          after,
+        )) ||
+      (delegation && !NEGATED.test(delegation[0]))
+    )
+      coordinator ??= bot;
+
+    const summary =
+      /^[^.!?;\n]{0,40}?\b(?:consolidates?|synthesizes?|summarizes?|combines?|reconciles?|compiles?|gathers?|collects?)\s+(?:all\s+|the\s+|their\s+)?(?:results?|reports?|findings|work|outputs?|everything)\b/i.exec(
+        clause,
+      );
+    if (
+      (summary && !NEGATED.test(summary[0])) ||
+      /\b(?:report(?:s|ing)?\s+back|send\s+(?:(?:the|your|their)\s+)?(?:results?|reports?|findings|reviews?)(?:\s+back)?)\s+to\s+$/i.test(
+        before,
+      ) ||
+      /^\s+(?:has|makes|gives)\s+(?:the\s+)?(?:final say|final decision|final sign-?off|final summary|final report)\b/i.test(
+        after,
+      )
+    )
+      reporter ??= bot;
+  }
+  if (coordinator) return { bot: coordinator, source: "prompt", reason: "coordinates" };
+  if (reporter) return { bot: reporter, source: "prompt", reason: "summarizes" };
+  let winner: Bot | undefined;
+  let best = 0;
+  for (const bot of summonedBots) {
+    const score = leadershipScore(bot);
+    if (score > best) {
+      winner = bot;
+      best = score;
+    } else if (score === best) {
+      winner = undefined;
+    }
+  }
+  if (winner) return { bot: winner, source: "profile", reason: "role" };
+  return { bot: first, source: "default", reason: "first" };
+}
+
+export function inferSummonMode(
+  prompt: string,
+  summonedBots: ReadonlyArray<Bot>,
+  inferredLead?: InferredLeadKnight | null,
+): InferredSummonMode {
+  if (summonedBots.length < 2) return { mode: "ordered", source: "default" };
+  if (explicitParallelCue(prompt) === "parallel") return { mode: "parallel", source: "prompt" };
+  if (inferOrderedSummon(prompt, summonedBots)) return { mode: "ordered", source: "prompt" };
+  const lead = inferredLead ?? inferLeadKnight(prompt, summonedBots);
+  if (lead?.source === "prompt") {
+    if (lead.reason === "coordinates") return { mode: "lead", source: "prompt" };
+    // An explicit title alone doesn't imply delegation. Scope actions to the
+    // named Lead (or a direct request to the Lead), not another teammate.
+    const subject = new RegExp(
+      "(?:^|[^\\w-])(?:" +
+        knightNameAlternatives([lead.bot]).join("|") +
+        "|(?:the )?lead(?: knight)?)(?![\\w-])[^@.!?;\\n]{0,60}$",
+      "i",
+    );
+    for (const action of prompt.matchAll(COORDINATION)) {
+      const before = prompt.slice(Math.max(0, action.index - 140), action.index);
+      const directive = before.split(/[,;.!?\n]|\bbut\b/i).at(-1) ?? "";
+      if (NEGATED.test(directive)) continue;
+      if (subject.test(before) || /(?:^|[.!?;\n])\s*(?:please\s+)?$/i.test(before))
+        return { mode: "lead", source: "prompt" };
+    }
+  }
+  return { mode: "parallel", source: "default" };
 }

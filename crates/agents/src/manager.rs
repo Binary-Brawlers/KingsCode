@@ -13,8 +13,8 @@ use kingscode_env::EnvResolver;
 use kingscode_protocol::{
     AcpAgentConfig, AcpAgentEnvVar, AgentConfigValue, AgentInstall, AgentInstallLatest, AgentLogin,
     AgentProbe, AgentRegistryAgent, ApprovalDecision, ApprovalStatus, AttachmentRef, DurableEvent,
-    PendingUserInput, ProviderKind, QueuedMessage, Thread, ThreadStatus, Turn, TurnFollowUpResult,
-    TurnStatus, UserInputAction, UserInputStatus,
+    PendingUserInput, Project, ProviderKind, QueuedMessage, Thread, ThreadStatus, Turn,
+    TurnFollowUpResult, TurnStatus, UserInputAction, UserInputStatus,
 };
 use parking_lot::Mutex;
 use tokio::sync::{RwLock, mpsc, oneshot, watch};
@@ -64,11 +64,11 @@ const INTERRUPT_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const IDLE_SESSION_TTL: Duration = Duration::from_secs(15 * 60);
 /// Most idle sessions kept alive at once; beyond it the least recently used are stopped first,
 /// even before `IDLE_SESSION_TTL`.
-const MAX_IDLE_SESSIONS: usize = 4;
+const MAX_IDLE_SESSIONS: usize = 8;
 /// No session is stopped as idle within this long of its last activity, so one that is just
 /// being started or has just finished a turn is left alone. A session whose agent process has
 /// exited is stopped once this has passed.
-const IDLE_EVICTION_MIN_QUIET: Duration = Duration::from_secs(30);
+const IDLE_EVICTION_MIN_QUIET: Duration = Duration::from_secs(60);
 /// How often sessions are checked for idleness.
 const IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 /// How long a session actor gets to report whether it is idle; one that does not answer in
@@ -117,6 +117,41 @@ struct SessionHandle {
     last_activity: Instant,
     /// The tools KingsCode offers this session changed, and the agent only reads them at start.
     has_stale_tools: bool,
+    /// What a speculative warm-up launched the session with, until its first prompt.
+    warmed: Option<Box<WarmLaunch>>,
+}
+
+/// The settings a warmed session was launched with. The first prompt compares them with what it
+/// would launch now, because the thread's workspace, agent or folders may have changed since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LaunchSettings {
+    provider_agent_id: String,
+    command: String,
+    args: Vec<String>,
+    env: BTreeMap<String, String>,
+    cwd: PathBuf,
+    extra_folders: Vec<String>,
+    trust_claude_settings: bool,
+}
+
+#[derive(Debug, Clone)]
+struct WarmLaunch {
+    settings: LaunchSettings,
+    model: Option<String>,
+    /// The thread's provider session before the warm-up, which may have opened a new one.
+    previous_session_id: Option<String>,
+}
+
+/// Marks a thread whose session `send_turn` is starting, so a warm-up does not start another.
+struct SessionStart {
+    starting: Arc<Mutex<HashSet<String>>>,
+    thread_id: String,
+}
+
+impl Drop for SessionStart {
+    fn drop(&mut self) {
+        self.starting.lock().remove(&self.thread_id);
+    }
 }
 
 /// One session as seen by an idle sweep: when it was last active, and what its actor reported
@@ -215,6 +250,9 @@ pub struct AgentManager {
     /// Serializes concurrent probes for the same agent id so two probes cannot race on
     /// agent-owned state (such as OpenCode's first-run SQLite migration) or spawn duplicates.
     probe_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    warm_pool: Arc<crate::warm_pool::WarmProcessPool>,
+    /// Threads whose session is being started for a turn. Changed under the `sessions` lock.
+    starting_sessions: Arc<Mutex<HashSet<String>>>,
 }
 
 /// Marks a thread as rolling back until dropped; see [`AgentManager::begin_rollback`].
@@ -324,6 +362,7 @@ impl AgentManager {
     ) -> Arc<Self> {
         let (turn_ended_tx, mut turn_ended_rx) = mpsc::unbounded_channel();
         let probe_cache = Arc::new(ProbeCache::with_disk_cache(env_resolver.data_dir()));
+        let warm_pool = Arc::new(crate::warm_pool::WarmProcessPool::new(store.clone()));
         let manager = Arc::new(Self {
             store,
             env_resolver,
@@ -351,6 +390,8 @@ impl AgentManager {
             network_retry_policy: Mutex::new(NetworkRetryPolicy::default()),
             interrupt_grace: Mutex::new(None),
             probe_locks: Mutex::new(HashMap::new()),
+            warm_pool,
+            starting_sessions: Arc::new(Mutex::new(HashSet::new())),
         });
         // Runs apart from the actors so a finished turn can start the next one without an
         // actor waiting on itself; holds only a weak reference so the manager can drop.
@@ -512,6 +553,21 @@ impl AgentManager {
     /// Returns the count of currently running turns across all threads.
     pub fn active_turn_count(&self) -> usize {
         self.active_turns.load(Ordering::SeqCst)
+    }
+
+    /// A live session must confirm it is idle before its thread can be reused.
+    pub async fn is_thread_session_busy(&self, thread_id: &str) -> bool {
+        if self.is_rolling_back(thread_id) {
+            return true;
+        }
+        let tx = match self.sessions.lock().get(thread_id) {
+            Some(handle) if !handle.tx.is_closed() => handle.tx.clone(),
+            _ => return false,
+        };
+        match query_idle_state(&tx).await {
+            Some(state) => state.busy,
+            None => true,
+        }
     }
 
     /// The skills `agent_id` can use: its user skill folders, plus `cwd`'s project folders.
@@ -1636,14 +1692,27 @@ impl AgentManager {
             let _ = signal.send(TurnStartSignal::Turn(turn.clone())).await;
         }
 
-        let (rollback_note, fork_session) =
-            match self.store.take_thread_rollback_state(thread_id).await {
-                Ok(state) => state,
-                Err(err) => {
-                    warn!(error = %err, "failed to read pending rollback state");
-                    (None, false)
+        // The agent decides the driver. The thread's stored provider is where it started, and
+        // after a handoff from Claude Code it would launch another agent with Claude's flags.
+        let is_claude = agent.provider == ProviderKind::ClaudeCode;
+        let (rollback_res, preamble_res, ui_settings_res) = tokio::join!(
+            self.store.take_thread_rollback_state(thread_id),
+            self.store.take_thread_pending_preamble(thread_id),
+            async {
+                if is_claude {
+                    Some(self.store.get_ui_settings().await)
+                } else {
+                    None
                 }
-            };
+            }
+        );
+        let (rollback_note, fork_session) = match rollback_res {
+            Ok(state) => state,
+            Err(err) => {
+                warn!(error = %err, "failed to read pending rollback state");
+                (None, false)
+            }
+        };
         let mut prompt_text = match provider_text {
             Some(provider_text) if !provider_text.trim().is_empty() => provider_text,
             _ => text,
@@ -1652,16 +1721,13 @@ impl AgentManager {
             prompt_text = format!("[System note: {note}]\n\n{prompt_text}");
         }
         // A bot chat's hidden preamble goes to the agent only; the chat still shows `text`.
-        match self.store.take_thread_pending_preamble(thread_id).await {
+        match preamble_res {
             Ok(Some(preamble)) => {
                 prompt_text = format!("{preamble}\n\n---\n\n{prompt_text}");
             }
             Ok(None) => {}
             Err(err) => warn!(error = %err, "failed to take pending preamble"),
         }
-        // The agent decides the driver. The thread's stored provider is where it started, and
-        // after a handoff from Claude Code it would launch another agent with Claude's flags.
-        let is_claude = agent.provider == ProviderKind::ClaudeCode;
         let fork_session = fork_session && is_claude;
         if fork_session {
             // The fork only applies when the CLI is (re)started with `--resume`.
@@ -1684,8 +1750,8 @@ impl AgentManager {
             let starting = Arc::clone(&self.starting_checkpoints);
             tokio::spawn(async move {
                 let _hold = hold;
-                let sha = record_pre_checkpoint(&store, Some(&hook), &tid, &turn_id, cwd_clone)
-                    .await;
+                let sha =
+                    record_pre_checkpoint(&store, Some(&hook), &tid, &turn_id, cwd_clone).await;
                 let _ = tx.send(sha);
                 drop(running);
                 let mut starting = starting.lock();
@@ -1706,14 +1772,44 @@ impl AgentManager {
             PreCheckpoint::Ready(sha)
         };
 
+        let mut model = model;
+        let warmed = self
+            .sessions
+            .lock()
+            .get_mut(thread_id)
+            .and_then(|handle| handle.warmed.take());
+        if let Some(warmed) = warmed {
+            let current = self.launch_settings(&thread, &project, &agent, &cwd).await;
+            // A model can be switched on a live session, but not back to the agent's default.
+            let to_default = model.is_none() && thread.model.is_none() && warmed.model.is_some();
+            if warmed.settings != current || to_default {
+                self.evict_session(thread_id).await;
+                self.restore_provider_session(&thread, warmed.previous_session_id.as_deref())
+                    .await;
+                thread.provider_session_id = warmed.previous_session_id;
+            } else if model.is_none() && warmed.model != thread.model {
+                model.clone_from(&thread.model);
+            }
+        }
+
         // Marked active in the same lock an idle sweep removes it under, so a sweep that already
         // looked at the session leaves it running (see `evict_idle_session`).
-        let existing = match self.sessions.lock().get_mut(thread_id) {
-            Some(handle) => {
-                handle.last_activity = Instant::now();
-                Some(handle.clone())
-            }
-            None => None,
+        let (existing, _session_start) = {
+            let mut sessions = self.sessions.lock();
+            let existing = match sessions.get_mut(thread_id) {
+                Some(handle) => {
+                    handle.last_activity = Instant::now();
+                    handle.warmed = None;
+                    Some(handle.clone())
+                }
+                None => None,
+            };
+            self.starting_sessions.lock().insert(thread_id.to_string());
+            let start = SessionStart {
+                starting: Arc::clone(&self.starting_sessions),
+                thread_id: thread_id.to_string(),
+            };
+            (existing, start)
         };
         // A continued turn names no model. Cloud's default can differ from the thread's model, and
         // in price.
@@ -1744,8 +1840,10 @@ impl AgentManager {
         }
 
         // Starting a fresh session means any tool calls left open by an earlier session can
-        // never finish.
-        self.close_open_tool_calls(thread_id).await;
+        // never finish (a brand-new thread's first turn has none).
+        if turn.turn_index > 1 {
+            self.close_open_tool_calls(thread_id).await;
+        }
 
         let turn_ended_tx = self.turn_ended_tx.clone();
         let turn_ended_hook: TurnEndedHook = Arc::new(move |ended_thread_id, turn_id, outcome| {
@@ -1753,180 +1851,173 @@ impl AgentManager {
             let _ = turn_ended_tx.send((ended_thread_id, turn_id, outcome));
         });
         let checkpoint_hook = self.checkpoint_hook.get().cloned();
-        let mut extra_folders: Vec<String> = project
-            .tracked_folders
-            .iter()
-            .map(|folder| folder.path.clone())
-            .collect();
-        // A bot working in a project still reaches the notes and guides in its own home.
-        if let Some(bot_id) = thread.bot_id.as_deref()
-            && let Ok(bot) = self
-                .store
-                .get_bot(bot_id, &self.env_resolver.data_dir().join("bots"))
-                .await
-            && cwd != Path::new(&bot.home_path)
-        {
-            extra_folders.push(bot.home_path);
-        }
+        let extra_folders = self.session_extra_folders(&thread, &project, &cwd).await;
         let env = self.agent_env_with_project(&agent, &project.env_vars);
         let retry_policy = *self.network_retry_policy.lock();
         let interrupt_grace = *self.interrupt_grace.lock();
         // Read at launch: a session started while idle compaction is "off" never asks to
         // compact when it resumes, like the UI's own suggestion.
-        let resume_return_dialog = if is_claude {
-            let settings = match self.store.get_ui_settings().await {
-                Ok(Some(settings)) => settings,
-                Ok(None) => serde_json::Value::Null,
-                Err(err) => {
-                    warn!(error = %err, "could not read UI settings; using defaults");
-                    serde_json::Value::Null
-                }
-            };
-            let instance_id = match crate::idle_compaction::claude_instance_id(
-                agent.provider,
-                &thread.provider_agent_id,
-            ) {
-                Some(instance_id) => instance_id,
-                None => "claudeAgent",
-            };
-            crate::idle_compaction::idle_compaction_mode(&settings, instance_id) != "off"
-        } else {
-            false
+        let resume_return_dialog = match ui_settings_res {
+            Some(res) => {
+                let settings = match res {
+                    Ok(Some(settings)) => settings,
+                    Ok(None) => serde_json::Value::Null,
+                    Err(err) => {
+                        warn!(error = %err, "could not read UI settings; using defaults");
+                        serde_json::Value::Null
+                    }
+                };
+                let instance_id = match crate::idle_compaction::claude_instance_id(
+                    agent.provider,
+                    &thread.provider_agent_id,
+                ) {
+                    Some(instance_id) => instance_id,
+                    None => "claudeAgent",
+                };
+                crate::idle_compaction::idle_compaction_mode(&settings, instance_id) != "off"
+            }
+            None => false,
         };
-        let handle =
-            if let Some(provider) = native {
-                let prefix = provider.session_id_prefix();
-                let tx = spawn_native_session_actor(
-                    NativeLaunchConfig {
-                        thread_id: thread_id.to_string(),
-                        provider_agent_id: thread.provider_agent_id,
-                        existing_session_id: thread.provider_session_id,
-                        cwd,
-                        // A project's tracked folders are readable like its own folder.
-                        extra_roots: extra_folders.iter().map(PathBuf::from).collect(),
-                        env,
-                        sessions_dir: self
-                            .env_resolver
-                            .data_dir()
-                            .join(format!("{prefix}-sessions")),
-                        usage_dir: self.env_resolver.data_dir().join(format!("{prefix}-usage")),
-                        mcp_provider: self.session_mcp_provider(agent.provider),
+        let handle = if let Some(provider) = native {
+            let prefix = provider.session_id_prefix();
+            let tx = spawn_native_session_actor(
+                NativeLaunchConfig {
+                    thread_id: thread_id.to_string(),
+                    provider_agent_id: thread.provider_agent_id,
+                    existing_session_id: thread.provider_session_id,
+                    cwd,
+                    // A project's tracked folders are readable like its own folder.
+                    extra_roots: extra_folders.iter().map(PathBuf::from).collect(),
+                    env,
+                    sessions_dir: self
+                        .env_resolver
+                        .data_dir()
+                        .join(format!("{prefix}-sessions")),
+                    usage_dir: self.env_resolver.data_dir().join(format!("{prefix}-usage")),
+                    mcp_provider: self.session_mcp_provider(agent.provider),
+                },
+                provider,
+                self.store.clone(),
+                Arc::clone(&self.active_turns),
+                self.active_turns_hook.clone(),
+                Some(turn_ended_hook),
+                checkpoint_hook,
+            );
+            SessionHandle {
+                tx,
+                supports_mid_turn_input: false,
+                last_activity: Instant::now(),
+                has_stale_tools: false,
+                warmed: None,
+            }
+        } else if is_claude {
+            let tx = spawn_claude_session_actor(
+                ClaudeLaunchConfig {
+                    thread_id: thread_id.to_string(),
+                    provider_agent_id: thread.provider_agent_id,
+                    existing_session_id: thread.provider_session_id,
+                    fork_session,
+                    default_efforts: self.claude_default_efforts(&agent.id),
+                    model: thread.model,
+                    effort: None,
+                    cwd,
+                    command: agent.command,
+                    // A project's tracked folders (Settings → Projects → Repositories) are
+                    // readable and writable for the session, like its own folder.
+                    extra_args: agent
+                        .args
+                        .into_iter()
+                        .chain(
+                            extra_folders
+                                .iter()
+                                .flat_map(|folder| ["--add-dir".to_string(), folder.clone()]),
+                        )
+                        .collect(),
+                    env,
+                    trust_claude_settings: project.trust_claude_settings,
+                    retry_policy,
+                    resume_return_dialog,
+                },
+                self.store.clone(),
+                Arc::clone(&self.active_turns),
+                self.active_turns_hook.clone(),
+                Some(turn_ended_hook),
+                checkpoint_hook,
+                self.session_mcp_provider(ProviderKind::ClaudeCode),
+            );
+            SessionHandle {
+                tx,
+                supports_mid_turn_input: true,
+                last_activity: Instant::now(),
+                has_stale_tools: false,
+                warmed: None,
+            }
+        } else if crate::codex::is_codex_cli_command(&agent.command) {
+            let tx = crate::codex::spawn_codex_session_actor(
+                crate::codex::CodexLaunchConfig {
+                    thread_id: thread_id.to_string(),
+                    provider_agent_id: thread.provider_agent_id,
+                    existing_session_id: thread.provider_session_id,
+                    model: thread.model,
+                    cwd,
+                    command: agent.command,
+                    args: agent.args,
+                    env,
+                    // A project's tracked folders are writable like its own folder.
+                    extra_roots: extra_folders.iter().map(PathBuf::from).collect(),
+                    interrupt_grace: match interrupt_grace {
+                        Some(grace) => grace,
+                        None => crate::codex::INTERRUPT_GRACE,
                     },
-                    provider,
-                    self.store.clone(),
-                    Arc::clone(&self.active_turns),
-                    self.active_turns_hook.clone(),
-                    Some(turn_ended_hook),
-                    checkpoint_hook,
-                );
-                SessionHandle {
-                    tx,
-                    supports_mid_turn_input: false,
-                    last_activity: Instant::now(),
-                    has_stale_tools: false,
-                }
-            } else if is_claude {
-                let tx =
-                    spawn_claude_session_actor(
-                        ClaudeLaunchConfig {
-                            thread_id: thread_id.to_string(),
-                            provider_agent_id: thread.provider_agent_id,
-                            existing_session_id: thread.provider_session_id,
-                            fork_session,
-                            default_efforts: self.claude_default_efforts(&agent.id),
-                            model: thread.model,
-                            effort: None,
-                            cwd,
-                            command: agent.command,
-                            // A project's tracked folders (Settings → Projects → Repositories) are
-                            // readable and writable for the session, like its own folder.
-                            extra_args: agent
-                                .args
-                                .into_iter()
-                                .chain(extra_folders.iter().flat_map(|folder| {
-                                    ["--add-dir".to_string(), folder.clone()]
-                                }))
-                                .collect(),
-                            env,
-                            trust_claude_settings: project.trust_claude_settings,
-                            retry_policy,
-                            resume_return_dialog,
-                        },
-                        self.store.clone(),
-                        Arc::clone(&self.active_turns),
-                        self.active_turns_hook.clone(),
-                        Some(turn_ended_hook),
-                        checkpoint_hook,
-                        self.session_mcp_provider(ProviderKind::ClaudeCode),
-                    );
-                SessionHandle {
-                    tx,
-                    supports_mid_turn_input: true,
-                    last_activity: Instant::now(),
-                    has_stale_tools: false,
-                }
-            } else if crate::codex::is_codex_cli_command(&agent.command) {
-                let tx = crate::codex::spawn_codex_session_actor(
-                    crate::codex::CodexLaunchConfig {
-                        thread_id: thread_id.to_string(),
-                        provider_agent_id: thread.provider_agent_id,
-                        existing_session_id: thread.provider_session_id,
-                        model: thread.model,
-                        cwd,
-                        command: agent.command,
-                        args: agent.args,
-                        env,
-                        // A project's tracked folders are writable like its own folder.
-                        extra_roots: extra_folders.iter().map(PathBuf::from).collect(),
-                        interrupt_grace: match interrupt_grace {
-                            Some(grace) => grace,
-                            None => crate::codex::INTERRUPT_GRACE,
-                        },
+                },
+                self.store.clone(),
+                Arc::clone(&self.active_turns),
+                self.active_turns_hook.clone(),
+                Some(turn_ended_hook),
+                checkpoint_hook,
+                self.session_mcp_provider(ProviderKind::Acp),
+                Some(Arc::clone(&self.warm_pool)),
+            );
+            SessionHandle {
+                tx,
+                supports_mid_turn_input: true,
+                last_activity: Instant::now(),
+                has_stale_tools: false,
+                warmed: None,
+            }
+        } else {
+            let tx = spawn_acp_session_actor(
+                AcpLaunchConfig {
+                    thread_id: thread_id.to_string(),
+                    provider_agent_id: thread.provider_agent_id,
+                    existing_session_id: thread.provider_session_id,
+                    model: thread.model,
+                    cwd,
+                    command: agent.command,
+                    args: agent.args,
+                    env,
+                    retry_policy,
+                    interrupt_grace: match interrupt_grace {
+                        Some(grace) => grace,
+                        None => crate::acp::INTERRUPT_GRACE,
                     },
-                    self.store.clone(),
-                    Arc::clone(&self.active_turns),
-                    self.active_turns_hook.clone(),
-                    Some(turn_ended_hook),
-                    checkpoint_hook,
-                    self.session_mcp_provider(ProviderKind::Acp),
-                );
-                SessionHandle {
-                    tx,
-                    supports_mid_turn_input: true,
-                    last_activity: Instant::now(),
-                    has_stale_tools: false,
-                }
-            } else {
-                let tx = spawn_acp_session_actor(
-                    AcpLaunchConfig {
-                        thread_id: thread_id.to_string(),
-                        provider_agent_id: thread.provider_agent_id,
-                        existing_session_id: thread.provider_session_id,
-                        model: thread.model,
-                        cwd,
-                        command: agent.command,
-                        args: agent.args,
-                        env,
-                        retry_policy,
-                        interrupt_grace: match interrupt_grace {
-                            Some(grace) => grace,
-                            None => crate::acp::INTERRUPT_GRACE,
-                        },
-                    },
-                    self.store.clone(),
-                    Arc::clone(&self.active_turns),
-                    self.active_turns_hook.clone(),
-                    Some(turn_ended_hook),
-                    checkpoint_hook,
-                    self.session_mcp_provider(ProviderKind::Acp),
-                );
-                SessionHandle {
-                    tx,
-                    supports_mid_turn_input: false,
-                    last_activity: Instant::now(),
-                    has_stale_tools: false,
-                }
-            };
+                },
+                self.store.clone(),
+                Arc::clone(&self.active_turns),
+                self.active_turns_hook.clone(),
+                Some(turn_ended_hook),
+                checkpoint_hook,
+                self.session_mcp_provider(ProviderKind::Acp),
+                Some(Arc::clone(&self.warm_pool)),
+            );
+            SessionHandle {
+                tx,
+                supports_mid_turn_input: false,
+                last_activity: Instant::now(),
+                has_stale_tools: false,
+                warmed: None,
+            }
+        };
         let tx = handle.tx.clone();
         {
             let mut guard = self.sessions.lock();
@@ -2586,7 +2677,8 @@ impl AgentManager {
         }
         if let Err(err) = self
             .start_next(&thread_id, next_id, steer.as_ref(), true)
-            .await {
+            .await
+        {
             warn!(thread_id = %thread_id, error = %err, "failed to start the next queued message");
         }
     }
@@ -2986,12 +3078,19 @@ impl AgentManager {
         *self.idle_limits.lock() = (ttl, max_idle);
     }
 
-    /// A one-shot sweep with no warm pool. Keep the same safety checks as automatic eviction.
+    /// A one-shot sweep that keeps no idle session and no standby process. Keep the same safety
+    /// checks as automatic eviction.
     pub async fn release_idle_resources(&self) -> usize {
+        self.warm_pool.evict_older_than(Duration::ZERO).await;
         self.evict_idle_sessions(Duration::ZERO, 0).await
     }
 
+    /// Stops sessions that are idle: those whose agent process exited, those idle for `ttl`, and
+    /// the least recently used beyond `max_idle`. Busy sessions (a turn, approval, question or
+    /// background task in flight) and live sessions that cannot resume are kept. A stopped
+    /// session resumes on its next turn through the provider session id the thread stores.
     async fn evict_idle_sessions(&self, ttl: Duration, max_idle: usize) -> usize {
+        self.warm_pool.evict_expired().await;
         let snapshot: Vec<(String, SessionHandle)> = {
             let mut guard = self.sessions.lock();
             // An actor that ended on its own can never take another command.
@@ -3342,6 +3441,310 @@ impl AgentManager {
         }
     }
 
+    /// The folders besides `cwd` a session may use: the project's tracked ones, and a bot's home.
+    async fn session_extra_folders(
+        &self,
+        thread: &Thread,
+        project: &Project,
+        cwd: &Path,
+    ) -> Vec<String> {
+        let mut extra_folders: Vec<String> = project
+            .tracked_folders
+            .iter()
+            .map(|folder| folder.path.clone())
+            .collect();
+        // A bot working in a project still reaches the notes and guides in its own home.
+        if let Some(bot_id) = thread.bot_id.as_deref()
+            && let Ok(bot) = self
+                .store
+                .get_bot(bot_id, &self.env_resolver.data_dir().join("bots"))
+                .await
+            && cwd != Path::new(&bot.home_path)
+        {
+            extra_folders.push(bot.home_path);
+        }
+        extra_folders
+    }
+
+    async fn launch_settings(
+        &self,
+        thread: &Thread,
+        project: &Project,
+        agent: &AcpAgentConfig,
+        cwd: &Path,
+    ) -> LaunchSettings {
+        LaunchSettings {
+            provider_agent_id: thread.provider_agent_id.clone(),
+            command: agent.command.clone(),
+            args: agent.args.clone(),
+            env: self.agent_env_with_project(agent, &project.env_vars),
+            cwd: cwd.to_path_buf(),
+            extra_folders: self.session_extra_folders(thread, project, cwd).await,
+            trust_claude_settings: project.trust_claude_settings,
+        }
+    }
+
+    /// Forgets a provider session that an unused warm-up opened with outdated settings.
+    async fn restore_provider_session(&self, thread: &Thread, previous: Option<&str>) {
+        let restored = match previous {
+            Some(session_id) => {
+                self.store
+                    .update_thread_provider_session_id(&thread.id, session_id)
+                    .await
+            }
+            None => {
+                self.store
+                    .clear_thread_provider_session_id(&thread.id)
+                    .await
+            }
+        };
+        if let Err(err) = restored {
+            warn!(thread_id = %thread.id, error = %err, "failed to forget a warmed session");
+        }
+    }
+
+    /// Speculatively warms a thread's agent session so the next turn skips cold spawn/init.
+    pub async fn warm_thread(
+        &self,
+        thread_id: &str,
+        model: Option<String>,
+        provider_agent_id: Option<String>,
+    ) {
+        if self.shutting_down.load(Ordering::SeqCst) || self.is_rolling_back(thread_id) {
+            return;
+        }
+        let already_warm = {
+            let mut guard = self.sessions.lock();
+            if let Some(handle) = guard.get_mut(thread_id)
+                && !handle.tx.is_closed()
+            {
+                handle.last_activity = Instant::now();
+                true
+            } else {
+                false
+            }
+        };
+        if already_warm {
+            return;
+        }
+        let thread = match self.store.get_thread(thread_id).await {
+            Ok(thread) if !thread.archived => thread,
+            _ => return,
+        };
+        // Avoid warming a mismatched agent that `start_turn` would immediately evict on handoff.
+        if other_agent_id(&thread, provider_agent_id.as_deref()).is_some() {
+            return;
+        }
+        let project = match self.store.get_project(&thread.project_id).await {
+            Ok(project) => project,
+            Err(_) => return,
+        };
+        let agent = match self.resolve_acp_agent(&thread.provider_agent_id).await {
+            Ok(agent) => agent,
+            Err(_) => return,
+        };
+        if matches!(
+            agent.provider,
+            ProviderKind::Subq | ProviderKind::KingscodeCloud
+        ) {
+            return;
+        }
+        let cwd = match thread.worktree_path {
+            Some(ref path) => PathBuf::from(path),
+            None => PathBuf::from(&project.root_path),
+        };
+        if thread.workspace_mode == kingscode_protocol::WorkspaceMode::Worktree && !cwd.exists() {
+            return;
+        }
+        let is_claude = agent.provider == ProviderKind::ClaudeCode;
+        let resume_return_dialog = if is_claude {
+            let settings = match self.store.get_ui_settings().await {
+                Ok(Some(settings)) => settings,
+                _ => serde_json::Value::Null,
+            };
+            let instance_id = match crate::idle_compaction::claude_instance_id(
+                agent.provider,
+                &thread.provider_agent_id,
+            ) {
+                Some(instance_id) => instance_id,
+                None => "claudeAgent",
+            };
+            crate::idle_compaction::idle_compaction_mode(&settings, instance_id) != "off"
+        } else {
+            false
+        };
+        let settings = self.launch_settings(&thread, &project, &agent, &cwd).await;
+        let env = settings.env.clone();
+        let extra_folders = settings.extra_folders.clone();
+        let retry_policy = *self.network_retry_policy.lock();
+        let interrupt_grace = *self.interrupt_grace.lock();
+        let turn_ended_tx = self.turn_ended_tx.clone();
+        let turn_ended_hook: TurnEndedHook = Arc::new(move |ended_thread_id, turn_id, outcome| {
+            let _ = turn_ended_tx.send((ended_thread_id, turn_id, outcome));
+        });
+        let checkpoint_hook = self.checkpoint_hook.get().cloned();
+        let desired_model = model.or(thread.model);
+        let warmed = Some(Box::new(WarmLaunch {
+            settings,
+            model: desired_model.clone(),
+            previous_session_id: thread.provider_session_id.clone(),
+        }));
+        let default_efforts = self.claude_default_efforts(&agent.id);
+        let mcp_provider = self.session_mcp_provider(if is_claude {
+            ProviderKind::ClaudeCode
+        } else {
+            ProviderKind::Acp
+        });
+        // Checked before the actor exists: one that is dropped again would settle the thread's
+        // open tool calls, including those of the session that got there first.
+        let tx = {
+            let mut sessions = self.sessions.lock();
+            if self.shutting_down.load(Ordering::SeqCst)
+                || self.starting_sessions.lock().contains(thread_id)
+                || sessions.get(thread_id).is_some_and(|h| !h.tx.is_closed())
+            {
+                return;
+            }
+            let handle = if is_claude {
+                let tx = spawn_claude_session_actor(
+                    ClaudeLaunchConfig {
+                        thread_id: thread_id.to_string(),
+                        provider_agent_id: thread.provider_agent_id,
+                        existing_session_id: thread.provider_session_id,
+                        fork_session: false,
+                        default_efforts,
+                        model: desired_model,
+                        effort: None,
+                        cwd,
+                        command: agent.command,
+                        extra_args: agent
+                            .args
+                            .into_iter()
+                            .chain(
+                                extra_folders
+                                    .iter()
+                                    .flat_map(|folder| ["--add-dir".to_string(), folder.clone()]),
+                            )
+                            .collect(),
+                        env,
+                        trust_claude_settings: project.trust_claude_settings,
+                        retry_policy,
+                        resume_return_dialog,
+                    },
+                    self.store.clone(),
+                    Arc::clone(&self.active_turns),
+                    self.active_turns_hook.clone(),
+                    Some(turn_ended_hook),
+                    checkpoint_hook,
+                    mcp_provider,
+                );
+                SessionHandle {
+                    tx,
+                    supports_mid_turn_input: true,
+                    last_activity: Instant::now(),
+                    has_stale_tools: false,
+                    warmed,
+                }
+            } else if crate::codex::is_codex_cli_command(&agent.command) {
+                let tx = crate::codex::spawn_codex_session_actor(
+                    crate::codex::CodexLaunchConfig {
+                        thread_id: thread_id.to_string(),
+                        provider_agent_id: thread.provider_agent_id,
+                        existing_session_id: thread.provider_session_id,
+                        model: desired_model,
+                        cwd,
+                        command: agent.command,
+                        args: agent.args,
+                        env,
+                        extra_roots: extra_folders.iter().map(PathBuf::from).collect(),
+                        interrupt_grace: match interrupt_grace {
+                            Some(grace) => grace,
+                            None => crate::codex::INTERRUPT_GRACE,
+                        },
+                    },
+                    self.store.clone(),
+                    Arc::clone(&self.active_turns),
+                    self.active_turns_hook.clone(),
+                    Some(turn_ended_hook),
+                    checkpoint_hook,
+                    mcp_provider,
+                    Some(Arc::clone(&self.warm_pool)),
+                );
+                SessionHandle {
+                    tx,
+                    supports_mid_turn_input: true,
+                    last_activity: Instant::now(),
+                    has_stale_tools: false,
+                    warmed,
+                }
+            } else {
+                let tx = spawn_acp_session_actor(
+                    AcpLaunchConfig {
+                        thread_id: thread_id.to_string(),
+                        provider_agent_id: thread.provider_agent_id,
+                        existing_session_id: thread.provider_session_id,
+                        model: desired_model,
+                        cwd,
+                        command: agent.command,
+                        args: agent.args,
+                        env,
+                        retry_policy,
+                        interrupt_grace: match interrupt_grace {
+                            Some(grace) => grace,
+                            None => crate::acp::INTERRUPT_GRACE,
+                        },
+                    },
+                    self.store.clone(),
+                    Arc::clone(&self.active_turns),
+                    self.active_turns_hook.clone(),
+                    Some(turn_ended_hook),
+                    checkpoint_hook,
+                    mcp_provider,
+                    Some(Arc::clone(&self.warm_pool)),
+                );
+                SessionHandle {
+                    tx,
+                    supports_mid_turn_input: false,
+                    last_activity: Instant::now(),
+                    has_stale_tools: false,
+                    warmed,
+                }
+            };
+            let tx = handle.tx.clone();
+            sessions.insert(thread_id.to_string(), handle);
+            tx
+        };
+        let _ = tx.send(SessionCommand::Warm).await;
+    }
+
+    /// Speculatively primes a standby Codex or ACP process for draft threads.
+    pub async fn warm_agent(&self, agent_id: &str, project_id: Option<&str>) {
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
+        let agent = match self.resolve_acp_agent(agent_id).await {
+            Ok(agent) => agent,
+            Err(_) => return,
+        };
+        if agent.provider != ProviderKind::Acp {
+            return;
+        }
+        let project_env = match project_id {
+            Some(pid) => match self.store.get_project(pid).await {
+                Ok(project) => project.env_vars,
+                Err(_) => return,
+            },
+            None => BTreeMap::new(),
+        };
+        let env = self.agent_env_with_project(&agent, &project_env);
+        if crate::codex::is_codex_cli_command(&agent.command) {
+            self.warm_pool
+                .warm_codex(agent.command, crate::codex::session_args(&agent.args), env);
+        } else {
+            self.warm_pool.warm_acp(agent.command, agent.args, env);
+        }
+    }
+
     /// Shuts down all agent Session Actors, sign-in commands, and probes cleanly
     /// within a bounded ~5s budget.
     pub async fn shutdown_all(&self) {
@@ -3357,6 +3760,7 @@ impl AgentManager {
         };
         tokio::join!(
             self.shutdown_sessions(SHUTDOWN_TIMEOUT),
+            self.warm_pool.shutdown_all(SHUTDOWN_TIMEOUT),
             self.logins.shutdown(),
             self.installs.shutdown(),
             short_sessions_stopped
@@ -3943,6 +4347,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn is_thread_session_busy_requires_live_session_to_confirm_idle() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir")
+        };
+        let Ok(db) = CoreDb::open(dir.path()).await else {
+            panic!("open db")
+        };
+        let manager = AgentManager::new(
+            CoreStore::new(db),
+            EnvResolver::new(dir.path().to_path_buf(), Vec::new()),
+            None,
+        );
+        assert!(!manager.is_thread_session_busy("t").await);
+        let Ok(guard) = manager.begin_rollback("t") else {
+            panic!("rollback")
+        };
+        assert!(manager.is_thread_session_busy("t").await);
+        drop(guard);
+        let (tx, mut rx) = mpsc::channel(1);
+        manager.sessions.lock().insert(
+            "t".into(),
+            super::SessionHandle {
+                tx,
+                supports_mid_turn_input: false,
+                last_activity: Instant::now(),
+                has_stale_tools: false,
+                warmed: None,
+            },
+        );
+        for busy in [Some(false), Some(true), None] {
+            let actor = async {
+                let Some(SessionCommand::ReportIdleState { reply }) = rx.recv().await else {
+                    panic!("missing idle query");
+                };
+                if let Some(busy) = busy {
+                    assert!(
+                        reply
+                            .send(super::SessionIdleState {
+                                busy,
+                                has_process: true,
+                                can_resume: true,
+                            })
+                            .is_ok()
+                    );
+                }
+            };
+            let (actual, ()) = tokio::join!(manager.is_thread_session_busy("t"), actor);
+            assert_eq!(actual, busy != Some(false));
+        }
+        drop(rx);
+        assert!(!manager.is_thread_session_busy("t").await);
+    }
+
+    #[tokio::test]
     async fn shutdown_sessions_bounds_a_full_channel_without_starving_other_actors() {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("tempdir")
@@ -3967,6 +4425,7 @@ mod tests {
                     supports_mid_turn_input: false,
                     last_activity: Instant::now(),
                     has_stale_tools: false,
+                    warmed: None,
                 },
             );
         }

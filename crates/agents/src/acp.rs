@@ -13,9 +13,9 @@ use kingscode_core::CoreStore;
 use kingscode_core::rules::{RuleVerdict, permission_subject, rule_candidate};
 use kingscode_env::shell::resolved_tokio_command;
 use kingscode_protocol::{
-    AgentConfigOption, AgentConfigValue, ApprovalDecision, ApprovalStatus, AttachmentRef,
-    DurableEvent, EphemeralDelta, InteractionMode, PlanEntry, ProviderRetryStatus, ThreadStatus,
-    TurnFailureClass, TurnStatus, UserInputAction, UserInputStatus,
+    AgentConfigOption, AgentConfigValue, AgentSlashCommand, ApprovalDecision, ApprovalStatus,
+    AttachmentRef, DurableEvent, EphemeralDelta, InteractionMode, PlanEntry, ProviderRetryStatus,
+    ThreadStatus, TurnFailureClass, TurnStatus, UserInputAction, UserInputStatus,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -125,6 +125,8 @@ pub enum SessionCommand {
     ReportIdleState {
         reply: oneshot::Sender<SessionIdleState>,
     },
+    /// Speculatively spawns the agent process and runs its handshake without starting a turn.
+    Warm,
 }
 
 /// What a Session Actor reports for idle eviction.
@@ -590,7 +592,8 @@ pub(crate) struct RunningProcess {
     child: Child,
     pgid: i64,
     pub(crate) leader_pid: u32,
-    process_row_id: String,
+    process_row_id: Option<String>,
+    register_task: Option<tokio::task::JoinHandle<String>>,
     pub(crate) stdin_tx: Option<mpsc::Sender<String>>,
     pub(crate) stdout_rx: mpsc::Receiver<Result<String, String>>,
     pub(crate) stderr_tail: Arc<Mutex<String>>,
@@ -608,6 +611,55 @@ pub(crate) struct RunningProcess {
 }
 
 impl RunningProcess {
+    pub(crate) fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    async fn resolve_process_row_id(&mut self) -> String {
+        if let Some(ref id) = self.process_row_id {
+            return id.clone();
+        }
+        let id = match self.register_task.take() {
+            Some(task) => match task.await {
+                Ok(id) => id,
+                Err(_) => String::new(),
+            },
+            None => String::new(),
+        };
+        self.process_row_id = Some(id.clone());
+        id
+    }
+
+    pub(crate) fn bind_thread(&mut self, store: &CoreStore, thread_id: &str) {
+        let tid = thread_id.to_string();
+        let store = store.clone();
+        if let Some(ref id) = self.process_row_id {
+            if !id.is_empty() {
+                let row_id = id.clone();
+                tokio::spawn(async move {
+                    if let Err(err) = store.assign_process_thread(&row_id, &tid).await {
+                        warn!(error = %err, "failed to bind standby process row to thread");
+                    }
+                });
+            }
+            return;
+        }
+        if let Some(task) = self.register_task.take() {
+            self.register_task = Some(tokio::spawn(async move {
+                let row_id = match task.await {
+                    Ok(id) => id,
+                    Err(_) => String::new(),
+                };
+                if !row_id.is_empty()
+                    && let Err(err) = store.assign_process_thread(&row_id, &tid).await
+                {
+                    warn!(error = %err, "failed to bind standby process row to thread");
+                }
+                row_id
+            }));
+        }
+    }
+
     /// Closes stdin, waits for a clean exit, then escalates signals. Returns the exit code.
     pub(crate) async fn terminate(&mut self, store: &CoreStore) -> Option<i32> {
         // Close stdin so clean agents exit on EOF before escalating signals.
@@ -615,7 +667,10 @@ impl RunningProcess {
 
         match tokio::time::timeout(SHUTDOWN_GRACE, self.child.wait()).await {
             Ok(Ok(status)) => {
-                let _ = store.unregister_process(&self.process_row_id).await;
+                let row_id = self.resolve_process_row_id().await;
+                if !row_id.is_empty() {
+                    let _ = store.unregister_process(&row_id).await;
+                }
                 status.code()
             }
             _ => self.force_kill(store).await,
@@ -625,14 +680,8 @@ impl RunningProcess {
     /// Runs the signal escalation ladder right away, without waiting for a clean exit.
     pub(crate) async fn force_kill(&mut self, store: &CoreStore) -> Option<i32> {
         self.stdin_tx = None;
-        escalate_and_reap(
-            &mut self.child,
-            self.pgid,
-            self.leader_pid,
-            store,
-            &self.process_row_id,
-        )
-        .await
+        let row_id = self.resolve_process_row_id().await;
+        escalate_and_reap(&mut self.child, self.pgid, self.leader_pid, store, &row_id).await
     }
 }
 
@@ -882,22 +931,26 @@ pub(crate) async fn spawn_acp_process(
     };
     let pgid = i64::from(leader_pid);
     let leader_start_time = capture_leader_start_time_async(leader_pid).await;
-    let process_row_id = match store
-        .register_process(
-            thread_id,
-            "agent",
-            pgid,
-            i64::from(leader_pid),
-            leader_start_time,
-        )
-        .await
-    {
-        Ok(id) => id,
-        Err(err) => {
-            warn!(error = %err, "failed to register agent process in SQLite");
-            String::new()
+    let register_store = store.clone();
+    let register_thread_id = thread_id.map(str::to_string);
+    let register_task = tokio::spawn(async move {
+        match register_store
+            .register_process(
+                register_thread_id.as_deref(),
+                "agent",
+                pgid,
+                i64::from(leader_pid),
+                leader_start_time,
+            )
+            .await
+        {
+            Ok(id) => id,
+            Err(err) => {
+                warn!(error = %err, "failed to register agent process in SQLite");
+                String::new()
+            }
         }
-    };
+    });
 
     let (stdin_tx, mut stdin_rx) = mpsc::channel::<String>(256);
     if let Some(mut stdin) = child.stdin.take() {
@@ -967,7 +1020,8 @@ pub(crate) async fn spawn_acp_process(
         child,
         pgid,
         leader_pid,
-        process_row_id,
+        process_row_id: None,
+        register_task: Some(register_task),
         stdin_tx: Some(stdin_tx),
         stdout_rx,
         stderr_tail,
@@ -1010,7 +1064,8 @@ pub enum TurnOutcome {
 pub type TurnEndedHook = Arc<dyn Fn(String, String, TurnOutcome) + Send + Sync>;
 
 /// Spawns a non-blocking ACP Session Actor for a thread.
-pub fn spawn_acp_session_actor(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_acp_session_actor(
     config: AcpLaunchConfig,
     store: CoreStore,
     active_turns: Arc<AtomicUsize>,
@@ -1018,6 +1073,7 @@ pub fn spawn_acp_session_actor(
     turn_ended_hook: Option<TurnEndedHook>,
     checkpoint_hook: Option<Arc<dyn TurnCheckpointHook>>,
     mcp_provider: Option<Arc<dyn McpSessionProvider>>,
+    warm_pool: Option<Arc<crate::warm_pool::WarmProcessPool>>,
 ) -> mpsc::Sender<SessionCommand> {
     let (cmd_tx, cmd_rx) = mpsc::channel::<SessionCommand>(64);
     tokio::spawn(async move {
@@ -1030,7 +1086,11 @@ pub fn spawn_acp_session_actor(
             turn_ended_hook,
             checkpoint_hook,
             mcp_provider,
+            warm_pool,
             process: None,
+            warming: false,
+            warm_commands: None,
+            model_unsent: false,
             acp_session_id: None,
             supports_load: false,
             supports_resume: false,
@@ -1084,7 +1144,16 @@ struct AcpActor {
     checkpoint_hook: Option<Arc<dyn TurnCheckpointHook>>,
     /// Gives each session a token for KingsCode's MCP server, when the agent can reach it.
     mcp_provider: Option<Arc<dyn McpSessionProvider>>,
+    warm_pool: Option<Arc<crate::warm_pool::WarmProcessPool>>,
     process: Option<RunningProcess>,
+    /// True while a speculative `SessionCommand::Warm` spawn is active with no turn yet.
+    warming: bool,
+    /// Commands the agent listed while warming. They are logged with the first turn, so a
+    /// warm-up alone leaves no trace in the thread.
+    warm_commands: Option<Vec<AgentSlashCommand>>,
+    /// A warmed session opens on the agent's own default model, so its first prompt has to
+    /// choose `desired_model`.
+    model_unsent: bool,
     acp_session_id: Option<String>,
     supports_load: bool,
     supports_resume: bool,
@@ -1528,6 +1597,15 @@ impl AcpActor {
         self.pending_retry = None;
         self.queued_prompt = None;
         self.pending_pre_checkpoint = None;
+        if self.active_turn.is_none() && self.warming {
+            debug!(
+                thread_id = %self.config.thread_id,
+                error = %message,
+                "ACP warm-up failed"
+            );
+            // `shutdown_process` clears `warming`, once it has used it to keep the exit quiet.
+            return;
+        }
         if let Some(mut turn) = self.active_turn.take() {
             turn.pending_inline_network_error = None;
             self.resolve_active_retry(&mut turn, ProviderRetryStatus::Failed)
@@ -1671,8 +1749,50 @@ impl AcpActor {
         }
     }
 
+    async fn launch_or_claim_process(&mut self, launch_model: Option<&str>) -> Result<(), String> {
+        let spawn_env =
+            env_with_codex_acp_model(&self.config.command, &self.config.env, launch_model);
+        if let Some(pool) = self.warm_pool.clone() {
+            let key =
+                crate::warm_pool::WarmKey::acp(&self.config.command, &self.config.args, &spawn_env);
+            if let Some(mut warm) = pool.take_acp(&key).await {
+                warm.process
+                    .bind_thread(&self.store, &self.config.thread_id);
+                self.process = Some(warm.process);
+                self.supports_load = warm.supports_load;
+                self.supports_resume = warm.supports_resume;
+                self.supports_mcp_http = warm.supports_mcp_http;
+                self.supports_image_prompts = warm.supports_image_prompts;
+                self.open_session().await;
+                return Ok(());
+            }
+        }
+        let proc_state = spawn_acp_process(
+            &self.config.command,
+            &self.config.args,
+            &self.config.cwd,
+            &spawn_env,
+            Some(&self.config.thread_id),
+            &self.store,
+        )
+        .await;
+        match proc_state {
+            Ok(proc_state) => {
+                self.process = Some(proc_state);
+                self.send_request(
+                    "initialize",
+                    initialize_params(),
+                    OutgoingRpcKind::Initialize,
+                )
+                .await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     async fn start_or_send_prompt(&mut self, prompt: QueuedPrompt) {
         self.pending_retry = None;
+        self.warming = false;
         self.increment_active_turns();
         self.active_turn = Some(ActiveTurnState::new(
             prompt.turn_id.clone(),
@@ -1683,7 +1803,18 @@ impl AcpActor {
             prompt.requested_config_values.clone(),
             prompt.interaction_mode,
         ));
+        let turn_id = prompt.turn_id.clone();
         self.queued_prompt = Some(prompt);
+        if let Some(commands) = self.warm_commands.take() {
+            self.append_event(
+                Some(&turn_id),
+                DurableEvent::AvailableCommandsUpdated {
+                    thread_id: self.config.thread_id.clone(),
+                    commands,
+                },
+            )
+            .await;
+        }
 
         if self.process.is_some() {
             self.send_queued_prompt().await;
@@ -1695,38 +1826,11 @@ impl AcpActor {
             .as_ref()
             .and_then(|queued| queued.requested_model.as_deref())
         {
-            Some(model) => Some(model),
-            None => self.desired_model.as_deref(),
+            Some(model) => Some(model.to_string()),
+            None => self.desired_model.clone(),
         };
-        let spawn_env =
-            env_with_codex_acp_model(&self.config.command, &self.config.env, launch_model);
-
-        match spawn_acp_process(
-            &self.config.command,
-            &self.config.args,
-            &self.config.cwd,
-            &spawn_env,
-            Some(&self.config.thread_id),
-            &self.store,
-        )
-        .await
-        {
-            Ok(proc_state) => {
-                self.process = Some(proc_state);
-                if let Err(err) = self
-                    .send_request(
-                        "initialize",
-                        initialize_params(),
-                        OutgoingRpcKind::Initialize,
-                    )
-                    .await
-                {
-                    self.fail_active_turn(err, false).await;
-                }
-            }
-            Err(err) => {
-                self.fail_active_turn(err, false).await;
-            }
+        if let Err(err) = self.launch_or_claim_process(launch_model.as_deref()).await {
+            self.fail_active_turn(err, false).await;
         }
     }
 
@@ -1981,6 +2085,9 @@ impl AcpActor {
             self.queued_prompt = Some(prompt);
             return;
         }
+
+        // Every setting this prompt needed has been applied.
+        self.model_unsent = false;
 
         let mut path_only_attachments = Vec::with_capacity(prompt.attachments.len());
         let mut image_blocks = Vec::new();
@@ -2499,6 +2606,10 @@ impl AcpActor {
 
         if kind == "available_commands_update" {
             let commands = parse_available_commands(update);
+            if self.warming && self.active_turn.is_none() {
+                self.warm_commands = Some(commands);
+                return;
+            }
             let turn_id = self.active_turn.as_ref().map(|t| t.turn_id.as_str());
             self.append_event(
                 turn_id,
@@ -2833,12 +2944,7 @@ impl AcpActor {
             let call_meta = turn.tool_meta.get(&call_id);
             let already_has_images = turn.calls_with_images.contains(&call_id);
             let (event, stored_any) = self
-                .tool_update_event(
-                    &turn.turn_id,
-                    pending,
-                    call_meta,
-                    already_has_images,
-                )
+                .tool_update_event(&turn.turn_id, pending, call_meta, already_has_images)
                 .await;
             if stored_any {
                 turn.calls_with_images.insert(call_id);
@@ -2882,13 +2988,9 @@ impl AcpActor {
             && !matches!(status.as_str(), "failed" | "cancelled" | "error")
             && !already_has_images
             && let Some(path) = read_path
-            && let Some(img_ref) = store_tool_image_file(
-                &self.store,
-                &self.config.thread_id,
-                &path,
-                &self.config.cwd,
-            )
-            .await
+            && let Some(img_ref) =
+                store_tool_image_file(&self.store, &self.config.thread_id, &path, &self.config.cwd)
+                    .await
         {
             stored.refs.push(img_ref);
         }
@@ -3448,7 +3550,9 @@ impl AcpActor {
                 }
                 let model = match model {
                     Some(requested) => Some(requested),
-                    None if self.process.is_none() => self.desired_model.clone(),
+                    None if self.process.is_none() || self.model_unsent => {
+                        self.desired_model.clone()
+                    }
                     None => None,
                 };
                 let pending_settings = model
@@ -3631,6 +3735,22 @@ impl AcpActor {
                 None
             }
             SessionCommand::Shutdown { reply } => Some(reply),
+            SessionCommand::Warm => {
+                if self.process.is_none() && self.active_turn.is_none() {
+                    self.warming = true;
+                    self.model_unsent = true;
+                    let launch_model = self.desired_model.clone();
+                    if let Err(err) = self.launch_or_claim_process(launch_model.as_deref()).await {
+                        debug!(
+                            thread_id = %self.config.thread_id,
+                            error = %err,
+                            "ACP warm-up failed"
+                        );
+                        self.shutdown_process(false).await;
+                    }
+                }
+                None
+            }
             SessionCommand::ReportIdleState { reply } => {
                 let _ = reply.send(SessionIdleState {
                     busy: self.active_turn.is_some()
@@ -3683,11 +3803,16 @@ impl AcpActor {
             if cancel_running && self.active_turn.is_some() {
                 self.interrupt_active_turn("shutdown").await;
             }
+            self.warming = false;
+            self.warm_commands = None;
             self.close_open_tool_calls().await;
             return;
         };
 
         let exit_code = proc_state.terminate(&self.store).await;
+        let emit_exit = !(self.warming && self.active_turn.is_none());
+        self.warming = false;
+        self.warm_commands = None;
 
         self.acp_session_id = None;
         self.outgoing_requests.clear();
@@ -3700,15 +3825,17 @@ impl AcpActor {
         }
         // Any tool calls this process left running can never finish once it exits.
         self.close_open_tool_calls().await;
-        self.append_event(
-            None,
-            DurableEvent::SessionExited {
-                thread_id: self.config.thread_id.clone(),
-                code: exit_code,
-                stderr_tail,
-            },
-        )
-        .await;
+        if emit_exit {
+            self.append_event(
+                None,
+                DurableEvent::SessionExited {
+                    thread_id: self.config.thread_id.clone(),
+                    code: exit_code,
+                    stderr_tail,
+                },
+            )
+            .await;
+        }
     }
 
     async fn run(mut self, mut cmd_rx: mpsc::Receiver<SessionCommand>) {

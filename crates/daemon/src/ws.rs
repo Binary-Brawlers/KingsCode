@@ -58,7 +58,7 @@ use kingscode_protocol::{
 use kingscode_protocol::{AppSettings, OutboundNotificationSettings};
 use kingscode_usage::{UsageDirectories, UsageError};
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc};
@@ -2429,6 +2429,45 @@ async fn dispatch_rpc_inner(
                 Ok(thread) => serialize_result(ThreadCreateResult { thread }),
                 Err(e) => Err(e),
             }
+        }
+        "thread.warm" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct ThreadWarmParams {
+                thread_id: String,
+                model: Option<String>,
+                agent_id: Option<String>,
+            }
+            let parsed: ThreadWarmParams = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
+            let manager = Arc::clone(&state.agent_manager);
+            tokio::spawn(async move {
+                manager
+                    .warm_thread(&parsed.thread_id, parsed.model, parsed.agent_id)
+                    .await;
+            });
+            serialize_result(serde_json::json!({ "ok": true }))
+        }
+        "agent.warm" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct AgentWarmParams {
+                agent_id: String,
+                project_id: Option<String>,
+            }
+            let parsed: AgentWarmParams = match parse_params(params) {
+                Ok(p) => p,
+                Err(e) => return Err(e),
+            };
+            let manager = Arc::clone(&state.agent_manager);
+            tokio::spawn(async move {
+                manager
+                    .warm_agent(&parsed.agent_id, parsed.project_id.as_deref())
+                    .await;
+            });
+            serialize_result(serde_json::json!({ "ok": true }))
         }
         "thread.merge_back" => {
             let parsed: kingscode_protocol::ThreadMergeBackParams = match parse_params(params) {

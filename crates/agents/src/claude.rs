@@ -964,6 +964,7 @@ pub fn spawn_claude_session_actor(
             mcp_provider,
             process: None,
             launched_settings: None,
+            settings_before_queued_model: None,
             current_permission_mode: "default".to_string(),
             initialized: false,
             pending_frames: Vec::new(),
@@ -979,6 +980,7 @@ pub fn spawn_claude_session_actor(
             background_tasks: Vec::new(),
             background_task_calls: HashMap::new(),
             wake_pending: false,
+            warming: false,
         };
         actor.run(cmd_rx).await;
     });
@@ -1005,6 +1007,8 @@ struct ClaudeActor {
     fast_mode: bool,
     /// Model, effort and Fast mode the running process was started with.
     launched_settings: Option<(Option<String>, Option<String>, bool)>,
+    /// What the CLI really runs with while a `set_model` frame is still in `pending_frames`.
+    settings_before_queued_model: Option<(Option<String>, Option<String>, bool)>,
     /// Last permission mode applied to the running CLI subprocess (`"default"` or `"plan"`).
     current_permission_mode: String,
     /// True once the CLI answered `initialize`; user frames wait until then.
@@ -1031,6 +1035,8 @@ struct ClaudeActor {
     /// The CLI may start a turn without an app prompt after a completed turn, for example when
     /// a background task finishes. Its output must open a continuation turn, not be dropped.
     wake_pending: bool,
+    /// True while a speculative `SessionCommand::Warm` spawn is active with no turn yet.
+    warming: bool,
 }
 
 impl ClaudeActor {
@@ -1162,6 +1168,7 @@ impl ClaudeActor {
                 self.current_permission_mode = mode.to_string();
             }
         }
+        self.settings_before_queued_model = None;
     }
 
     async fn send_control_request(&mut self, prefix: &str, request: Value) -> Result<(), String> {
@@ -1232,6 +1239,62 @@ impl ClaudeActor {
 
     // ----- process lifecycle -------------------------------------------------------------
 
+    async fn sync_launch_settings_or_set_model(&mut self) -> Result<(), String> {
+        let desired_effort = launch_effort(
+            self.model.as_deref(),
+            self.effort.as_deref(),
+            &self.config.default_efforts,
+        );
+        let Some((launched_model, launched_effort, launched_fast)) = self.launched_settings.clone()
+        else {
+            return Ok(());
+        };
+        if self.process.is_none() {
+            return Ok(());
+        }
+        if launched_effort != desired_effort || launched_fast != self.fast_mode {
+            self.stop_process(false, false).await;
+            return Ok(());
+        }
+        fn normalize_model(value: Option<&str>) -> Option<&str> {
+            value
+                .map(str::trim)
+                .filter(|model| !model.is_empty() && *model != "default")
+        }
+        let launched_norm = normalize_model(launched_model.as_deref());
+        let desired_norm = normalize_model(self.model.as_deref());
+        if launched_norm != desired_norm {
+            match desired_norm {
+                Some(model_name) => {
+                    self.next_request_seq += 1;
+                    let frame = json!({
+                        "type": "control_request",
+                        "request_id": format!("kingscode_model_{}", self.next_request_seq),
+                        "request": {
+                            "subtype": "set_model",
+                            "model": model_name,
+                        },
+                    });
+                    if !self.can_send_frames() {
+                        self.pending_frames.push(frame);
+                        if self.settings_before_queued_model.is_none() {
+                            self.settings_before_queued_model =
+                                Some((launched_model, launched_effort, launched_fast));
+                        }
+                    } else if let Err(err) = self.send_json(&frame).await {
+                        return Err(err);
+                    }
+                    self.launched_settings =
+                        Some((self.model.clone(), desired_effort, self.fast_mode));
+                }
+                None => {
+                    self.stop_process(false, false).await;
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn spawn_process(&mut self) -> Result<(), String> {
         let resume = self.session_id.clone();
         let fork = self.fork_next_spawn && resume.is_some();
@@ -1240,12 +1303,29 @@ impl ClaudeActor {
             self.effort.as_deref(),
             &self.config.default_efforts,
         );
-        let thinking_set_elsewhere = thinking_configured_outside(
-            &self.config.env,
-            &self.config.cwd,
-            self.config.trust_claude_settings,
-        )
-        .await;
+        // The lease ends with the process (or here, if it never starts). The CLI reads the token
+        // from a private file, so it is never on the command line.
+        let mcp_provider = self.mcp_provider.as_ref();
+        let (thinking_set_elsewhere, mcp_lease) = tokio::join!(
+            thinking_configured_outside(
+                &self.config.env,
+                &self.config.cwd,
+                self.config.trust_claude_settings,
+            ),
+            async {
+                match mcp_provider {
+                    Some(provider) => {
+                        lease_for_claude(
+                            provider,
+                            &self.config.thread_id,
+                            &self.config.provider_agent_id,
+                        )
+                        .await
+                    }
+                    None => None,
+                }
+            }
+        );
         let extra_args = with_fast_mode_settings(self.fast_mode, &self.config.extra_args);
         let mut args = claude_session_args(
             resume.as_deref(),
@@ -1256,32 +1336,21 @@ impl ClaudeActor {
             self.config.trust_claude_settings,
             thinking_set_elsewhere,
         );
-        // The lease ends with the process (or here, if it never starts). The CLI reads the token
-        // from a private file, so it is never on the command line.
-        let mcp_lease = match self.mcp_provider {
-            Some(ref provider) => {
-                lease_for_claude(
-                    provider,
-                    &self.config.thread_id,
-                    &self.config.provider_agent_id,
-                )
-                .await
-            }
-            None => None,
-        };
         if let Some(path) = mcp_lease.as_ref().and_then(|lease| lease.config_path()) {
             push_claude_mcp_args(&mut args, path);
         }
-        let mut process = match spawn_acp_process(
-            &self.config.command,
-            &args,
-            &self.config.cwd,
-            &self.config.env,
-            Some(&self.config.thread_id),
-            &self.store,
-        )
-        .await
-        {
+        let (spawn_res, guards_tool_calls) = tokio::join!(
+            spawn_acp_process(
+                &self.config.command,
+                &args,
+                &self.config.cwd,
+                &self.config.env,
+                Some(&self.config.thread_id),
+                &self.store,
+            ),
+            self.store.guards_tool_calls(&self.config.thread_id)
+        );
+        let mut process = match spawn_res {
             Ok(process) => process,
             Err(err) => return Err(err),
         };
@@ -1291,7 +1360,7 @@ impl ClaudeActor {
         self.initialized = false;
         self.pending_frames.clear();
         self.current_permission_mode = "default".to_string();
-        self.launched_settings = Some((self.model.clone(), self.effort.clone(), self.fast_mode));
+        self.launched_settings = Some((self.model.clone(), effort, self.fast_mode));
         // The CLI asks only with dialog kinds the client declares it can show.
         let mut initialize = serde_json::Map::new();
         initialize.insert("subtype".to_string(), json!("initialize"));
@@ -1303,7 +1372,7 @@ impl ClaudeActor {
         }
         // The user's own Claude settings can allow a command without asking KingsCode. While an
         // action of this chat may already have worked, this hook sends every outside call here.
-        if self.store.guards_tool_calls(&self.config.thread_id).await {
+        if guards_tool_calls {
             initialize.insert(
                 "hooks".to_string(),
                 json!({
@@ -1350,6 +1419,7 @@ impl ClaudeActor {
         // `pending_pre_checkpoint` stays: it belongs to the turn, which a restart for another
         // model carries on. `end_turn` clears it.
         self.launched_settings = None;
+        self.settings_before_queued_model = None;
         self.current_permission_mode = "default".to_string();
         // The CLI's background tasks end with it; a new process reports its own from scratch.
         self.background_task_calls.clear();
@@ -1512,9 +1582,18 @@ impl ClaudeActor {
             }
         };
         let frame = user_frame(&text, &attachments).await;
-        let desired = (self.model.clone(), self.effort.clone(), self.fast_mode);
-        if self.process.is_some() && self.launched_settings.as_ref() != Some(&desired) {
-            self.stop_process(false, false).await;
+        if let Err(err) = self.sync_launch_settings_or_set_model().await {
+            self.stop_process(false, true).await;
+            if is_transient_network_error(&err) && self.schedule_network_retry(err.clone()).await {
+                return;
+            }
+            let auth_required = is_auth_error(&err);
+            self.end_turn(TurnEnd::Failed {
+                message: err,
+                auth_required,
+            })
+            .await;
+            return;
         }
         if self.process.is_none()
             && let Err(err) = self.spawn_process().await
@@ -2004,8 +2083,9 @@ impl ClaudeActor {
             .await;
             return;
         }
-        // A real prompt takes over any wake the CLI was about to start.
+        // A real prompt takes over any wake or warmup the CLI was about to start.
         self.wake_pending = false;
+        self.warming = false;
         if let Some(model) = model {
             self.model = Some(model);
         }
@@ -2031,11 +2111,15 @@ impl ClaudeActor {
         ));
         let frame = user_frame(&text, &attachments).await;
 
-        // Model, effort and Fast mode are launch flags; changing them restarts the CLI on the
-        // same session.
-        let desired = (self.model.clone(), self.effort.clone(), self.fast_mode);
-        if self.process.is_some() && self.launched_settings.as_ref() != Some(&desired) {
-            self.stop_process(false, false).await;
+        // Model-only switches use live `set_model`; effort or Fast mode changes restart the CLI.
+        if let Err(err) = self.sync_launch_settings_or_set_model().await {
+            self.end_turn(TurnEnd::Failed {
+                message: err,
+                auth_required: false,
+            })
+            .await;
+            self.stop_process(false, true).await;
+            return;
         }
         if self.process.is_none()
             && let Err(err) = self.spawn_process().await
@@ -2173,6 +2257,21 @@ impl ClaudeActor {
                 None
             }
             SessionCommand::Shutdown { reply } => Some(reply),
+            SessionCommand::Warm => {
+                if self.process.is_none() && self.active_turn.is_none() {
+                    self.warming = true;
+                    if let Err(err) = self.spawn_process().await {
+                        debug!(
+                            thread_id = %self.config.thread_id,
+                            error = %err,
+                            "Claude warm-up failed"
+                        );
+                        self.warming = false;
+                        self.stop_process(false, true).await;
+                    }
+                }
+                None
+            }
             SessionCommand::ReportIdleState { reply } => {
                 let _ = reply.send(crate::acp::SessionIdleState {
                     busy: self.active_turn.is_some()
@@ -2334,6 +2433,10 @@ impl ClaudeActor {
         turn.is_interrupting = true;
         if was_waiting_checkpoint {
             self.pending_frames.clear();
+            // The CLI never got the queued model change, so the next prompt must send it again.
+            if let Some(settings) = self.settings_before_queued_model.take() {
+                self.launched_settings = Some(settings);
+            }
             self.end_turn(TurnEnd::Interrupted {
                 reason: "cancelled".to_string(),
             })
@@ -3466,6 +3569,11 @@ impl ClaudeActor {
     async fn on_process_exited(&mut self) {
         self.cancel_orphaned_approvals().await;
         self.cancel_orphaned_user_inputs().await;
+        if self.warming && self.active_turn.is_none() {
+            self.warming = false;
+            self.stop_process(false, false).await;
+            return;
+        }
         if self.pending_retry.is_some() {
             self.stop_process(true, false).await;
             return;

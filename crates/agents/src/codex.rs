@@ -82,7 +82,7 @@ const DEFAULT_MODE_QUESTIONS: &str = "features.default_mode_request_user_input=t
 
 /// [`app_server_args`] for a thread's session. The agent's own arguments come last, so an
 /// override of the same key there wins.
-fn session_args(extra_args: &[String]) -> Vec<String> {
+pub(crate) fn session_args(extra_args: &[String]) -> Vec<String> {
     let mut args = vec!["-c".to_string(), DEFAULT_MODE_QUESTIONS.to_string()];
     args.extend(extra_args.iter().cloned());
     app_server_args(&args)
@@ -91,7 +91,7 @@ fn session_args(extra_args: &[String]) -> Vec<String> {
 /// `initialize` params: who is connecting. The driver uses experimental fields
 /// (`collaborationMode`, `runtimeWorkspaceRoots`) and the `request_user_input` questions, which
 /// the app-server rejects or withholds unless the client opts into the experimental API.
-fn initialize_params() -> Value {
+pub(crate) fn initialize_params() -> Value {
     json!({
         "clientInfo": { "name": "kingscode", "title": "KingsCode", "version": env!("CARGO_PKG_VERSION") },
         "capabilities": { "experimentalApi": true },
@@ -609,7 +609,8 @@ pub struct CodexLaunchConfig {
 }
 
 /// Spawns a session actor that drives `codex app-server` for one thread.
-pub fn spawn_codex_session_actor(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_codex_session_actor(
     config: CodexLaunchConfig,
     store: CoreStore,
     active_turns: Arc<AtomicUsize>,
@@ -617,6 +618,7 @@ pub fn spawn_codex_session_actor(
     turn_ended_hook: Option<TurnEndedHook>,
     checkpoint_hook: Option<Arc<dyn TurnCheckpointHook>>,
     mcp_provider: Option<Arc<dyn McpSessionProvider>>,
+    warm_pool: Option<Arc<crate::warm_pool::WarmProcessPool>>,
 ) -> mpsc::Sender<SessionCommand> {
     let (cmd_tx, cmd_rx) = mpsc::channel::<SessionCommand>(64);
     tokio::spawn(async move {
@@ -630,8 +632,10 @@ pub fn spawn_codex_session_actor(
             turn_ended_hook,
             checkpoint_hook,
             mcp_provider,
+            warm_pool,
             process: None,
             thread_ready: false,
+            warming: false,
             next_rpc_id: 0,
             outgoing: HashMap::new(),
             pending_prompt: None,
@@ -829,9 +833,12 @@ struct CodexActor {
     turn_ended_hook: Option<TurnEndedHook>,
     checkpoint_hook: Option<Arc<dyn TurnCheckpointHook>>,
     mcp_provider: Option<Arc<dyn McpSessionProvider>>,
+    warm_pool: Option<Arc<crate::warm_pool::WarmProcessPool>>,
     process: Option<RunningProcess>,
     /// The Codex thread is open on the running process.
     thread_ready: bool,
+    /// True while a speculative `SessionCommand::Warm` spawn is active with no turn yet.
+    warming: bool,
     /// The Codex thread id, persisted as the KingsCode thread's provider session.
     codex_thread_id: Option<String>,
     next_rpc_id: u64,
@@ -1281,6 +1288,7 @@ impl CodexActor {
     ) {
         // A Stop that arrived with no turn running must not cut this one short.
         self.interrupt_deadline = None;
+        self.warming = false;
         if let Some(ref raw_model) = prompt.model {
             self.desired_model = requested_model(Some(raw_model));
         } else if self.process.is_none() {
@@ -1306,12 +1314,34 @@ impl CodexActor {
     /// Fails the turn when the app-server could not be started or its thread opened, and stops
     /// the process: one left without an open thread would leave every later turn waiting.
     async fn fail_handshake(&mut self, message: String) {
+        if self.warming && self.turn.is_none() {
+            debug!(
+                thread_id = %self.config.thread_id,
+                error = %message,
+                "Codex warm-up handshake failed"
+            );
+            // Clears `warming`, once it has used it to keep the exit quiet.
+            self.stop_process(false).await;
+            return;
+        }
         self.fail_turn(message).await;
         self.stop_process(false).await;
     }
 
     async fn spawn_process(&mut self) {
         let args = session_args(&self.config.args);
+        if let Some(pool) = self.warm_pool.clone() {
+            let key =
+                crate::warm_pool::WarmKey::codex(&self.config.command, &args, &self.config.env);
+            if let Some(mut warm) = pool.take_codex(&key).await {
+                warm.process
+                    .bind_thread(&self.store, &self.config.thread_id);
+                self.process = Some(warm.process);
+                self.thread_ready = false;
+                self.open_thread().await;
+                return;
+            }
+        }
         match spawn_acp_process(
             &self.config.command,
             &args,
@@ -1332,7 +1362,18 @@ impl CodexActor {
                     self.fail_handshake(err).await;
                 }
             }
-            Err(err) => self.fail_turn(err).await,
+            Err(err) => {
+                if self.warming && self.turn.is_none() {
+                    debug!(
+                        thread_id = %self.config.thread_id,
+                        error = %err,
+                        "Codex warm-up spawn failed"
+                    );
+                    self.warming = false;
+                } else {
+                    self.fail_turn(err).await;
+                }
+            }
         }
     }
 
@@ -2750,6 +2791,13 @@ impl CodexActor {
                 None
             }
             SessionCommand::Shutdown { reply } => Some(reply),
+            SessionCommand::Warm => {
+                if self.process.is_none() && self.turn.is_none() {
+                    self.warming = true;
+                    self.spawn_process().await;
+                }
+                None
+            }
             SessionCommand::ReportIdleState { reply } => {
                 let _ = reply.send(crate::acp::SessionIdleState {
                     busy: self.turn.is_some()
@@ -2788,25 +2836,30 @@ impl CodexActor {
                 .await;
         }
         let Some(mut process) = self.process.take() else {
+            self.warming = false;
             self.close_open_tool_calls().await;
             return;
         };
         let code = process.terminate(&self.store).await;
         let stderr_tail = process.stderr_tail.lock().clone();
+        let emit_exit = !(self.warming && self.turn.is_none());
+        self.warming = false;
         self.thread_ready = false;
         self.outgoing.clear();
         self.file_changes.clear();
         // Any tool calls this process left running can never finish once it exits.
         self.close_open_tool_calls().await;
-        self.append_event(
-            None,
-            DurableEvent::SessionExited {
-                thread_id: self.config.thread_id.clone(),
-                code,
-                stderr_tail,
-            },
-        )
-        .await;
+        if emit_exit {
+            self.append_event(
+                None,
+                DurableEvent::SessionExited {
+                    thread_id: self.config.thread_id.clone(),
+                    code,
+                    stderr_tail,
+                },
+            )
+            .await;
+        }
     }
 
     async fn on_process_exited(&mut self) {

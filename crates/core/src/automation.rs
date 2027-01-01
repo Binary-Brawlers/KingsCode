@@ -750,6 +750,22 @@ impl CoreStore {
         rows.iter().map(row_to_task).collect()
     }
 
+    pub async fn list_all_bot_scheduled_tasks(
+        &self,
+    ) -> Result<Vec<ScheduledTaskRecord>, CoreError> {
+        let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {TASK_COLUMNS} FROM scheduled_tasks WHERE bot_id IS NOT NULL \
+             ORDER BY created_at_ms DESC"
+        )))
+        .fetch_all(self.db().reader())
+        .await
+        {
+            Ok(rows) => rows,
+            Err(err) => return Err(db_err("list_all_bot_scheduled_tasks", err)),
+        };
+        rows.iter().map(row_to_task).collect()
+    }
+
     pub async fn get_scheduled_task(&self, id: &str) -> Result<ScheduledTaskRecord, CoreError> {
         let row = match sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {TASK_COLUMNS} FROM scheduled_tasks WHERE id = ?"
@@ -1735,6 +1751,22 @@ impl CoreStore {
         {
             Ok(rows) => rows,
             Err(err) => return Err(db_err("list_bot_automations", err)),
+        };
+        rows.iter().map(row_to_automation).collect()
+    }
+
+    pub async fn list_all_bot_automations(&self) -> Result<Vec<AutomationRecord>, CoreError> {
+        let rows = match sqlx::query(
+            "SELECT id, project_id, name, enabled, trigger_kind, trigger_json, \
+             conditions_json, actions_json, max_iterations, consecutive_failures, \
+             disabled_reason, run_count, created_at_ms, updated_at_ms, bot_id FROM automations \
+             WHERE bot_id IS NOT NULL ORDER BY created_at_ms",
+        )
+        .fetch_all(self.db().reader())
+        .await
+        {
+            Ok(rows) => rows,
+            Err(err) => return Err(db_err("list_all_bot_automations", err)),
         };
         rows.iter().map(row_to_automation).collect()
     }

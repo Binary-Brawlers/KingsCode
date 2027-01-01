@@ -4,6 +4,7 @@ pub mod auth_store;
 pub mod automation;
 pub mod blobs;
 pub mod boards;
+pub mod bot_assignments;
 pub mod bots;
 pub mod bus;
 pub mod cloud_app_links;
@@ -37,12 +38,16 @@ pub use automation::{AutomationRecord, ScheduledTaskClaim, ScheduledTaskRecord};
 pub use blobs::{BLOB_SPILL_THRESHOLD_BYTES, BlobRecord, DEFAULT_UNBOUND_BLOB_MAX_AGE_MS};
 pub use boards::{
     BOARD_MAX_PREVIEW_BYTES, BOARD_MAX_SCENE_BYTES, BOARD_MAX_SPEC_BYTES, BOARD_MAX_TITLE_CHARS,
-    BOARD_PREVIEW_BLOB_KIND, BOARD_PREVIEW_MIME_TYPE, BOARD_SCENE_BLOB_KIND,
-    BOARD_SCENE_MIME_TYPE, BoardPreviewBlobInfo, NewBoardRecord, UpdateBoardRecord,
-    default_empty_scene_json,
+    BOARD_PREVIEW_BLOB_KIND, BOARD_PREVIEW_MIME_TYPE, BOARD_SCENE_BLOB_KIND, BOARD_SCENE_MIME_TYPE,
+    BoardPreviewBlobInfo, NewBoardRecord, UpdateBoardRecord, default_empty_scene_json,
+};
+pub use bot_assignments::{
+    ActiveAssignmentRun, BotAssignmentFilter, NewBotAssignment, NewBotAssignmentArtifact,
+    NewBotAssignmentStep,
 };
 pub use bots::{
     BotFailureState, BotItemPatch, BotPatch, NewBot, NewBotItem, NewBotMessage, NewNotification,
+    OPEN_ASSIGNMENT,
 };
 pub use bus::{EventBus, GlobalBroadcastItem, ThreadBroadcastItem};
 pub use cloud_app_links::CloudAppLink;
@@ -57,7 +62,8 @@ pub use retention::{
     DEFAULT_HISTORY_KEEP_LATEST_PER_PARENT, DEFAULT_HISTORY_RETENTION_MS, HistoryPruneReport,
 };
 pub use store::{
-    ApprovalResolution, BotChatShown, CoreStore, ThreadSubscription, TrackedProcess, UserInputResolution,
+    ApprovalResolution, BotChatShown, CoreStore, ThreadSubscription, TrackedProcess,
+    UserInputResolution,
 };
 pub use thread_groups::{
     can_share_group, new_group_for, same_thread_group, same_thread_group_membership,

@@ -13,28 +13,32 @@ use std::time::Duration;
 use base64::Engine;
 use kingscode_core::{AutomationRecord, BotChatShown, BotItemPatch, BotPatch, NewBot};
 use kingscode_protocol::{
-    AutomationAction, AutomationRunNowInput, AutomationUpsertInput, Bot, BotChatsListInput,
-    BotChatsListResult, BotChatsNewInput, BotChatsNewResult, BotCreateInput, BotDeleteInput,
-    BotDeleteResult, BotDiscoverableSkill, BotEventTrigger, BotEventTriggerDeleteInput,
-    BotEventTriggerDeleteResult, BotEventTriggerMutationResult, BotEventTriggerRunNowInput,
-    BotEventTriggerUpsertInput, BotEventTriggersListInput, BotEventTriggersListResult, BotFallback,
-    BotHomeFile, BotItemAnswerInput, BotItemCommentInput, BotItemMutationResult,
-    BotItemSetStatusInput, BotItemShowInput, BotItemShowResult, BotItemStatus, BotItemsListInput,
-    BotItemsListResult, BotKnowledgeAddFileInput, BotKnowledgeAddFolderInput,
-    BotKnowledgeAddLinkInput, BotKnowledgeDeleteInput, BotKnowledgeDeleteResult, BotKnowledgeKind,
-    BotKnowledgeListInput, BotKnowledgeListResult, BotKnowledgeMutationResult,
-    BotKnowledgeReadPreviewInput, BotKnowledgeUpdateInput, BotListResult, BotMessagesListInput,
-    BotMessagesListResult, BotMutationResult, BotReadHomeInput, BotReadHomeResult, BotResultsTo,
-    BotRunNowInput, BotRunNowResult, BotRunsIn, BotRunsForThreadInput, BotRunsForThreadResult, BotRunsListInput, BotRunsListResult, BotSchedule,
-    BotScheduleDeleteInput, BotScheduleDeleteResult, BotScheduleMutationResult,
-    BotScheduleRunNowInput, BotScheduleUpsertInput, BotSchedulesListInput, BotSchedulesListResult,
-    BotSetPausedInput, BotSkill, BotSkillCatalogInput, BotSkillCatalogResult,
-    BotSkillCompanionFile, BotSkillDeleteInput, BotSkillDeleteResult, BotSkillImportPreview,
-    BotSkillImportToBotInput, BotSkillImportToBotResult, BotSkillPreviewImportInput,
-    BotSkillWriteInput, BotSkillWriteResult, BotSkillsListInput, BotSkillsListResult,
-    BotTemplatesResult, BotUpdateInput, BotWriteHomeInput, BotWriteHomeResult, InteractionMode,
-    RpcError, RuntimeMode, ScheduledTaskUpsertInput, TaskModelSelection, TaskThreadMode, Thread,
-    ThreadCreateParams, WorkspaceMode,
+    AutomationAction, AutomationRunNowInput, AutomationUpsertInput, Bot,
+    BotAssignmentArtifactMutationResult, BotAssignmentAttachArtifactInput, BotAssignmentGetInput,
+    BotAssignmentMutationResult, BotAssignmentReadArtifactInput, BotAssignmentsListInput,
+    BotAssignmentsListResult, BotChatsListInput, BotChatsListResult, BotChatsNewInput,
+    BotChatsNewResult, BotCreateInput, BotDeleteInput, BotDeleteResult, BotDiscoverableSkill,
+    BotEventTrigger, BotEventTriggerDeleteInput, BotEventTriggerDeleteResult,
+    BotEventTriggerMutationResult, BotEventTriggerRunNowInput, BotEventTriggerUpsertInput,
+    BotEventTriggersListInput, BotEventTriggersListResult, BotFallback, BotHomeFile,
+    BotItemAnswerInput, BotItemCommentInput, BotItemMutationResult, BotItemSetStatusInput,
+    BotItemShowInput, BotItemShowResult, BotItemStatus, BotItemsListInput, BotItemsListResult,
+    BotKnowledgeAddFileInput, BotKnowledgeAddFolderInput, BotKnowledgeAddLinkInput,
+    BotKnowledgeDeleteInput, BotKnowledgeDeleteResult, BotKnowledgeKind, BotKnowledgeListInput,
+    BotKnowledgeListResult, BotKnowledgeMutationResult, BotKnowledgeReadPreviewInput,
+    BotKnowledgeUpdateInput, BotListResult, BotMessagesListInput, BotMessagesListResult,
+    BotMutationResult, BotReadHomeInput, BotReadHomeResult, BotResultsTo, BotRunNowInput,
+    BotRunNowResult, BotRunsForThreadInput, BotRunsForThreadResult, BotRunsIn, BotRunsListInput,
+    BotRunsListResult, BotSchedule, BotScheduleDeleteInput, BotScheduleDeleteResult,
+    BotScheduleMutationResult, BotScheduleRunNowInput, BotScheduleUpsertInput,
+    BotSchedulesListInput, BotSchedulesListResult, BotSetPausedInput, BotSkill,
+    BotSkillCatalogInput, BotSkillCatalogResult, BotSkillCompanionFile, BotSkillDeleteInput,
+    BotSkillDeleteResult, BotSkillImportPreview, BotSkillImportToBotInput,
+    BotSkillImportToBotResult, BotSkillPreviewImportInput, BotSkillWriteInput, BotSkillWriteResult,
+    BotSkillsListInput, BotSkillsListResult, BotSummariesListInput, BotSummariesListResult,
+    BotSummarySnapshot, BotTemplatesResult, BotUpdateInput, BotWriteHomeInput, BotWriteHomeResult,
+    InteractionMode, RpcError, RuntimeMode, ScheduledTaskUpsertInput, TaskModelSelection,
+    TaskThreadMode, Thread, ThreadCreateParams, WorkspaceMode,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -63,6 +67,198 @@ const MAX_ITEM_BODY_CHARS: usize = 4_000;
 /// The prompt for `bots.runNow` when the caller does not write one.
 const DEFAULT_RUN_NOW_PROMPT: &str = "This is a manual run. Do what your SOUL.md says you do when \
                                        you wake up, then report briefly.";
+
+const TOPIC_BOT_SUMMARIES: &str = "bot_summaries";
+const TOPIC_BOT_ASSIGNMENTS: &str = "bot_assignments";
+
+macro_rules! rpc_value {
+    ($expr:expr) => {
+        match $expr {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        }
+    };
+}
+
+async fn summaries(
+    state: &Arc<DaemonState>,
+    input: BotSummariesListInput,
+) -> Result<Value, RpcError> {
+    let bots = rpc_value!(bots_snapshot(state).await).bots;
+    let mut summaries: Vec<_> = bots
+        .into_iter()
+        .map(|b| BotSummarySnapshot {
+            bot_id: b.id,
+            runs: vec![],
+            items: vec![],
+            schedules: vec![],
+            triggers: vec![],
+        })
+        .collect();
+    let mut by_id: std::collections::HashMap<_, _> = summaries
+        .iter_mut()
+        .map(|s| (s.bot_id.clone(), s))
+        .collect();
+    for run in rpc_value!(
+        state
+            .store
+            .list_recent_bot_runs_all(match input.runs_limit {
+                Some(v) => v,
+                None => 5,
+            })
+            .await
+            .map_err(map_core_error)
+    ) {
+        if let Some(s) = by_id.get_mut(&run.bot_id) {
+            s.runs.push(run)
+        }
+    }
+    for item in rpc_value!(
+        state
+            .store
+            .list_open_bot_items_all()
+            .await
+            .map_err(map_core_error)
+    ) {
+        if let Some(s) = by_id.get_mut(&item.bot_id) {
+            s.items.push(item)
+        }
+    }
+    for task in rpc_value!(
+        state
+            .store
+            .list_all_bot_scheduled_tasks()
+            .await
+            .map_err(map_core_error)
+    ) {
+        if let Some(s) = task.bot_id.as_ref().and_then(|id| by_id.get_mut(id)) {
+            s.schedules.push(schedule_from_record(task))
+        }
+    }
+    for record in rpc_value!(
+        state
+            .store
+            .list_all_bot_automations()
+            .await
+            .map_err(map_core_error)
+    ) {
+        if let Some(s) = record.bot_id.as_ref().and_then(|id| by_id.get_mut(id))
+            && let Some(trigger) = event_trigger_from_record(record)
+        {
+            s.triggers.push(trigger)
+        }
+    }
+    serialize(BotSummariesListResult { summaries })
+}
+
+async fn assignments(
+    state: &Arc<DaemonState>,
+    input: BotAssignmentsListInput,
+) -> Result<Value, RpcError> {
+    let filter = kingscode_core::BotAssignmentFilter {
+        project_id: input.project_id,
+        source_thread_id: input.source_thread_id,
+        source_scope_key: input.source_scope_key,
+        include_closed: input.include_closed == Some(true),
+    };
+    let assignments = rpc_value!(
+        state
+            .store
+            .list_bot_assignments(
+                filter,
+                match input.limit {
+                    Some(v) => v,
+                    None => 50,
+                }
+            )
+            .await
+            .map_err(map_core_error)
+    );
+    serialize(BotAssignmentsListResult { assignments })
+}
+
+async fn assignment_rpc(
+    state: &Arc<DaemonState>,
+    method: &str,
+    params: Value,
+) -> Result<Value, RpcError> {
+    use crate::bot_assignments as engine;
+    let assignment = match method {
+        "bots.assignments.get" => {
+            let input: BotAssignmentGetInput = rpc_value!(parse(params));
+            rpc_value!(
+                state
+                    .store
+                    .get_bot_assignment(&input.id)
+                    .await
+                    .map_err(map_core_error)
+            )
+        }
+        "bots.assignments.create" => rpc_value!(
+            engine::create_and_start_assignment(state, rpc_value!(parse(params)))
+                .await
+                .map_err(invalid_params)
+        ),
+        "bots.assignments.steer" => rpc_value!(
+            engine::steer_assignment(state, rpc_value!(parse(params)))
+                .await
+                .map_err(invalid_params)
+        ),
+        "bots.assignments.retryStep" => rpc_value!(
+            engine::retry_assignment_step(state, rpc_value!(parse(params)))
+                .await
+                .map_err(invalid_params)
+        ),
+        "bots.assignments.cancel" => rpc_value!(
+            engine::cancel_assignment(state, rpc_value!(parse(params)))
+                .await
+                .map_err(invalid_params)
+        ),
+        "bots.assignments.readArtifact" => {
+            let input: BotAssignmentReadArtifactInput = rpc_value!(parse(params));
+            return serialize(rpc_value!(
+                engine::read_artifact_preview(state, &input.assignment_id, &input.artifact_id)
+                    .await
+            ));
+        }
+        "bots.assignments.attachArtifact" => {
+            let input: BotAssignmentAttachArtifactInput = rpc_value!(parse(params));
+            let a = rpc_value!(
+                state
+                    .store
+                    .get_bot_assignment(&input.assignment_id)
+                    .await
+                    .map_err(map_core_error)
+            );
+            let file = rpc_value!(
+                engine::prepare_artifact(
+                    state,
+                    &a.id,
+                    input.step_id.as_deref(),
+                    a.project_id.as_deref(),
+                    None,
+                    None,
+                    input.artifact
+                )
+                .await
+                .map_err(invalid_params)
+            );
+            let artifact = rpc_value!(
+                state
+                    .store
+                    .attach_bot_assignment_artifact(file)
+                    .await
+                    .map_err(map_core_error)
+            );
+            state
+                .automation_hub
+                .publish(HubEvent::BotAssignmentsChanged);
+            return serialize(BotAssignmentArtifactMutationResult { artifact });
+        }
+        _ => return Err(invalid_params("Unknown assignment method")),
+    };
+    serialize(BotAssignmentMutationResult { assignment })
+}
 
 fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, RpcError> {
     serde_json::from_value(params).map_err(|err| RpcError {
@@ -106,7 +302,7 @@ fn validate_fallback(fallback: BotFallback) -> Result<BotFallback, RpcError> {
     Ok(fallback)
 }
 
-fn invalid_params(message: impl Into<String>) -> RpcError {
+pub(crate) fn invalid_params(message: impl Into<String>) -> RpcError {
     RpcError {
         code: "invalid_params".to_string(),
         message: message.into(),
@@ -227,14 +423,44 @@ pub(crate) async fn open_bot_chat(
     }
 }
 
+pub(crate) async fn run_place(
+    state: &Arc<DaemonState>,
+    source_thread_id: Option<&str>,
+    project_id: Option<&str>,
+    project_context: Option<&(String, String)>,
+) -> Option<crate::bot_runner::RunPlace> {
+    let source = match source_thread_id {
+        Some(id) => state.store.get_thread(id).await.ok(),
+        None => None,
+    };
+    let beside = match &source {
+        Some(thread) => crate::bot_runner::RunPlace::beside(state, thread).await,
+        None => None,
+    };
+    match (project_id, project_context) {
+        (Some(project_id), Some((_, root_path))) => Some(match beside {
+            Some(place) if place.project_id == project_id => place,
+            beside => crate::bot_runner::RunPlace {
+                project_id: project_id.to_string(),
+                // Scratch is no project of its own, so a knight works from its home there.
+                folder: (!crate::scratch::is_scratch_root(state.store.data_dir(), root_path))
+                    .then(|| root_path.clone()),
+                asked_from: beside.and_then(|place| place.asked_from),
+            },
+        }),
+        // A chat outside any project, such as a Scratch one, still shows the work asked for in it.
+        _ => beside,
+    }
+}
+
 /// Whether the owner lets `bot` work in a project. No chosen projects means all of them.
 pub(crate) fn works_in(bot: &Bot, project_id: &str) -> bool {
     bot.project_ids.is_empty() || bot.project_ids.iter().any(|id| id == project_id)
 }
 
 /// Whether the owner lets `bot` work in a run's place. Scratch is no project of its own.
-async fn works_at(
-    state: &Arc<DaemonState>,
+pub(crate) async fn works_at(
+    state: &DaemonState,
     bot: &Bot,
     place: &crate::bot_runner::RunPlace,
 ) -> bool {
@@ -540,6 +766,7 @@ async fn update_bot(state: &Arc<DaemonState>, params: Value) -> Result<Value, Rp
         },
         None => None,
     };
+    let limits_changed = input.limits.is_some();
     let patch = BotPatch {
         name: input.name,
         purpose: input.purpose,
@@ -562,6 +789,9 @@ async fn update_bot(state: &Arc<DaemonState>, params: Value) -> Result<Value, Rp
         Ok(bot) => bot,
         Err(err) => return Err(map_core_error(err)),
     };
+    if limits_changed {
+        crate::bot_runner::drain_bot_queue(state, &bot.id).await;
+    }
     state.automation_hub.publish(HubEvent::BotsChanged);
     serialize(BotMutationResult { bot })
 }
@@ -580,6 +810,9 @@ async fn set_paused(state: &Arc<DaemonState>, params: Value) -> Result<Value, Rp
         Ok(bot) => bot,
         Err(err) => return Err(map_core_error(err)),
     };
+    if !bot.paused {
+        crate::bot_runner::drain_bot_queue(state, &bot.id).await;
+    }
     state.automation_hub.publish(HubEvent::BotsChanged);
     serialize(BotMutationResult { bot })
 }
@@ -594,6 +827,12 @@ async fn delete_bot(state: &Arc<DaemonState>, params: Value) -> Result<Value, Rp
         Ok(bot) => bot,
         Err(err) => return Err(err),
     };
+    // Asked first, so a refusal leaves the knight's chats alone.
+    match state.store.bot_has_open_assignment(&bot.id).await {
+        Ok(false) => {}
+        Ok(true) => return Err(invalid_params(kingscode_core::OPEN_ASSIGNMENT)),
+        Err(err) => return Err(map_core_error(err)),
+    }
     let threads = match state.store.list_bot_threads(&bot.id).await {
         Ok(threads) => threads,
         Err(err) => return Err(map_core_error(err)),
@@ -787,7 +1026,7 @@ fn is_public_ipv4(v4: Ipv4Addr) -> bool {
 
 /// Checks that a URL uses http/https and does not name a local address. A name can still resolve
 /// to one, so a fetch also checks what it resolves to ([`resolve_public_addrs`]).
-fn validate_public_http_url(raw: &str) -> Result<url::Url, String> {
+pub(crate) fn validate_public_http_url(raw: &str) -> Result<url::Url, String> {
     let parsed = match url::Url::parse(raw.trim()) {
         Ok(url) => url,
         Err(err) => return Err(format!("invalid URL: {err}")),
@@ -2115,6 +2354,9 @@ async fn answer_item(state: &Arc<DaemonState>, params: Value) -> Result<Value, R
         item.number, item.title, ask, answer
     );
     let request = crate::bot_runner::BotRunRequest {
+        target_thread_id: None,
+        assignment_id: None,
+        assignment_step_id: None,
         bot_id: item.bot_id.clone(),
         prompt,
         runs_in: BotRunsIn::HomeChat,
@@ -2135,7 +2377,37 @@ async fn answer_item(state: &Arc<DaemonState>, params: Value) -> Result<Value, R
         asked: None,
         model_override: None,
     };
-    if let Err(message) = crate::bot_runner::start_bot_run(state, request).await {
+    if let Ok(0) = state.store.count_bot_items_needing_you(&item.bot_id).await
+        && let Ok(assignments) = state.store.list_open_bot_assignments().await
+    {
+        for step in assignments.iter().flat_map(|a| &a.steps).filter(|s| {
+            s.bot_id == item.bot_id
+                && s.status == kingscode_protocol::BotAssignmentStepStatus::NeedsYou
+        }) {
+            if let Some(run) = &step.run_id {
+                let _ = state
+                    .store
+                    .set_bot_assignment_step_needs_you_by_run(run, false)
+                    .await;
+            }
+        }
+        state
+            .automation_hub
+            .publish(HubEvent::BotAssignmentsChanged);
+    }
+    if let Err(message) = crate::bot_runner::admit_with_options(
+        state,
+        crate::bot_runner::Checkpoint {
+            request,
+            project: None,
+            remaining: vec![],
+            reports: String::new(),
+        },
+        None,
+        true,
+    )
+    .await
+    {
         // The answer is saved either way; a paused bot or a reached limit only stops the wake-up.
         tracing::warn!(error = %message, item_id = %item.id, "could not wake a bot for an answered item");
     }
@@ -2215,7 +2487,16 @@ async fn answer_choice(
         .settle_uncertain_action(&action, to, Some(answer))
         .await
     {
-        Ok(Some(0)) => resume_knight(state, &action.run_id).await,
+        Ok(Some(0)) => {
+            let _ = state
+                .store
+                .set_bot_assignment_step_needs_you_by_run(&action.run_id, false)
+                .await;
+            state
+                .automation_hub
+                .publish(HubEvent::BotAssignmentsChanged);
+            resume_knight(state, &action.run_id).await
+        }
         // Another action of the same run still waits for its own answer.
         Ok(Some(_)) => {}
         Ok(None) => return Err(invalid_params("This question was already answered.")),
@@ -2543,15 +2824,34 @@ fn continue_order(
     use kingscode_protocol::{BotMessageKind, BotRunStatus};
     let state = Arc::clone(state);
     tokio::spawn(async move {
+        let mut events = state.automation_hub.subscribe();
         let mut pending = steps.into_iter();
         while let Some(mut step) = pending.next() {
+            if let Ok(current) = state.store.get_bot_run(&previous.id).await {
+                previous = current;
+            }
             loop {
                 match previous.status {
                     BotRunStatus::Done | BotRunStatus::Quiet => break,
                     BotRunStatus::Failed | BotRunStatus::Cancelled => return,
                     BotRunStatus::Queued | BotRunStatus::Running => {}
                 }
-                tokio::time::sleep(Duration::from_millis(750)).await;
+                let _ = tokio::time::timeout(Duration::from_secs(30), async {
+                    while let Ok(event) = events.recv().await {
+                        if let HubEvent::BotRunFinished {
+                            run_id,
+                            bot_id,
+                            status,
+                        } = event
+                            && run_id == previous.id
+                            && bot_id == previous.bot_id
+                            && !matches!(status, BotRunStatus::Running | BotRunStatus::Queued)
+                        {
+                            break;
+                        }
+                    }
+                })
+                .await;
                 previous = match state.store.get_bot_run(&previous.id).await {
                     Ok(run) => run,
                     Err(err) => {
@@ -2613,6 +2913,16 @@ fn continue_order(
                 ),
             };
             let message = kingscode_core::NewBotMessage {
+                assignment_id: None,
+                step_id: None,
+                delivery_state: Some(match &result {
+                    Ok(run) if run.status == BotRunStatus::Queued => {
+                        kingscode_protocol::BotDeliveryState::QueuedBusy
+                    }
+                    Ok(_) => kingscode_protocol::BotDeliveryState::Delivered,
+                    Err(_) => kingscode_protocol::BotDeliveryState::Failed,
+                }),
+                artifact_ids: Vec::new(),
                 from_bot_id: previous.bot_id.clone(),
                 to_bot_id: target,
                 kind,
@@ -2684,28 +2994,13 @@ async fn start_manual(
         },
         None => None,
     };
-    let source = match input.source_thread_id.as_deref() {
-        Some(id) => state.store.get_thread(id).await.ok(),
-        None => None,
-    };
-    let beside = match &source {
-        Some(thread) => crate::bot_runner::RunPlace::beside(state, thread).await,
-        None => None,
-    };
-    let place = match (input.project_id.as_ref(), &project_context) {
-        (Some(project_id), Some((_, root_path))) => Some(match beside {
-            Some(place) if &place.project_id == project_id => place,
-            beside => crate::bot_runner::RunPlace {
-                project_id: project_id.clone(),
-                // Scratch is no project of its own, so a knight works from its home there.
-                folder: (!crate::scratch::is_scratch_root(state.store.data_dir(), root_path))
-                    .then(|| root_path.clone()),
-                asked_from: beside.and_then(|place| place.asked_from),
-            },
-        }),
-        // A chat outside any project, such as a Scratch one, still shows the work asked for in it.
-        _ => beside,
-    };
+    let place = run_place(
+        state,
+        input.source_thread_id.as_deref(),
+        input.project_id.as_deref(),
+        project_context.as_ref(),
+    )
+    .await;
     // The thread it was asked from may name a project the request did not.
     if let Some(place) = &place
         && !works_at(state, &bot, place).await
@@ -2726,6 +3021,9 @@ async fn start_manual(
         None => None,
     };
     let request = crate::bot_runner::BotRunRequest {
+        target_thread_id: None,
+        assignment_id: None,
+        assignment_step_id: None,
         bot_id: input.id,
         prompt,
         runs_in: match input.runs_in {
@@ -2979,6 +3277,57 @@ pub(crate) async fn dispatch(
     subs: &crate::ws::ConnectionSubscriptions,
 ) -> Result<Value, RpcError> {
     match method {
+        "bots.summaries.list" | "bots.summaries.subscribe" => {
+            let input: BotSummariesListInput = rpc_value!(parse(params));
+            let rx = state.automation_hub.subscribe();
+            let initial = rpc_value!(summaries(state, input.clone()).await);
+            if method.ends_with(".subscribe") {
+                crate::automation_rpc::spawn_topic_forwarder(
+                    state,
+                    reply_tx,
+                    subs,
+                    req_seq,
+                    rx,
+                    TOPIC_BOT_SUMMARIES,
+                    |e| matches!(e, HubEvent::BotsChanged | HubEvent::BotRunFinished { .. }),
+                    move |state| {
+                        let input = input.clone();
+                        async move { summaries(&state, input).await.ok() }
+                    },
+                );
+            }
+            Ok(initial)
+        }
+        "bots.assignments.list" | "bots.assignments.subscribe" => {
+            let input: BotAssignmentsListInput = rpc_value!(parse(params));
+            let rx = state.automation_hub.subscribe();
+            let initial = rpc_value!(assignments(state, input.clone()).await);
+            if method.ends_with(".subscribe") {
+                crate::automation_rpc::spawn_topic_forwarder(
+                    state,
+                    reply_tx,
+                    subs,
+                    req_seq,
+                    rx,
+                    TOPIC_BOT_ASSIGNMENTS,
+                    |e| {
+                        matches!(
+                            e,
+                            HubEvent::BotAssignmentsChanged | HubEvent::BotRunFinished { .. }
+                        )
+                    },
+                    move |state| {
+                        let input = input.clone();
+                        async move { assignments(&state, input).await.ok() }
+                    },
+                );
+            }
+            Ok(initial)
+        }
+        method if method.starts_with("bots.assignments.") => {
+            // Keep the nested assignment and admission futures off the RPC dispatcher stack.
+            Box::pin(assignment_rpc(state, method, params)).await
+        }
         "bots.subscribe" => {
             let snapshot = match bots_snapshot(state).await {
                 Ok(snapshot) => snapshot,
@@ -3105,7 +3454,12 @@ pub(crate) async fn recover_knights(state: &Arc<DaemonState>, threads: &mut Vec<
         if let Some(thread) = run.thread_id.as_ref() {
             threads.retain(|t| t != thread);
         }
+
         let Ok(saved) = serde_json::from_str::<crate::bot_runner::Checkpoint>(&raw) else {
+            if run.status == BotRunStatus::Queued {
+                // Only the queue owner may fail a queued request.
+                continue;
+            }
             let _ = state
                 .store
                 .finish_bot_run(
@@ -3117,11 +3471,20 @@ pub(crate) async fn recover_knights(state: &Arc<DaemonState>, threads: &mut Vec<
                 .await;
             continue;
         };
-        if matches!(run.status, BotRunStatus::Running | BotRunStatus::Queued) {
+        // A run that ended during this loop may have let the queue start this one already.
+        if run.status == BotRunStatus::Running && !state.driven_bot_runs.lock().contains(&id) {
             resume_knight(state, &id).await;
         }
-        continue_order(state, run, saved.remaining, saved.reports);
+        if !saved.remaining.is_empty() {
+            continue_order(state, run, saved.remaining, saved.reports);
+        }
     }
+    if let Ok(ids) = state.store.list_bots_with_queued_runs().await {
+        for id in ids {
+            crate::bot_runner::drain_bot_queue(state, &id).await;
+        }
+    }
+    crate::bot_assignments::recover_assignments(state).await;
 }
 
 /// Carries on with a run from its checkpoint, unless what it was allowed to do has changed since.
@@ -3146,23 +3509,7 @@ async fn resume_knight(state: &Arc<DaemonState>, run_id: &str) {
     let Ok(bot) = get_bot(state, &run.bot_id).await else {
         return;
     };
-    let project_ok = if let Some(project) = saved.project.as_deref() {
-        works_in(&bot, project)
-            && state.store.get_project(project).await.is_ok_and(|p| {
-                saved
-                    .request
-                    .project_context
-                    .as_ref()
-                    .is_some_and(|(_, path)| path == &p.root_path)
-            })
-    } else {
-        true
-    };
-    let place_ok = match &saved.request.place {
-        Some(place) => works_at(state, &bot, place).await,
-        None => true,
-    };
-    if bot.paused || !project_ok || !place_ok || saved.request.bot_id != bot.id {
+    if bot.paused || !crate::bot_runner::authorized(state, &bot, &saved).await {
         // The knight may not work now, but the owner still learns what may already have happened.
         if crate::bot_runner::ask_about_uncertain_actions(state, &bot, &run).await {
             return;

@@ -2192,3 +2192,68 @@ async fn claude_interrupt_cancels_pending_network_retry_immediately() {
 
     fx.manager.shutdown_all().await;
 }
+
+#[tokio::test]
+async fn claude_model_only_switch_uses_live_set_model_and_warm_thread_reuses_process() {
+    let fx = setup(None).await;
+    let mut sub = ok_or_panic(
+        fx.store.subscribe_thread(&fx.thread_id, 0).await,
+        "subscribe",
+    );
+
+    // Pre-warming spawns Claude without creating a turn or timeline events.
+    fx.manager
+        .warm_thread(&fx.thread_id, Some("opus".to_string()), None)
+        .await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let replay_before = ok_or_panic(fx.store.subscribe_thread(&fx.thread_id, 0).await, "replay");
+    assert!(
+        replay_before.initial.events.is_empty(),
+        "warm_thread must not emit timeline events: {:?}",
+        replay_before.initial.events
+    );
+    let warmed_pid = {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let procs = ok_or_panic(fx.store.list_processes().await, "list_processes");
+            if let Some(proc) = procs.iter().find(|p| p.thread_id.as_deref() == Some(&fx.thread_id)) {
+                break proc.leader_pid;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                panic!("warmed Claude process was not registered");
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    };
+
+    // First real turn claims the warmed process (same PID).
+    let first_report = fx
+        .report_args(&mut sub.live_rx, Some("opus"), Vec::new())
+        .await;
+    assert_eq!(first_report.get("pid"), Some(&json!(warmed_pid)));
+    assert_eq!(first_report.get("model"), Some(&json!("opus")));
+
+    // Model-only switch sends control_request `set_model` on the SAME CLI process (same PID).
+    let second_report = fx
+        .report_args(&mut sub.live_rx, Some("sonnet"), Vec::new())
+        .await;
+    assert_eq!(second_report.get("pid"), Some(&json!(warmed_pid)));
+    assert_eq!(second_report.get("model"), Some(&json!("sonnet")));
+
+    // Changing effort requires a launch flag, so it respawns cleanly.
+    let third_report = fx
+        .report_args(
+            &mut sub.live_rx,
+            Some("sonnet"),
+            vec![AgentConfigValue {
+                config_id: "effort".to_string(),
+                value: "high".to_string(),
+            }],
+        )
+        .await;
+    assert_eq!(third_report.get("model"), Some(&json!("sonnet")));
+    assert_eq!(third_report.get("effort"), Some(&json!("high")));
+    assert_ne!(third_report.get("pid"), Some(&json!(warmed_pid)));
+
+    fx.manager.shutdown_all().await;
+}

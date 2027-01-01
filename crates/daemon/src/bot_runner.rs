@@ -37,6 +37,12 @@ pub(crate) struct Checkpoint {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct BotRunRequest {
+    #[serde(default)]
+    pub target_thread_id: Option<String>,
+    #[serde(default)]
+    pub assignment_id: Option<String>,
+    #[serde(default)]
+    pub assignment_step_id: Option<String>,
     pub bot_id: String,
     pub prompt: String,
     pub runs_in: BotRunsIn,
@@ -104,10 +110,9 @@ impl RunPlace {
                 dunce::simplified(std::path::Path::new(folder))
                     == dunce::simplified(std::path::Path::new(path))
             }
-            (None, Some(path)) => crate::bot_home::is_in_bots_root(
-                state.store.data_dir(),
-                std::path::Path::new(path),
-            ),
+            (None, Some(path)) => {
+                crate::bot_home::is_in_bots_root(state.store.data_dir(), std::path::Path::new(path))
+            }
             (_, None) => false,
         };
         same_folder && thread.project_id == self.project_id
@@ -127,7 +132,7 @@ pub(crate) async fn start_bot_run(
     state: &Arc<DaemonState>,
     request: BotRunRequest,
 ) -> Result<BotRun, String> {
-    admit(
+    admit_with_options(
         state,
         Checkpoint {
             request,
@@ -136,6 +141,7 @@ pub(crate) async fn start_bot_run(
             reports: String::new(),
         },
         None,
+        false,
     )
     .await
 }
@@ -145,6 +151,20 @@ pub(crate) async fn admit(
     saved: Checkpoint,
     predecessor: Option<&str>,
 ) -> Result<BotRun, String> {
+    admit_with_options(state, saved, predecessor, true).await
+}
+
+const MAX_QUEUED_RUNS_PER_BOT: i64 = 16;
+pub(crate) async fn admit_with_options(
+    state: &Arc<DaemonState>,
+    saved: Checkpoint,
+    predecessor: Option<&str>,
+    queue_if_busy: bool,
+) -> Result<BotRun, String> {
+    let _guard = state
+        .request_locks
+        .lock(&format!("bot-admit:{}", saved.request.bot_id))
+        .await;
     if state
         .shutting_down
         .load(std::sync::atomic::Ordering::SeqCst)
@@ -164,13 +184,30 @@ pub(crate) async fn admit(
     if bot.paused {
         return Err(format!("{} is paused.", bot.name));
     }
+    let mut status = BotRunStatus::Running;
+    let mut slot_free = false;
     if bot.limits.max_concurrent_runs > 0 {
         let running = match state.store.count_running_bot_runs(&bot.id).await {
             Ok(running) => running,
             Err(err) => return Err(err.to_string()),
         };
-        if running >= bot.limits.max_concurrent_runs {
-            return Err(format!("{} is already running {running} runs.", bot.name));
+        if !queue_if_busy {
+            if running >= bot.limits.max_concurrent_runs {
+                return Err(format!("{} is already running {running} runs.", bot.name));
+            }
+        } else {
+            let waiting = match state.store.count_queued_bot_runs(&bot.id).await {
+                Ok(waiting) => waiting,
+                Err(err) => return Err(err.to_string()),
+            };
+            // A free slot belongs to the work that already waits for one.
+            if running + waiting >= bot.limits.max_concurrent_runs {
+                if waiting >= MAX_QUEUED_RUNS_PER_BOT {
+                    return Err(format!("{}'s queue is full.", bot.name));
+                }
+                status = BotRunStatus::Queued;
+                slot_free = running < bot.limits.max_concurrent_runs;
+            }
         }
     }
     if bot.limits.max_runs_per_hour > 0 {
@@ -195,7 +232,7 @@ pub(crate) async fn admit(
     });
     let run = match state
         .store
-        .begin_checkpointed_run(
+        .begin_checkpointed_run_full(
             &bot.id,
             request.automation_id.as_deref(),
             subject,
@@ -204,6 +241,9 @@ pub(crate) async fn admit(
             Some(&checkpoint),
             predecessor,
             request.asked.as_deref(),
+            status,
+            request.assignment_id.as_deref(),
+            request.assignment_step_id.as_deref(),
         )
         .await
     {
@@ -212,7 +252,7 @@ pub(crate) async fn admit(
     };
     // Project work opens its chat first, so whoever asked can show it right away.
     let run = if request.place.is_some() {
-        let opened = match open_run_chat(state, &bot, &request, &run).await {
+        let opened = match Box::pin(open_run_chat(state, &bot, &request, &run)).await {
             Ok(_) => match state.store.get_bot_run(&run.id).await {
                 Ok(run) => Ok(run),
                 Err(err) => Err(err.to_string()),
@@ -236,14 +276,136 @@ pub(crate) async fn admit(
     } else {
         run
     };
+    if run.assignment_id.is_some()
+        && let Some(thread_id) = run.thread_id.as_deref()
+    {
+        // Return the host thread before admitting siblings or navigating away from a draft.
+        if let Err(err) = state
+            .store
+            .set_bot_assignment_step_thread_by_run(&run.id, thread_id)
+            .await
+        {
+            tracing::warn!(error = %err, run_id = %run.id, "could not link assignment thread");
+        }
+    }
     state.automation_hub.publish(HubEvent::BotsChanged);
 
-    let task_state = Arc::clone(state);
-    let task_run = run.clone();
-    tokio::spawn(async move {
-        drive_run(task_state, bot, request, task_run).await;
-    });
+    if run.assignment_id.is_some() {
+        state
+            .automation_hub
+            .publish(HubEvent::BotAssignmentsChanged);
+    }
+    if status == BotRunStatus::Running {
+        spawn_run(state, bot, request, run.clone());
+    } else if slot_free {
+        spawn_drain(state, bot.id);
+    }
     Ok(run)
+}
+
+/// Starts waiting runs once the caller's admission lock is free.
+fn spawn_drain(state: &Arc<DaemonState>, bot_id: String) {
+    let state = Arc::clone(state);
+    tokio::spawn(async move { drain_bot_queue(&state, &bot_id).await });
+}
+
+fn spawn_run(state: &Arc<DaemonState>, bot: Bot, request: BotRunRequest, run: BotRun) {
+    tokio::spawn(drive_run(Arc::clone(state), bot, request, run));
+}
+
+pub(crate) fn publish_finished(state: &DaemonState, run: &BotRun, status: BotRunStatus) {
+    state.automation_hub.publish(HubEvent::BotRunFinished {
+        run_id: run.id.clone(),
+        bot_id: run.bot_id.clone(),
+        status,
+    });
+    state.automation_hub.publish(HubEvent::BotsChanged);
+}
+
+pub(crate) async fn authorized(state: &DaemonState, bot: &Bot, saved: &Checkpoint) -> bool {
+    if let Some(place) = &saved.request.place
+        && !crate::bot_rpc::works_at(state, bot, place).await
+    {
+        return false;
+    }
+    if saved.request.bot_id != bot.id {
+        return false;
+    }
+    match (&saved.project, &saved.request.project_context) {
+        (Some(id), Some((_, root))) => {
+            crate::bot_rpc::works_in(bot, id)
+                && state
+                    .store
+                    .get_project(id)
+                    .await
+                    .is_ok_and(|p| p.root_path == *root)
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+pub(crate) async fn drain_bot_queue(state: &Arc<DaemonState>, bot_id: &str) {
+    loop {
+        let guard = state
+            .request_locks
+            .lock(&format!("bot-admit:{bot_id}"))
+            .await;
+        if state
+            .shutting_down
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        let Ok(bot) = crate::bot_rpc::get_bot(state, bot_id).await else {
+            return;
+        };
+        if bot.paused {
+            return;
+        }
+        let (run, raw) = match state
+            .store
+            .claim_next_queued_bot_run(bot_id, bot.limits.max_concurrent_runs)
+            .await
+        {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return,
+            Err(e) => {
+                tracing::warn!("Queue claim failed: {e}");
+                return;
+            }
+        };
+        drop(guard);
+        if let Ok(saved) = serde_json::from_str::<Checkpoint>(&raw)
+            && authorized(state, &bot, &saved).await
+            && saved.request.assignment_id == run.assignment_id
+            && saved.request.assignment_step_id == run.assignment_step_id
+        {
+            if run.assignment_id.is_some() {
+                state
+                    .automation_hub
+                    .publish(HubEvent::BotAssignmentsChanged);
+            }
+            spawn_run(state, bot, saved.request, run);
+            state.automation_hub.publish(HubEvent::BotsChanged);
+        } else {
+            let reason = "Unreadable checkpoint or project access changed";
+            let _ = state
+                .store
+                .finish_bot_run(&run.id, BotRunStatus::Failed, None, Some(reason))
+                .await;
+            publish_finished(state, &run, BotRunStatus::Failed);
+            crate::bot_assignments::on_run_finished(
+                state,
+                &run,
+                BotRunStatus::Failed,
+                None,
+                Some(reason),
+            )
+            .await;
+        }
+        state.automation_hub.publish(HubEvent::BotMessagesChanged);
+    }
 }
 
 /// When the run began; a time that cannot be read counts as later than everything.
@@ -254,6 +416,122 @@ fn run_start_ms(run: &BotRun) -> i64 {
     }
 }
 
+/// Marks a run as driven for as long as this lives.
+struct Driving {
+    state: Arc<DaemonState>,
+    run_id: String,
+}
+
+impl Driving {
+    /// `None` while another task drives the run. One that is just handing over, such as a run
+    /// whose owner answered at once, gets a moment to end.
+    async fn start(state: &Arc<DaemonState>, run_id: &str) -> Option<Self> {
+        for _ in 0..20 {
+            if state.driven_bot_runs.lock().insert(run_id.to_string()) {
+                return Some(Self {
+                    state: Arc::clone(state),
+                    run_id: run_id.to_string(),
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        None
+    }
+}
+
+impl Drop for Driving {
+    fn drop(&mut self) {
+        self.state.driven_bot_runs.lock().remove(&self.run_id);
+    }
+}
+
+/// Whether the assignment a run belongs to was cancelled.
+async fn assignment_cancelled(state: &DaemonState, run: &BotRun) -> bool {
+    match run.assignment_id.as_deref() {
+        Some(id) => state
+            .store
+            .get_bot_assignment(id)
+            .await
+            .is_ok_and(|a| a.status == kingscode_protocol::BotAssignmentStatus::Cancelled),
+        None => false,
+    }
+}
+
+/// Waits for a usage limit to reset. False when the run's assignment is cancelled meanwhile.
+async fn wait_for_reset(state: &DaemonState, run: &BotRun, wait: Duration) -> bool {
+    let mut events = state.automation_hub.subscribe();
+    let reset = tokio::time::sleep(wait);
+    tokio::pin!(reset);
+    let mut listening = true;
+    loop {
+        if assignment_cancelled(state, run).await {
+            return false;
+        }
+        tokio::select! {
+            () = &mut reset => return !assignment_cancelled(state, run).await,
+            event = events.recv(), if listening => {
+                if matches!(event, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                    listening = false;
+                }
+            }
+        }
+    }
+}
+
+/// The turn after `turn_id` that a steered message of this chat started, if one did.
+async fn steered_turn(state: &DaemonState, thread_id: &str, turn_id: &str) -> Option<String> {
+    loop {
+        let next = match state.steered_bot_turns.lock().get_mut(thread_id) {
+            Some(steered) if !steered.is_empty() => Some(steered.remove(0)),
+            _ => None,
+        };
+        let Some(outcome) = next else { return None };
+        let Ok(Ok(result)) = tokio::time::timeout(STEERED_TURN_START, outcome).await else {
+            continue;
+        };
+        match (result.turn, result.queued) {
+            // A turn that took the message while running has no successor.
+            (Some(turn), _) if turn.id != turn_id => return Some(turn.id),
+            (None, Some(queued)) => {
+                let started = turn_from_queue(state, thread_id, turn_id, &queued.id);
+                if let Ok(Some(next)) = tokio::time::timeout(STEERED_TURN_START, started).await {
+                    return Some(next);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Waits for a queued message to start the turn after `turn_id`. `None` when it was withdrawn.
+async fn turn_from_queue(
+    state: &DaemonState,
+    thread_id: &str,
+    turn_id: &str,
+    message_id: &str,
+) -> Option<String> {
+    loop {
+        // Read first: a message leaves the queue only once its turn exists.
+        let waiting = state
+            .store
+            .get_queued_message(thread_id, Some(message_id))
+            .await;
+        if let Ok(thread) = state.store.get_thread(thread_id).await
+            && let Some(latest) = thread.latest_turn_id
+            && latest != turn_id
+        {
+            return Some(latest);
+        }
+        if matches!(waiting, Ok(None)) {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// How long an interrupted turn may take to make way for the message that interrupted it.
+const STEERED_TURN_START: Duration = Duration::from_secs(30);
+
 /// Does the run's work and records its outcome.
 pub(crate) async fn drive_run(
     state: Arc<DaemonState>,
@@ -261,10 +539,45 @@ pub(crate) async fn drive_run(
     mut request: BotRunRequest,
     run: BotRun,
 ) {
+    let Some(_driving) = Driving::start(&state, &run.id).await else {
+        return;
+    };
+    // Another driver may have finished the run since this one was asked to start.
+    if let Ok(current) = state.store.get_bot_run(&run.id).await
+        && current.status != BotRunStatus::Running
+    {
+        return;
+    }
+    if assignment_cancelled(&state, &run).await {
+        let _ = state
+            .store
+            .finish_bot_run(&run.id, BotRunStatus::Cancelled, None, None)
+            .await;
+        publish_finished(&state, &run, BotRunStatus::Cancelled);
+        drain_bot_queue(&state, &bot.id).await;
+        return;
+    }
     let mut thread_id: Option<String> = None;
-    let outcome = match open_run_chat(&state, &bot, &request, &run).await {
+    let outcome = match Box::pin(open_run_chat(&state, &bot, &request, &run)).await {
         Ok(mut thread) => {
             thread_id = Some(thread.id.clone());
+            if run.assignment_id.is_some() {
+                let _ = state
+                    .store
+                    .set_bot_assignment_step_thread_by_run(&run.id, &thread.id)
+                    .await;
+                state
+                    .automation_hub
+                    .publish(HubEvent::BotAssignmentsChanged);
+                if state
+                    .store
+                    .get_bot_run(&run.id)
+                    .await
+                    .is_ok_and(|r| r.status == BotRunStatus::Cancelled)
+                {
+                    return;
+                }
+            }
             // A reused home chat may still show the previous assignment if
             // shutdown happened between linking the chat and starting the turn.
             let resumed_turn = run.thread_id.is_some()
@@ -337,6 +650,11 @@ pub(crate) async fn drive_run(
     {
         return; // The agent process stopped during shutdown. Keep the checkpoint.
     }
+    // An interrupt can resolve the turn before cancel_assignment finishes
+    // updating its run. Cancellation owns the terminal status in either order.
+    if assignment_cancelled(&state, &run).await {
+        return;
+    }
     let failed = matches!(outcome, RunOutcome::Failed(_));
     let (status, summary, error) = match &outcome {
         RunOutcome::Replied(text) if is_quiet_reply(text) => (BotRunStatus::Quiet, None, None),
@@ -404,10 +722,7 @@ pub(crate) async fn drive_run(
 
     if let RunOutcome::Replied(text) = &outcome
         && status == BotRunStatus::Done
-        && let Err(err) = state
-            .store
-            .set_bot_run_report(&run.id, text.trim())
-            .await
+        && let Err(err) = state.store.set_bot_run_report(&run.id, text.trim()).await
     {
         tracing::warn!(error = %err, run_id = %run.id, "could not keep a bot run's report");
     }
@@ -438,6 +753,7 @@ pub(crate) async fn drive_run(
         .await
     {
         tracing::warn!(error = %err, run_id = %run.id, "could not finish a bot run");
+        return;
     }
     match state.store.record_bot_run_result(&bot.id, failed).await {
         Ok(failure) if failure.paused_now => {
@@ -466,7 +782,16 @@ pub(crate) async fn drive_run(
         }
     }
 
-    state.automation_hub.publish(HubEvent::BotsChanged);
+    publish_finished(&state, &run, status);
+    Box::pin(crate::bot_assignments::on_run_finished(
+        &state,
+        &run,
+        status,
+        summary.as_deref(),
+        error.as_deref(),
+    ))
+    .await;
+    drain_bot_queue(&state, &bot.id).await;
 }
 
 /// What is left to do about a resumed run's interrupted outside actions.
@@ -672,6 +997,20 @@ async fn ask_owner(
     bot: &Bot,
     action: &UncertainAction,
 ) -> Result<(), String> {
+    if state
+        .store
+        .get_bot_run(&action.run_id)
+        .await
+        .is_ok_and(|r| r.assignment_id.is_some())
+    {
+        let _ = state
+            .store
+            .set_bot_assignment_step_needs_you_by_run(&action.run_id, true)
+            .await;
+        state
+            .automation_hub
+            .publish(HubEvent::BotAssignmentsChanged);
+    }
     if let Some(item_id) = action.item_id.as_deref()
         && let Ok(item) = state.store.get_bot_item(item_id).await
         && item.status == BotItemStatus::NeedsYou
@@ -756,10 +1095,40 @@ async fn open_run_chat(
             _ => Err("Knight chat no longer available".into()),
         };
     }
+    let target = if let Some(id) = request.target_thread_id.as_deref()
+        && let Ok(thread) = state.store.get_thread(id).await
+        && !thread.archived
+        && match &request.place {
+            Some(place) => {
+                place.holds(state, &thread)
+                    && thread.asked_from_thread_id() == place.asked_from.as_deref()
+            }
+            None => thread.is_on_bot_page(),
+        }
+        && thread.bot_id.as_deref() == Some(bot.id.as_str())
+        && !matches!(
+            thread.status,
+            ThreadStatus::Running | ThreadStatus::WaitingApproval
+        )
+        // A waiting run of this knight may hold the chat already.
+        && matches!(
+            state.store.is_bot_chat_reserved(&thread.id, &run.id).await,
+            Ok(false)
+        )
+        && !state.agent_manager.is_thread_session_busy(&thread.id).await
+    {
+        Some(thread)
+    } else {
+        None
+    };
     if let Some(place) = &request.place {
-        let thread = match open_project_chat(state, bot, place, run).await {
-            Ok(thread) => thread,
-            Err(message) => return Err(message),
+        let thread = if let Some(thread) = target {
+            thread
+        } else {
+            match open_project_chat(state, bot, place, run).await {
+                Ok(thread) => thread,
+                Err(message) => return Err(message),
+            }
         };
         if let Err(err) = state.store.set_bot_run_thread(&run.id, &thread.id).await {
             return Err(err.to_string());
@@ -771,8 +1140,8 @@ async fn open_run_chat(
     }
     let home = usable_home_thread(state, bot).await;
     let bot_had_home = home.is_some();
-    let thread = match (request.runs_in, home) {
-        (BotRunsIn::HomeChat, Some(thread)) => thread,
+    let thread = match (target, request.runs_in, home) {
+        (Some(thread), _, _) | (_, BotRunsIn::HomeChat, Some(thread)) => thread,
         _ => {
             let title = run_title(run);
             match crate::bot_rpc::open_bot_chat(state, bot, Some(title), None).await {
@@ -809,7 +1178,12 @@ async fn open_project_chat(
             .await
         {
             Ok(Some(id)) => match state.store.get_thread(&id).await {
-                Ok(thread) if place.holds(state, &thread) => return Ok(thread),
+                Ok(thread)
+                    if place.holds(state, &thread)
+                        && !state.agent_manager.is_thread_session_busy(&thread.id).await =>
+                {
+                    return Ok(thread);
+                }
                 Ok(_) => {}
                 Err(err) => return Err(err.to_string()),
             },
@@ -1013,6 +1387,9 @@ async fn run_turn(
         let mut earliest_reset: Option<i64> = None;
         let mut last_failure: Option<String> = None;
         for candidate in &chain {
+            if assignment_cancelled(state, run).await {
+                return RunOutcome::Failed("The assignment was cancelled.".to_string());
+            }
             if let Some(reset_at_ms) = known_limit(state, candidate, crate::now_ms()) {
                 earliest_reset = Some(earliest(earliest_reset, reset_at_ms));
                 continue;
@@ -1092,7 +1469,9 @@ async fn run_turn(
             Ok(wait_ms) => Duration::from_millis(wait_ms),
             Err(_) => Duration::ZERO,
         };
-        tokio::time::sleep(wait).await;
+        if !wait_for_reset(state, run, wait).await {
+            return RunOutcome::Failed("The assignment was cancelled.".to_string());
+        }
         waited = true;
         prompt = crate::usage_limit_resume::USAGE_LIMIT_CONTINUATION_PROMPT.to_string();
     }
@@ -1108,7 +1487,8 @@ async fn attempt_turn(
     collab_depth: i64,
 ) -> Attempt {
     // Subscribe before the turn starts, so its end cannot be missed.
-    let ends = crate::turn_wait::subscribe(&state.store);
+    let mut ends = crate::turn_wait::subscribe(&state.store);
+    state.steered_bot_turns.lock().remove(thread_id);
     // Mark the thread first: the turn's id is only known once the send returns, and a turn that
     // ends before then must still not trigger automations.
     state.automation_hub.begin_starting(thread_id);
@@ -1126,7 +1506,7 @@ async fn attempt_turn(
             Some(candidate.agent_id.clone()),
         )
         .await;
-    let turn_id = match sent {
+    let mut turn_id = match sent {
         Ok(turn) => {
             state.automation_hub.note_caused_turn(&turn.id);
             note_turn_depth(state, thread_id, &turn.id, collab_depth);
@@ -1144,7 +1524,23 @@ async fn attempt_turn(
         Ok(seconds) => Duration::from_secs(seconds),
         Err(_) => Duration::from_secs(21_600),
     };
-    let end = crate::turn_wait::wait_for_turn_end(&state.store, ends, &turn_id, timeout).await;
+    let end = loop {
+        let end = crate::turn_wait::wait_for_turn_end(&state.store, ends, &turn_id, timeout).await;
+        if !matches!(
+            end,
+            crate::turn_wait::TurnEnd::Failed | crate::turn_wait::TurnEnd::TimedOut
+        ) {
+            ends = crate::turn_wait::subscribe(&state.store);
+            if let Some(next) = steered_turn(state, thread_id, &turn_id).await {
+                state.automation_hub.note_caused_turn(&next);
+                note_turn_depth(state, thread_id, &next, collab_depth);
+                turn_id = next;
+                continue;
+            }
+        }
+        break end;
+    };
+    state.steered_bot_turns.lock().remove(thread_id);
     if end == crate::turn_wait::TurnEnd::Failed
         && let Some(reset_at_ms) = usage_limit_of(state, thread_id, &turn_id).await
     {
@@ -1226,14 +1622,14 @@ pub(crate) async fn rearm_preamble(state: &Arc<DaemonState>, bot: &Bot, thread_i
         Ok(thread) => thread.worktree_path,
         Err(_) => None,
     };
-    let preamble = match crate::bot_rpc::bot_preamble_text(state, bot, home, folder.as_deref()).await
-    {
-        Ok(preamble) => preamble,
-        Err(err) => {
-            tracing::warn!(error = %err, bot_id = %bot.id, "could not read a bot's preamble");
-            return;
-        }
-    };
+    let preamble =
+        match crate::bot_rpc::bot_preamble_text(state, bot, home, folder.as_deref()).await {
+            Ok(preamble) => preamble,
+            Err(err) => {
+                tracing::warn!(error = %err, bot_id = %bot.id, "could not read a bot's preamble");
+                return;
+            }
+        };
     if let Err(err) = state
         .store
         .set_thread_pending_preamble(thread_id, Some(&preamble))

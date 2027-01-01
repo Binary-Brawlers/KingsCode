@@ -468,6 +468,9 @@ async fn start_bot_task(
 ) -> (Option<String>, bool, Option<String>) {
     let record = &claim.task;
     let request = crate::bot_runner::BotRunRequest {
+        target_thread_id: None,
+        assignment_id: None,
+        assignment_step_id: None,
         bot_id: bot_id.to_string(),
         prompt: record.prompt.clone(),
         runs_in: record.bot_runs_in,

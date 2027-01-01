@@ -45,6 +45,7 @@ import {
   ChatCenteredIcon,
   WarningOctagonIcon,
   PresentationIcon,
+  ShieldIcon,
   StarIcon,
   WarningIcon,
   type Icon as PhosphorIcon,
@@ -95,7 +96,10 @@ import React, {
 } from "react";
 import { parseAssistantCitationHref } from "@kingscode/shared/assistantCitations";
 import { parseComposerContextHref } from "@kingscode/shared/composerContextReferences";
+import { useNavigate } from "@tanstack/react-router";
+import { parseKnightLinkHref, type ParsedKnightLink } from "@kingscode/shared/knightLinks";
 import { parseThreadLinkHref } from "@kingscode/shared/threadLinks";
+import { usePrimaryEnvironmentId } from "../state/environments";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
 import { artifactTemplateFromHastProperties } from "@kingscode/shared/codexArtifactTemplates";
@@ -441,10 +445,48 @@ function markdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;
+  if (parseKnightLinkHref(href)) return href;
   if (isWindowsDrivePathHref(href)) return href;
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
   return safeUrl(href);
+}
+
+function MarkdownKnightLink({
+  link,
+  label,
+  environmentId,
+}: {
+  link: ParsedKnightLink;
+  label: string;
+  environmentId: EnvironmentId | null;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  // The Knights page only shows this machine's Knights.
+  if (environmentId !== null && environmentId !== primaryEnvironmentId) {
+    return <span title={gt("This Knight is on another machine")}>{label}</span>;
+  }
+  return (
+    <button
+      type="button"
+      className="inline-flex items-baseline gap-1 text-primary underline underline-offset-2 hover:no-underline"
+      onClick={() =>
+        void navigate({
+          to: "/bots",
+          search: {
+            bot: link.botId,
+            ...(link.tab ? { tab: link.tab } : {}),
+            ...(link.section ? { section: link.section } : {}),
+          },
+        })
+      }
+    >
+      <ShieldIcon aria-hidden="true" className="size-3.5 self-center" />
+      {label}
+    </button>
+  );
 }
 
 const NO_MARKDOWN_EDITORS: ReadonlyArray<EditorId> = [];
@@ -1268,6 +1310,17 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const trailing = after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
     if (citation) {
       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
+    }
+    const knightLink = href ? parseKnightLinkHref(href) : null;
+    if (knightLink) {
+      const written = hastPlainTextDeep(node).trim();
+      return (
+        <MarkdownKnightLink
+          environmentId={environmentId}
+          link={knightLink}
+          label={written && written !== href ? written : gt("Open Knight")}
+        />
+      );
     }
     const threadLink = href ? parseThreadLinkHref(href) : null;
     if (threadLink) {

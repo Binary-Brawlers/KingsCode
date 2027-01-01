@@ -4,7 +4,7 @@ import type { BotRunStatus } from "./BotRunStatus";
 /**
  * One wake-up of a bot: a turn in one of its chats started by a trigger.
  */
-export type BotRun = { id: string, botId: string, 
+export type BotRun = { id: string, assignmentId?: string, assignmentStepId?: string, botId: string, 
 /**
  * The automation that triggered the run, if one did.
  */

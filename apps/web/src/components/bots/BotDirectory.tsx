@@ -66,9 +66,16 @@ import type { CompanionBot } from "./companion";
 import { CompanionPublisher } from "./CompanionPublisher";
 import { useBotReplies } from "./useBotReplies";
 import { useBotSummaries } from "./useBotSummary";
-import type { BotMessage } from "@kingscode/protocol";
+import type { BotAssignment, BotMessage } from "@kingscode/protocol";
 import * as Schema from "effect/Schema";
-import { answerBotItem, runBotNow, type BotsState, useBotMessages, useBots } from "./useBots";
+import {
+  answerBotItem,
+  runBotNow,
+  type BotsState,
+  useBotAssignments,
+  useBotMessages,
+  useBots,
+} from "./useBots";
 import {
   activePeerLinks,
   clampStagePosition,
@@ -88,6 +95,7 @@ import { type KnightLive, useKnightLive } from "../knights/useKnightLive";
 import { randomUUID, newMessageId } from "../../lib/utils";
 import { PetThreadContext, updatePetThreads, type PetThreadTarget } from "./PetThreadContext";
 
+const EMPTY_PINS: readonly string[] = [];
 const PinnedIdsSchema = Schema.Array(Schema.String);
 const PositionsSchema = Schema.Record(
   Schema.String,
@@ -97,6 +105,7 @@ const PositionsSchema = Schema.Record(
 interface BotDirectoryValue extends BotsState {
   readonly environmentId: EnvironmentId | null;
   readonly summaries: ReadonlyMap<string, BotSummary>;
+  readonly botAssignments: ReadonlyArray<BotAssignment>;
   readonly botMessages: ReadonlyArray<BotMessage>;
   readonly nowMs: number;
   readonly voice?: ReturnType<typeof useBotVoice>;
@@ -128,6 +137,7 @@ const emptyDirectory: BotDirectoryValue = {
   offline: false,
   environmentId: null,
   summaries: new Map(),
+  botAssignments: [],
   botMessages: [],
   nowMs: 0,
   loaded: false,
@@ -149,7 +159,10 @@ export function useBotPetControls() {
 }
 
 // Either input invalidates the clock sample. A run can finish between minute ticks.
-function resolveBotDirectoryNowMs(_minuteTick: string, _summaries: ReadonlyMap<string, BotSummary>) {
+function resolveBotDirectoryNowMs(
+  _minuteTick: string,
+  _summaries: ReadonlyMap<string, BotSummary>,
+) {
   return Date.now();
 }
 
@@ -159,15 +172,19 @@ function LiveBotDirectory({
   directory,
   children,
 }: {
-  directory: Omit<BotDirectoryValue, "summaries" | "botMessages" | "nowMs" | "voice">;
+  directory: Omit<
+    BotDirectoryValue,
+    "botAssignments" | "summaries" | "botMessages" | "nowMs" | "voice"
+  >;
   children: ReactNode;
 }) {
+  const botAssignments = useBotAssignments(30);
   const botMessages = useBotMessages(40);
   const summaries = useBotSummaries(directory.bots);
   const voice = useBotVoice();
   const nowMs = resolveBotDirectoryNowMs(useNowMinute(), summaries);
   return (
-    <BotDirectory value={{ ...directory, summaries, botMessages, voice, nowMs }}>
+    <BotDirectory value={{ ...directory, botAssignments, summaries, botMessages, voice, nowMs }}>
       {voice.settings.size > 0 && <ReplyListener speak={voice.speak} />}
       {children}
     </BotDirectory>
@@ -232,7 +249,7 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   );
   const [storedPins, setPinnedBotIds] = useLocalStorage(
     "kingscode:bots:pinnedStage",
-    [],
+    EMPTY_PINS,
     PinnedIdsSchema,
   );
   const [stagePositions, setStagePositions] = useLocalStorage(

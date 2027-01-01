@@ -130,6 +130,11 @@ export function KnightEditor({
     setShownSection(section);
     if (rowOfSection !== null) setOpen(rowOfSection);
   }
+  useEffect(() => {
+    if (section === "profile") {
+      document.getElementById("bot-setup-profile")?.scrollIntoView({ block: "nearest" });
+    }
+  }, [bot.id, section]);
   const toggle = (row: KnightRowId) => setOpen(open === row ? null : row);
 
   const [edits, setEdits] = useState<Edits>(() =>
@@ -320,7 +325,10 @@ export function KnightEditor({
                 open={open === "look"}
                 onToggle={() => toggle("look")}
               >
-                <label className="mb-3 flex items-center justify-between gap-3 text-sm">
+                <label
+                  id="bot-setup-profile"
+                  className="mb-3 flex items-center justify-between gap-3 text-sm"
+                >
                   {gt("Movement on this device")}
                   <select
                     className="rounded-md border bg-background p-1"
