@@ -827,6 +827,12 @@ async fn delete_bot(state: &Arc<DaemonState>, params: Value) -> Result<Value, Rp
         Ok(bot) => bot,
         Err(err) => return Err(err),
     };
+    // Asked first, so a refusal leaves the knight's chats alone.
+    match state.store.bot_has_open_assignment(&bot.id).await {
+        Ok(false) => {}
+        Ok(true) => return Err(invalid_params(kingscode_core::OPEN_ASSIGNMENT)),
+        Err(err) => return Err(map_core_error(err)),
+    }
     let threads = match state.store.list_bot_threads(&bot.id).await {
         Ok(threads) => threads,
         Err(err) => return Err(map_core_error(err)),
@@ -3465,7 +3471,8 @@ pub(crate) async fn recover_knights(state: &Arc<DaemonState>, threads: &mut Vec<
                 .await;
             continue;
         };
-        if run.status == BotRunStatus::Running {
+        // A run that ended during this loop may have let the queue start this one already.
+        if run.status == BotRunStatus::Running && !state.driven_bot_runs.lock().contains(&id) {
             resume_knight(state, &id).await;
         }
         if !saved.remaining.is_empty() {

@@ -71,13 +71,14 @@ pub(crate) async fn ensure_assignment_workspace(
     Ok(attempt!(fs::canonicalize(path).await))
 }
 
+/// The approved folder a file is in, and the file's own resolved path.
 async fn checked_path(
     state: &DaemonState,
     assignment_id: Option<&str>,
     project: Option<&str>,
     bot: Option<&Bot>,
     raw: &str,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, PathBuf), String> {
     let mut roots = Vec::new();
     if let Some(id) = project {
         if bot.is_some_and(|b| !bot_rpc::works_in(b, id)) {
@@ -103,18 +104,18 @@ async fn checked_path(
     let raw = Path::new(raw);
     if raw.is_absolute() {
         let path = attempt!(fs::canonicalize(raw).await);
-        if roots.iter().any(|r| path.starts_with(r))
+        if let Some(root) = roots.into_iter().find(|r| path.starts_with(r))
             && attempt!(fs::metadata(&path).await).is_file()
         {
-            return Ok(path);
+            return Ok((root, path));
         }
     } else {
         for root in roots {
             if let Ok(path) = fs::canonicalize(root.join(raw)).await
-                && path.starts_with(root)
+                && path.starts_with(&root)
                 && fs::metadata(&path).await.is_ok_and(|m| m.is_file())
             {
-                return Ok(path);
+                return Ok((root, path));
             }
         }
     }
@@ -124,9 +125,9 @@ async fn checked_path(
     )
 }
 
-async fn read(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+async fn read(root: &Path, path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    let file = attempt!(fs::File::open(path).await);
+    let file = attempt!(crate::confined_file::open(root, path).await);
     attempt!(file.take(limit + 1).read_to_end(&mut bytes).await);
     Ok(bytes)
 }
@@ -177,7 +178,7 @@ pub(crate) async fn prepare_artifact(
             let Some(raw) = input.path else {
                 return Err("File path required".into());
             };
-            let path = attempt!(
+            let (root, path) = attempt!(
                 checked_path(
                     state,
                     (!assignment_id.is_empty()).then_some(assignment_id),
@@ -187,7 +188,7 @@ pub(crate) async fn prepare_artifact(
                 )
                 .await
             );
-            let bytes = attempt!(read(&path, MAX_FILE).await);
+            let bytes = attempt!(read(&root, &path, MAX_FILE).await);
             if bytes.len() as u64 > MAX_FILE {
                 return Err("Artifact exceeds 25 MiB".into());
             }
@@ -258,7 +259,7 @@ async fn preview(
         )),
         None => None,
     };
-    let path = attempt!(
+    let (root, path) = attempt!(
         checked_path(
             state,
             Some(id),
@@ -268,19 +269,34 @@ async fn preview(
         )
         .await
     );
+    if matches!(
+        a.mime_type.as_deref(),
+        Some("application/pdf" | "application/zip")
+    ) {
+        return Ok(result);
+    }
+    let mut bytes = attempt!(read(&root, &path, MAX_FILE).await);
+    // Only the path is kept, so the file may be a later draft than the version that was attached.
+    if a.sha256
+        .as_ref()
+        .is_some_and(|recorded| *recorded != format!("{:x}", Sha256::digest(&bytes)))
+    {
+        return Err(format!(
+            "This file has changed since version {} was attached",
+            a.version
+        ));
+    }
+    let size = bytes.len() as u64;
     match a.mime_type.as_deref() {
         Some("image/png" | "image/jpeg" | "image/gif" | "image/webp") => {
-            let bytes = attempt!(read(&path, MAX_IMAGE).await);
-            if bytes.len() as u64 > MAX_IMAGE {
+            if size > MAX_IMAGE {
                 result.truncated = true
             } else {
                 result.data_base64 = Some(base64::engine::general_purpose::STANDARD.encode(bytes))
             }
         }
-        Some("application/pdf" | "application/zip") => {}
         _ => {
-            let mut bytes = attempt!(read(&path, MAX_TEXT).await);
-            result.truncated = bytes.len() as u64 > MAX_TEXT;
+            result.truncated = size > MAX_TEXT;
             bytes.truncate(MAX_TEXT as usize);
             result.text_preview = Some(String::from_utf8_lossy(&bytes).into_owned());
         }

@@ -184,8 +184,21 @@ pub(crate) async fn start_step(
                 .await
         );
         changed(state);
+        advance_later(state, id);
     }
     result
+}
+
+/// No run exists to move an assignment on when a step could not start. This waits for the
+/// assignment's lock, which whoever tried to start the step still holds.
+fn advance_later(state: &Arc<DaemonState>, id: &str) {
+    let state = Arc::clone(state);
+    let id = id.to_owned();
+    tokio::spawn(async move {
+        if let Err(e) = advance_assignment(&state, &id).await {
+            tracing::warn!("Cannot advance assignment {id}: {e}");
+        }
+    });
 }
 
 async fn admit_step(
@@ -364,6 +377,12 @@ pub(crate) async fn create_and_start_assignment(
     }
     if let Some(id) = &input.lead_bot_id {
         attempt!(knight(state, id, input.project_id.as_deref()).await);
+        // Nothing would ever start the other steps: in this mode the lead hands out the work.
+        if input.mode == Mode::Lead
+            && (input.steps.len() > 1 || input.steps.iter().any(|s| &s.bot_id != id))
+        {
+            return Err("In lead mode only the lead Knight starts. It assigns the rest.".into());
+        }
         if input.mode == Mode::Lead && input.steps.is_empty() {
             steps.push(NewBotAssignmentStep {
                 bot_id: id.clone(),
@@ -485,6 +504,36 @@ fn active(s: &Step) -> bool {
         Phase::Pending | Phase::Queued | Phase::Running | Phase::NeedsYou
     )
 }
+
+/// Whether `step`'s prompt could include the finished work of every Knight but its own. That is
+/// so for work it waited for, and for work that ended before the step was added.
+fn read_all_reports(a: &BotAssignment, step: &Step) -> bool {
+    let mut waited_for = Vec::new();
+    let mut next = step.depends_on_step_id.as_ref();
+    while let Some(id) = next
+        && !waited_for.contains(&id)
+    {
+        waited_for.push(id);
+        next = a
+            .steps
+            .iter()
+            .find(|s| &s.id == id)
+            .and_then(|s| s.depends_on_step_id.as_ref());
+    }
+    let time = |at: &str| at.parse::<jiff::Timestamp>().ok();
+    a.steps
+        .iter()
+        .filter(|s| s.bot_id != step.bot_id && matches!(s.status, Phase::Done | Phase::Failed))
+        .all(|s| {
+            waited_for.contains(&&s.id)
+                || s.finished_at
+                    .as_deref()
+                    .and_then(time)
+                    .zip(time(&step.created_at))
+                    .is_some_and(|(finished, added)| finished <= added)
+        })
+}
+
 async fn deliver(
     state: &Arc<DaemonState>,
     a: &BotAssignment,
@@ -636,7 +685,10 @@ async fn advance_assignment(state: &Arc<DaemonState>, id: &str) -> Result<(), St
     if a.auto_resume_lead
         && let Some(lead) = &a.lead_bot_id
         && !(is_synthesis && resumed_seq >= last.seq)
-        && !(last.bot_id == *lead && !is_synthesis && last.status == Phase::Done)
+        && !(last.bot_id == *lead
+            && !is_synthesis
+            && last.status == Phase::Done
+            && read_all_reports(&a, last))
         && let Some(source) = a
             .steps
             .iter()
@@ -724,7 +776,16 @@ pub(crate) async fn steer_assignment(
     if target.status == Phase::Running
         && let Some(t) = &target.thread_id
     {
-        attempt!(
+        // An agent that takes no input mid-turn is interrupted, and the message starts a new
+        // turn. The run has to follow it there instead of ending with the interrupted one.
+        let (steered, outcome) = tokio::sync::oneshot::channel();
+        state
+            .steered_bot_turns
+            .lock()
+            .entry(t.clone())
+            .or_default()
+            .push(outcome);
+        let result = attempt!(
             state
                 .agent_manager
                 .steer(
@@ -744,6 +805,7 @@ pub(crate) async fn steer_assignment(
                 )
                 .await
         );
+        let _ = steered.send(result);
         changed(state);
     } else {
         let step = attempt!(
@@ -882,5 +944,58 @@ pub(crate) async fn recover_assignments(state: &Arc<DaemonState>) {
         if let Err(e) = advance_assignment(state, &a.id).await {
             tracing::warn!("Assignment recovery: {e}")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn step(id: &str, bot: &str, after: Option<&str>, added: &str, finished: &str) -> Value {
+        json!({
+            "id": id, "assignmentId": "a", "seq": 0, "botId": bot, "botName": bot, "botSlug": bot,
+            "instructions": "", "status": "done", "deliveryState": "completed",
+            "dependsOnStepId": after, "notifyParentOnComplete": false,
+            "createdAt": format!("2027-01-01T00:00:{added}Z"), "updatedAt": "2027-01-01T00:01:00Z",
+            "finishedAt": format!("2027-01-01T00:00:{finished}Z"),
+        })
+    }
+
+    /// Whether the last of `steps` could read what the others reported.
+    fn last_read_all(steps: &[Value]) -> bool {
+        let steps: Vec<Step> = match serde_json::from_value(json!(steps)) {
+            Ok(steps) => steps,
+            Err(err) => panic!("steps: {err}"),
+        };
+        let Some(last) = steps.last().cloned() else {
+            panic!("no steps")
+        };
+        let assignment: BotAssignment = match serde_json::from_value(json!({
+            "id": "a", "title": "", "brief": "", "mode": "parallel", "status": "running",
+            "autoResumeLead": true, "steps": steps, "artifacts": [],
+            "createdAt": "2027-01-01T00:00:00Z", "updatedAt": "2027-01-01T00:00:00Z",
+        })) {
+            Ok(assignment) => assignment,
+            Err(err) => panic!("assignment: {err}"),
+        };
+        read_all_reports(&assignment, &last)
+    }
+
+    #[test]
+    fn a_lead_that_ran_beside_the_others_has_not_read_their_reports() {
+        let writer = step("1", "writer", None, "00", "20");
+        assert!(!last_read_all(&[
+            writer.clone(),
+            step("2", "lead", None, "00", "30")
+        ]));
+        assert!(last_read_all(&[
+            writer.clone(),
+            step("2", "lead", Some("1"), "00", "30")
+        ]));
+        assert!(last_read_all(&[
+            writer,
+            step("2", "lead", None, "25", "30")
+        ]));
     }
 }

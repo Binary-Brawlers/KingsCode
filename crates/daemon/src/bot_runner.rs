@@ -185,21 +185,28 @@ pub(crate) async fn admit_with_options(
         return Err(format!("{} is paused.", bot.name));
     }
     let mut status = BotRunStatus::Running;
+    let mut slot_free = false;
     if bot.limits.max_concurrent_runs > 0 {
         let running = match state.store.count_running_bot_runs(&bot.id).await {
             Ok(running) => running,
             Err(err) => return Err(err.to_string()),
         };
-        if running >= bot.limits.max_concurrent_runs {
-            if !queue_if_busy {
+        if !queue_if_busy {
+            if running >= bot.limits.max_concurrent_runs {
                 return Err(format!("{} is already running {running} runs.", bot.name));
             }
-            match state.store.count_queued_bot_runs(&bot.id).await {
-                Ok(n) if n >= MAX_QUEUED_RUNS_PER_BOT => {
+        } else {
+            let waiting = match state.store.count_queued_bot_runs(&bot.id).await {
+                Ok(waiting) => waiting,
+                Err(err) => return Err(err.to_string()),
+            };
+            // A free slot belongs to the work that already waits for one.
+            if running + waiting >= bot.limits.max_concurrent_runs {
+                if waiting >= MAX_QUEUED_RUNS_PER_BOT {
                     return Err(format!("{}'s queue is full.", bot.name));
                 }
-                Err(e) => return Err(e.to_string()),
-                _ => status = BotRunStatus::Queued,
+                status = BotRunStatus::Queued;
+                slot_free = running < bot.limits.max_concurrent_runs;
             }
         }
     }
@@ -290,8 +297,16 @@ pub(crate) async fn admit_with_options(
     }
     if status == BotRunStatus::Running {
         spawn_run(state, bot, request, run.clone());
+    } else if slot_free {
+        spawn_drain(state, bot.id);
     }
     Ok(run)
+}
+
+/// Starts waiting runs once the caller's admission lock is free.
+fn spawn_drain(state: &Arc<DaemonState>, bot_id: String) {
+    let state = Arc::clone(state);
+    tokio::spawn(async move { drain_bot_queue(&state, &bot_id).await });
 }
 
 fn spawn_run(state: &Arc<DaemonState>, bot: Bot, request: BotRunRequest, run: BotRun) {
@@ -401,6 +416,122 @@ fn run_start_ms(run: &BotRun) -> i64 {
     }
 }
 
+/// Marks a run as driven for as long as this lives.
+struct Driving {
+    state: Arc<DaemonState>,
+    run_id: String,
+}
+
+impl Driving {
+    /// `None` while another task drives the run. One that is just handing over, such as a run
+    /// whose owner answered at once, gets a moment to end.
+    async fn start(state: &Arc<DaemonState>, run_id: &str) -> Option<Self> {
+        for _ in 0..20 {
+            if state.driven_bot_runs.lock().insert(run_id.to_string()) {
+                return Some(Self {
+                    state: Arc::clone(state),
+                    run_id: run_id.to_string(),
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        None
+    }
+}
+
+impl Drop for Driving {
+    fn drop(&mut self) {
+        self.state.driven_bot_runs.lock().remove(&self.run_id);
+    }
+}
+
+/// Whether the assignment a run belongs to was cancelled.
+async fn assignment_cancelled(state: &DaemonState, run: &BotRun) -> bool {
+    match run.assignment_id.as_deref() {
+        Some(id) => state
+            .store
+            .get_bot_assignment(id)
+            .await
+            .is_ok_and(|a| a.status == kingscode_protocol::BotAssignmentStatus::Cancelled),
+        None => false,
+    }
+}
+
+/// Waits for a usage limit to reset. False when the run's assignment is cancelled meanwhile.
+async fn wait_for_reset(state: &DaemonState, run: &BotRun, wait: Duration) -> bool {
+    let mut events = state.automation_hub.subscribe();
+    let reset = tokio::time::sleep(wait);
+    tokio::pin!(reset);
+    let mut listening = true;
+    loop {
+        if assignment_cancelled(state, run).await {
+            return false;
+        }
+        tokio::select! {
+            () = &mut reset => return !assignment_cancelled(state, run).await,
+            event = events.recv(), if listening => {
+                if matches!(event, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                    listening = false;
+                }
+            }
+        }
+    }
+}
+
+/// The turn after `turn_id` that a steered message of this chat started, if one did.
+async fn steered_turn(state: &DaemonState, thread_id: &str, turn_id: &str) -> Option<String> {
+    loop {
+        let next = match state.steered_bot_turns.lock().get_mut(thread_id) {
+            Some(steered) if !steered.is_empty() => Some(steered.remove(0)),
+            _ => None,
+        };
+        let Some(outcome) = next else { return None };
+        let Ok(Ok(result)) = tokio::time::timeout(STEERED_TURN_START, outcome).await else {
+            continue;
+        };
+        match (result.turn, result.queued) {
+            // A turn that took the message while running has no successor.
+            (Some(turn), _) if turn.id != turn_id => return Some(turn.id),
+            (None, Some(queued)) => {
+                let started = turn_from_queue(state, thread_id, turn_id, &queued.id);
+                if let Ok(Some(next)) = tokio::time::timeout(STEERED_TURN_START, started).await {
+                    return Some(next);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Waits for a queued message to start the turn after `turn_id`. `None` when it was withdrawn.
+async fn turn_from_queue(
+    state: &DaemonState,
+    thread_id: &str,
+    turn_id: &str,
+    message_id: &str,
+) -> Option<String> {
+    loop {
+        // Read first: a message leaves the queue only once its turn exists.
+        let waiting = state
+            .store
+            .get_queued_message(thread_id, Some(message_id))
+            .await;
+        if let Ok(thread) = state.store.get_thread(thread_id).await
+            && let Some(latest) = thread.latest_turn_id
+            && latest != turn_id
+        {
+            return Some(latest);
+        }
+        if matches!(waiting, Ok(None)) {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// How long an interrupted turn may take to make way for the message that interrupted it.
+const STEERED_TURN_START: Duration = Duration::from_secs(30);
+
 /// Does the run's work and records its outcome.
 pub(crate) async fn drive_run(
     state: Arc<DaemonState>,
@@ -408,13 +539,16 @@ pub(crate) async fn drive_run(
     mut request: BotRunRequest,
     run: BotRun,
 ) {
-    if let Some(id) = &run.assignment_id
-        && state
-            .store
-            .get_bot_assignment(id)
-            .await
-            .is_ok_and(|a| a.status == kingscode_protocol::BotAssignmentStatus::Cancelled)
+    let Some(_driving) = Driving::start(&state, &run.id).await else {
+        return;
+    };
+    // Another driver may have finished the run since this one was asked to start.
+    if let Ok(current) = state.store.get_bot_run(&run.id).await
+        && current.status != BotRunStatus::Running
     {
+        return;
+    }
+    if assignment_cancelled(&state, &run).await {
         let _ = state
             .store
             .finish_bot_run(&run.id, BotRunStatus::Cancelled, None, None)
@@ -518,13 +652,7 @@ pub(crate) async fn drive_run(
     }
     // An interrupt can resolve the turn before cancel_assignment finishes
     // updating its run. Cancellation owns the terminal status in either order.
-    if let Some(id) = &run.assignment_id
-        && state
-            .store
-            .get_bot_assignment(id)
-            .await
-            .is_ok_and(|a| a.status == kingscode_protocol::BotAssignmentStatus::Cancelled)
-    {
+    if assignment_cancelled(&state, &run).await {
         return;
     }
     let failed = matches!(outcome, RunOutcome::Failed(_));
@@ -982,6 +1110,11 @@ async fn open_run_chat(
             thread.status,
             ThreadStatus::Running | ThreadStatus::WaitingApproval
         )
+        // A waiting run of this knight may hold the chat already.
+        && matches!(
+            state.store.is_bot_chat_reserved(&thread.id, &run.id).await,
+            Ok(false)
+        )
         && !state.agent_manager.is_thread_session_busy(&thread.id).await
     {
         Some(thread)
@@ -1254,6 +1387,9 @@ async fn run_turn(
         let mut earliest_reset: Option<i64> = None;
         let mut last_failure: Option<String> = None;
         for candidate in &chain {
+            if assignment_cancelled(state, run).await {
+                return RunOutcome::Failed("The assignment was cancelled.".to_string());
+            }
             if let Some(reset_at_ms) = known_limit(state, candidate, crate::now_ms()) {
                 earliest_reset = Some(earliest(earliest_reset, reset_at_ms));
                 continue;
@@ -1333,7 +1469,9 @@ async fn run_turn(
             Ok(wait_ms) => Duration::from_millis(wait_ms),
             Err(_) => Duration::ZERO,
         };
-        tokio::time::sleep(wait).await;
+        if !wait_for_reset(state, run, wait).await {
+            return RunOutcome::Failed("The assignment was cancelled.".to_string());
+        }
         waited = true;
         prompt = crate::usage_limit_resume::USAGE_LIMIT_CONTINUATION_PROMPT.to_string();
     }
@@ -1349,7 +1487,8 @@ async fn attempt_turn(
     collab_depth: i64,
 ) -> Attempt {
     // Subscribe before the turn starts, so its end cannot be missed.
-    let ends = crate::turn_wait::subscribe(&state.store);
+    let mut ends = crate::turn_wait::subscribe(&state.store);
+    state.steered_bot_turns.lock().remove(thread_id);
     // Mark the thread first: the turn's id is only known once the send returns, and a turn that
     // ends before then must still not trigger automations.
     state.automation_hub.begin_starting(thread_id);
@@ -1367,7 +1506,7 @@ async fn attempt_turn(
             Some(candidate.agent_id.clone()),
         )
         .await;
-    let turn_id = match sent {
+    let mut turn_id = match sent {
         Ok(turn) => {
             state.automation_hub.note_caused_turn(&turn.id);
             note_turn_depth(state, thread_id, &turn.id, collab_depth);
@@ -1385,7 +1524,23 @@ async fn attempt_turn(
         Ok(seconds) => Duration::from_secs(seconds),
         Err(_) => Duration::from_secs(21_600),
     };
-    let end = crate::turn_wait::wait_for_turn_end(&state.store, ends, &turn_id, timeout).await;
+    let end = loop {
+        let end = crate::turn_wait::wait_for_turn_end(&state.store, ends, &turn_id, timeout).await;
+        if !matches!(
+            end,
+            crate::turn_wait::TurnEnd::Failed | crate::turn_wait::TurnEnd::TimedOut
+        ) {
+            ends = crate::turn_wait::subscribe(&state.store);
+            if let Some(next) = steered_turn(state, thread_id, &turn_id).await {
+                state.automation_hub.note_caused_turn(&next);
+                note_turn_depth(state, thread_id, &next, collab_depth);
+                turn_id = next;
+                continue;
+            }
+        }
+        break end;
+    };
+    state.steered_bot_turns.lock().remove(thread_id);
     if end == crate::turn_wait::TurnEnd::Failed
         && let Some(reset_at_ms) = usage_limit_of(state, thread_id, &turn_id).await
     {

@@ -63,6 +63,9 @@ const BOT_ITEM_EVENT_COLUMNS: &str = "id, item_id, actor, kind, body, created_at
 
 /// How many links one item may carry.
 const BOT_ITEM_LINK_LIMIT: usize = 20;
+/// Why a bot with unfinished assignment work cannot be deleted.
+pub const OPEN_ASSIGNMENT: &str =
+    "This knight is part of unfinished work. Cancel that assignment or let it finish first.";
 
 /// How many choices an item's question may offer.
 const BOT_ITEM_OPTION_LIMIT: usize = 6;
@@ -1364,17 +1367,41 @@ impl CoreStore {
     ///
     /// # Errors
     /// `NotFound` when no bot has `id`.
+    /// `InvalidState` while an open assignment has a step for it: the steps go with the bot, and
+    /// the rest of the work would go on without them.
     pub async fn delete_bot(&self, id: &str) -> Result<(), CoreError> {
-        match sqlx::query("DELETE FROM bots WHERE id = ?")
-            .bind(id)
-            .execute(self.db().writer())
-            .await
+        match sqlx::query(
+            "DELETE FROM bots WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM bot_assignment_steps s \
+             JOIN bot_assignments a ON a.id = s.assignment_id \
+             WHERE s.bot_id = ?1 AND a.status IN ('queued', 'running', 'needs_you'))",
+        )
+        .bind(id)
+        .execute(self.db().writer())
+        .await
         {
-            Ok(done) if done.rows_affected() == 0 => {
-                Err(CoreError::NotFound(format!("bot '{id}'")))
-            }
+            Ok(done) if done.rows_affected() == 0 => match self.bot_has_open_assignment(id).await {
+                Ok(true) => Err(CoreError::InvalidState(OPEN_ASSIGNMENT.into())),
+                Ok(false) => Err(CoreError::NotFound(format!("bot '{id}'"))),
+                Err(err) => Err(err),
+            },
             Ok(_) => Ok(()),
             Err(err) => Err(db_err("delete_bot", err)),
+        }
+    }
+
+    /// Whether an assignment that is not finished has a step for this bot.
+    pub async fn bot_has_open_assignment(&self, id: &str) -> Result<bool, CoreError> {
+        match sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM bot_assignment_steps s \
+             JOIN bot_assignments a ON a.id = s.assignment_id \
+             WHERE s.bot_id = ? AND a.status IN ('queued', 'running', 'needs_you'))",
+        )
+        .bind(id)
+        .fetch_one(self.db().reader())
+        .await
+        {
+            Ok(open) => Ok(open),
+            Err(err) => Err(db_err("bot_has_open_assignment", err)),
         }
     }
 
@@ -1936,6 +1963,26 @@ impl CoreStore {
         }
     }
 
+    /// Whether a run other than `run_id` works in `thread_id`, or waits to.
+    pub async fn is_bot_chat_reserved(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+    ) -> Result<bool, CoreError> {
+        match sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM bot_runs WHERE thread_id = ? AND id <> ? \
+             AND status IN ('queued', 'running'))",
+        )
+        .bind(thread_id)
+        .bind(run_id)
+        .fetch_one(self.db().reader())
+        .await
+        {
+            Ok(reserved) => Ok(reserved),
+            Err(err) => Err(db_err("is_bot_chat_reserved", err)),
+        }
+    }
+
     /// Reads one run.
     ///
     /// # Errors
@@ -2089,6 +2136,7 @@ impl CoreStore {
         }
     }
 
+    /// Each bot's newest runs, and every run still going however many newer ones wait.
     pub async fn list_recent_bot_runs_all(
         &self,
         limit_per_bot: i64,
@@ -2096,7 +2144,7 @@ impl CoreStore {
         let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT * FROM (SELECT {BOT_RUN_COLUMNS}, \
              ROW_NUMBER() OVER (PARTITION BY bot_id ORDER BY started_at_ms DESC, rowid DESC) AS rn \
-             FROM bot_runs) WHERE rn <= ? ORDER BY bot_id, rn"
+             FROM bot_runs) WHERE rn <= ? OR status = 'running' ORDER BY bot_id, rn"
         )))
         .bind(limit_per_bot.clamp(1, 50))
         .fetch_all(self.db().reader())

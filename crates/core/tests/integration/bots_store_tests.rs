@@ -2100,7 +2100,7 @@ mod assignments {
                 intended_for_bot_id: Some(bot.id.clone()),
                 kind: BotArtifactKind::File,
                 title: "Notes".into(),
-                path: Some(r".\docs\notes.md".into()),
+                path: Some([".", "docs", "notes.md"].join(std::path::MAIN_SEPARATOR_STR)),
                 url: None,
                 note: None,
                 mime_type: None,
@@ -2378,6 +2378,20 @@ mod assignments {
         );
         assert_eq!(recovered.len(), 1);
         assert_eq!(first(&recovered).id, a.id);
+        // Only Windows reads a backslash as a separator. Elsewhere it is part of a file's name.
+        #[cfg(not(windows))]
+        {
+            let c = ok_or_panic(store.create_bot_assignment(input(&worker)).await, "third");
+            let mut other = input(&worker).artifacts.remove(0);
+            other.assignment_id = c.id;
+            other.path = Some(r"docs\notes.md".into());
+            let other = ok_or_panic(
+                store.attach_bot_assignment_artifact(other).await,
+                "another file",
+            );
+            assert_eq!(other.version, 1);
+            assert_eq!(other.path.as_deref(), Some(r"docs\notes.md"));
+        }
     }
 
     #[tokio::test]
@@ -2761,11 +2775,49 @@ mod assignments {
     }
 
     #[tokio::test]
+    async fn open_work_outlives_the_list_limit_and_holds_its_bots() {
+        let (_dir, store, lead, worker) = setup().await;
+        let open = ok_or_panic(store.create_bot_assignment(input(&lead)).await, "open");
+        for _ in 0..3 {
+            let closed = ok_or_panic(store.create_bot_assignment(input(&worker)).await, "closed");
+            ok_or_panic(
+                store.cancel_bot_assignment(&closed.id, None).await,
+                "cancel",
+            );
+        }
+        let filter = || BotAssignmentFilter {
+            include_closed: true,
+            ..Default::default()
+        };
+        let listed = ok_or_panic(store.list_bot_assignments(filter(), 2).await, "list");
+        assert_eq!(listed.len(), 3);
+        assert_eq!(first(&listed).id, open.id);
+
+        // Deleting the bot would delete its step, and the work would go on without it.
+        assert!(matches!(
+            store.delete_bot(&lead.id).await,
+            Err(kingscode_core::CoreError::InvalidState(_))
+        ));
+        ok_or_panic(store.delete_bot(&worker.id).await, "delete free bot");
+        ok_or_panic(store.cancel_bot_assignment(&open.id, None).await, "cancel");
+        ok_or_panic(store.delete_bot(&lead.id).await, "delete");
+    }
+
+    #[tokio::test]
     async fn summaries_limit_each_bot_independently() {
         let (_dir, store, lead, worker) = setup().await;
         for bot in [&lead, &worker] {
-            for label in ["one", "two", "three"] {
-                ok_or_panic(store.begin_bot_run(&bot.id, None, Some(label)).await, "run");
+            for label in ["one", "two", "three", "four"] {
+                let run = ok_or_panic(store.begin_bot_run(&bot.id, None, Some(label)).await, "run");
+                // The first run outlasts the newer ones.
+                if label != "one" {
+                    ok_or_panic(
+                        store
+                            .finish_bot_run(&run.id, BotRunStatus::Done, None, None)
+                            .await,
+                        "finish",
+                    );
+                }
             }
             ok_or_panic(
                 store
@@ -2775,14 +2827,14 @@ mod assignments {
             );
         }
         let runs = ok_or_panic(store.list_recent_bot_runs_all(2).await, "recent");
-        assert_eq!(runs.len(), 4);
+        assert_eq!(runs.len(), 6);
         for bot in [&lead, &worker] {
             let subjects: Vec<_> = runs
                 .iter()
                 .filter(|r| r.bot_id == bot.id)
                 .map(|r| r.subject.as_deref())
                 .collect();
-            assert_eq!(subjects, vec![Some("three"), Some("two")]);
+            assert_eq!(subjects, vec![Some("four"), Some("three"), Some("one")]);
         }
         assert_eq!(
             ok_or_panic(store.list_open_bot_items_all().await, "items").len(),
