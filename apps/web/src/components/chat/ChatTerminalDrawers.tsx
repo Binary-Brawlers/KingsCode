@@ -1,20 +1,22 @@
+import {
+  getPerformancePolicy,
+  subscribePerformancePolicy,
+  subscribeMemoryRelease,
+} from "../../lib/performancePolicy";
 import type { ResolvedKeybindingsConfig } from "@kingscode/contracts";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
   scopeThreadRef,
 } from "@kingscode/client-runtime/environment";
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import type { TerminalContextSelection } from "../../lib/terminalContext";
 import { usePanelAnimationSettings, usePanelPresence } from "../../panelAnimations";
 import { useThreadRefs } from "../../state/entities";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
-import {
-  MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
-  reconcileMountedTerminalThreadIds,
-} from "../ChatView.logic";
+import { reconcileMountedTerminalThreadIds } from "../ChatView.logic";
 import {
   PersistentThreadTerminalDrawer,
   type PersistentTerminalLaunchContext,
@@ -64,6 +66,20 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
     panelAnimationDurationMs,
   );
   const [mountedTerminalThreadKeys, setMountedTerminalThreadKeys] = useState<string[]>([]);
+  const maxHiddenThreadCount = useSyncExternalStore(
+    subscribePerformancePolicy,
+    () => getPerformancePolicy().maxHiddenTerminalThreads,
+    () => 0,
+  );
+  // Drop only the view. PTYs and their running commands are owned by the daemon.
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- release inactive terminal views on an external memory request
+  useEffect(
+    () =>
+      subscribeMemoryRelease(() => {
+        setMountedTerminalThreadKeys((current) => current.filter((key) => key === activeThreadKey));
+      }),
+    [activeThreadKey],
+  );
   const existingOpenTerminalThreadKeys = (() => {
     const existingThreadKeys = new Set<string>([...serverThreadKeys, ...draftThreadKeys]);
     return openTerminalThreadKeys.filter((nextThreadKey) => existingThreadKeys.has(nextThreadKey));
@@ -73,7 +89,7 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
     openThreadIds: existingOpenTerminalThreadKeys,
     activeThreadId: activeThreadKey,
     activeThreadTerminalOpen: activeTerminalDrawerPresence.present,
-    maxHiddenThreadCount: MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
+    maxHiddenThreadCount,
   });
   if (
     reconciledMountedTerminalThreadKeys.length !== mountedTerminalThreadKeys.length ||

@@ -1,3 +1,8 @@
+import {
+  getPerformancePolicy,
+  subscribePerformancePolicy,
+  subscribeMemoryRelease,
+} from "../../lib/performancePolicy";
 import { useGT } from "gt-react";
 import { PlayIcon, KeyReturnIcon, CheckIcon, CopyIcon } from "@phosphor-icons/react";
 import { toHtml } from "hast-util-to-html";
@@ -29,12 +34,15 @@ import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
-const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 16 * 1024 * 1024;
 
 const highlightedCodeCache = new LRUCache<string>(
   MAX_HIGHLIGHT_CACHE_ENTRIES,
-  MAX_HIGHLIGHT_CACHE_MEMORY_BYTES,
+  getPerformancePolicy().highlightCacheBytes,
 );
+subscribePerformancePolicy(() =>
+  highlightedCodeCache.setLimits(getPerformancePolicy().highlightCacheBytes),
+);
+subscribeMemoryRelease(() => highlightedCodeCache.clear());
 
 const THREAD_FIND_IGNORE_PROPS = {
   "data-thread-find-ignore": "",

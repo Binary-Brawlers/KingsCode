@@ -1,3 +1,9 @@
+import { LRUCache } from "../lib/lruCache";
+import {
+  getPerformancePolicy,
+  subscribePerformancePolicy,
+  subscribeMemoryRelease,
+} from "../lib/performancePolicy";
 import { toServerClock } from "@kingscode/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@kingscode/client-runtime/operations";
 import { replaceComposerContextReferences } from "@kingscode/shared/composerContextReferences";
@@ -17,7 +23,10 @@ import {
 } from "@kingscode/shared/orchestrationV2ThreadError";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
-import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort } from "@kingscode/shared/model";
+import {
+  applyClaudePromptEffortPrefix,
+  resolvePromptInjectedEffort,
+} from "@kingscode/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
 import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import type { EnvironmentThread, ThreadStructure } from "@kingscode/client-runtime/state/shell";
@@ -383,49 +392,34 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
   entries: T;
 };
 
-const MAX_REMEMBERED_THREAD_TIMELINES = 4;
+// Budget rendered timelines independently of persisted history and live state.
+const rememberedThreadTimelines = new LRUCache<readonly unknown[]>(0, 0);
 
-let rememberedThreadTimelines = new Map<string, HeldThreadTimeline<readonly unknown[]>>();
-let rememberedThreadTimelineOrder: string[] = [];
-
-function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown[]>): void {
-  if (held.threadKey === null) {
-    return;
-  }
-  rememberedThreadTimelines.set(held.threadKey, held);
-  rememberedThreadTimelineOrder = [
-    ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
-    held.threadKey,
-  ];
-  while (rememberedThreadTimelineOrder.length > MAX_REMEMBERED_THREAD_TIMELINES) {
-    const evicted = rememberedThreadTimelineOrder.shift();
-    if (evicted !== undefined) {
-      rememberedThreadTimelines.delete(evicted);
-    }
-  }
+function applyTimelineBudget(): void {
+  const { maxTimelines, memoryConstrained } = getPerformancePolicy();
+  rememberedThreadTimelines.setLimits((memoryConstrained ? 4 : 16) * 1024 * 1024, maxTimelines);
 }
+applyTimelineBudget();
+subscribePerformancePolicy(applyTimelineBudget);
+subscribeMemoryRelease(resetHeldThreadTimeline);
 
 export function rememberReadyThreadTimeline<T extends readonly unknown[]>(
   held: HeldThreadTimeline<T>,
+  estimatedBytes = held.entries.length * 512,
 ): void {
-  if (held.threadKey === null || held.entries.length === 0) {
-    return;
-  }
-  rememberThreadTimelineEntries(held);
+  if (held.threadKey === null || held.entries.length === 0) return;
+  rememberedThreadTimelines.set(held.threadKey, held.entries, estimatedBytes);
 }
 
 export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
   threadKey: string | null,
 ): T | null {
-  if (threadKey === null) {
-    return null;
-  }
-  return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
+  if (threadKey === null) return null;
+  return rememberedThreadTimelines.peek(threadKey) as T | null;
 }
 
 export function resetHeldThreadTimeline(): void {
-  rememberedThreadTimelines = new Map();
-  rememberedThreadTimelineOrder = [];
+  rememberedThreadTimelines.clear();
 }
 
 export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input: {
@@ -668,7 +662,7 @@ export function reconcileMountedTerminalThreadIds(input: {
   );
   const nextThreadIds =
     hiddenThreadIds.length > maxHiddenThreadCount
-      ? hiddenThreadIds.slice(-maxHiddenThreadCount)
+      ? hiddenThreadIds.slice(hiddenThreadIds.length - maxHiddenThreadCount)
       : hiddenThreadIds;
 
   if (
@@ -758,15 +752,23 @@ export async function prepareRevertedMessageAttachments(input: {
   );
 }
 
-export function timelineHasEphemeralPreviewUrls(
-  entries: ReadonlyArray<Pick<TimelineEntry, "kind"> & { message?: ChatMessage }>,
-): boolean {
-  return entries.some(
-    (entry) =>
-      entry.kind === "message" &&
-      entry.message !== undefined &&
-      collectUserMessageBlobPreviewUrls(entry.message).length > 0,
-  );
+// Reuse the preview URL check to estimate text payload size. Avoid serializing
+// entire projections, which may contain large shared references to tool output.
+export function timelineCacheBytes(
+  entries: ReadonlyArray<TimelineEntry | { kind: "message"; message: ChatMessage }>,
+): number {
+  let bytes = entries.length * 512;
+  for (const entry of entries) {
+    if (entry.kind === "message") {
+      if (collectUserMessageBlobPreviewUrls(entry.message).length > 0) return Infinity;
+      bytes += entry.message.text.length * 2;
+    } else if (entry.kind === "work") {
+      bytes += (entry.entry.detail?.length ?? 0) * 2;
+    } else if (entry.kind === "sent-message") {
+      bytes += entry.text.length * 2;
+    }
+  }
+  return bytes;
 }
 
 export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[] {

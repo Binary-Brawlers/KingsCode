@@ -1,3 +1,4 @@
+import { getPerformancePolicy, subscribeMemoryRelease } from "../../lib/performancePolicy";
 import { getDocument, GlobalWorkerOptions, PDFWorker } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import fallbackUrl from "pdfjs-dist/wasm/openjpeg_nowasm_fallback.js?url";
@@ -58,16 +59,22 @@ function acquirePdfWorker(): SharedPdfWorker {
   return entry;
 }
 
+function destroyIdlePdfWorker() {
+  const entry = sharedWorker;
+  if (!entry || entry.activeDocuments !== 0) return;
+  clearTimeout(entry.idleTimer);
+  sharedWorker = undefined;
+  void entry.worker.destroy();
+}
+subscribeMemoryRelease(destroyIdlePdfWorker);
+
 function releasePdfWorker(entry: SharedPdfWorker): void {
   entry.activeDocuments = Math.max(0, entry.activeDocuments - 1);
   if (entry.activeDocuments !== 0) return;
-  entry.idleTimer = setTimeout(() => {
-    entry.idleTimer = undefined;
-    if (sharedWorker === entry) {
-      sharedWorker = undefined;
-    }
-    void entry.worker.destroy();
-  }, PDF_WORKER_IDLE_TTL_MS);
+  entry.idleTimer = setTimeout(
+    destroyIdlePdfWorker,
+    getPerformancePolicy().memoryConstrained ? 0 : PDF_WORKER_IDLE_TTL_MS,
+  );
 }
 
 /**

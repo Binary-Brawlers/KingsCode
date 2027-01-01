@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
+import { WorkspacePerformance } from "./WorkspacePerformance";
 import { NotificationSettings } from "./NotificationSettings";
 import { isTauriRuntime } from "../../bridge/tauriNative";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -1176,6 +1177,7 @@ export function GeneralSettingsPanel() {
         ) : null}
       </SettingsSection>
 
+      <WorkspacePerformance />
       <SettingsSection id="display" title={gt("Display")}>
         <SettingsRow
           {...setting("language")}

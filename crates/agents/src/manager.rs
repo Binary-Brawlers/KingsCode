@@ -176,6 +176,7 @@ pub struct AgentManager {
     store: CoreStore,
     env_resolver: Arc<EnvResolver>,
     sessions: Mutex<HashMap<String, SessionHandle>>,
+    idle_limits: Mutex<(Duration, usize)>,
     agent_overrides: Mutex<HashMap<String, (String, Vec<String>)>>,
     shutting_down: AtomicBool,
     active_turns: Arc<AtomicUsize>,
@@ -329,6 +330,7 @@ impl AgentManager {
             store,
             env_resolver,
             sessions: Mutex::new(HashMap::new()),
+            idle_limits: Mutex::new((IDLE_SESSION_TTL, MAX_IDLE_SESSIONS)),
             agent_overrides: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),
             active_turns: Arc::new(AtomicUsize::new(0)),
@@ -379,7 +381,8 @@ impl AgentManager {
                 if manager.shutting_down.load(Ordering::SeqCst) {
                     break;
                 }
-                manager.evict_idle_sessions().await;
+                let (ttl, max_idle) = *manager.idle_limits.lock();
+                manager.evict_idle_sessions(ttl, max_idle).await;
             }
         });
         manager
@@ -3011,12 +3014,21 @@ impl AgentManager {
         true
     }
 
-    /// Stops sessions that are idle: those whose agent process exited, those idle for
-    /// [`IDLE_SESSION_TTL`], and the least recently used beyond [`MAX_IDLE_SESSIONS`]. Busy
-    /// sessions (a turn, approval, question or background task in flight) and live sessions
-    /// that cannot resume are kept. A stopped session resumes on its next turn through the
-    /// provider session id the thread stores.
-    async fn evict_idle_sessions(&self) {
+    /// Applies to subsequent periodic sweeps. The minimum quiet time always applies.
+    pub fn set_idle_limits(&self, max_idle: usize, ttl: Duration) {
+        *self.idle_limits.lock() = (ttl, max_idle);
+    }
+
+    /// A one-shot sweep. Keep the same safety checks as automatic eviction.
+    pub async fn release_idle_resources(&self) -> usize {
+        self.evict_idle_sessions(Duration::ZERO, 0).await
+    }
+
+    /// Stops sessions that are idle: those whose agent process exited, those idle for `ttl`, and
+    /// the least recently used beyond `max_idle`. Busy sessions (a turn, approval, question or
+    /// background task in flight) and live sessions that cannot resume are kept. A stopped
+    /// session resumes on its next turn through the provider session id the thread stores.
+    async fn evict_idle_sessions(&self, ttl: Duration, max_idle: usize) -> usize {
         self.warm_pool.evict_expired().await;
         let snapshot: Vec<(String, SessionHandle)> = {
             let mut guard = self.sessions.lock();
@@ -3028,29 +3040,31 @@ impl AgentManager {
                 .collect()
         };
         if snapshot.is_empty() {
-            return;
+            return 0;
         }
-        let mut activity = Vec::with_capacity(snapshot.len());
-        for (thread_id, handle) in snapshot {
-            let state = query_idle_state(&handle.tx).await;
-            activity.push(SessionActivity {
-                thread_id,
-                last_activity: handle.last_activity,
-                state,
-            });
-        }
+        // Query once per actor concurrently so unresponsive actors share one timeout window.
+        let activity = futures_util::future::join_all(snapshot.into_iter().map(
+            |(thread_id, handle)| async move {
+                SessionActivity {
+                    thread_id,
+                    last_activity: handle.last_activity,
+                    state: query_idle_state(&handle.tx).await,
+                }
+            },
+        ))
+        .await;
         let selected = select_idle_evictions(
             &activity,
             Instant::now(),
-            IDLE_SESSION_TTL,
-            MAX_IDLE_SESSIONS,
+            ttl,
+            max_idle,
             IDLE_EVICTION_MIN_QUIET,
         );
+        let mut released = 0;
         for thread_id in selected {
-            let Some(seen) = activity
+            let Some(session) = activity
                 .iter()
                 .find(|session| session.thread_id == thread_id)
-                .map(|session| session.last_activity)
             else {
                 continue;
             };
@@ -3059,32 +3073,69 @@ impl AgentManager {
             }
             match self.store.get_thread(&thread_id).await {
                 Ok(thread) if is_thread_busy(&thread) => continue,
-                Ok(_) | Err(CoreError::NotFound(_)) => {}
+                Ok(thread) => {
+                    // A provider may support resume but have failed to persist its session ID.
+                    if session.state.is_some_and(|state| state.has_process)
+                        && thread
+                            .provider_session_id
+                            .as_deref()
+                            .is_none_or(|id| id.trim().is_empty())
+                    {
+                        continue;
+                    }
+                }
+                // A deleted thread never resumes its session.
+                Err(CoreError::NotFound(_)) => {}
                 Err(err) => {
                     warn!(thread_id = %thread_id, error = %err, "idle sweep: cannot read thread");
                     continue;
                 }
             }
-            self.evict_idle_session(&thread_id, seen).await;
+            if self.evict_idle_session(session).await {
+                released += 1;
+            }
         }
+        released
     }
 
-    /// Stops `thread_id`'s session unless a turn started on it since the sweep saw it last
-    /// active at `seen` (removal and that check share the lock `send_turn` marks it under).
-    async fn evict_idle_session(&self, thread_id: &str, seen: Instant) {
+    /// Removal and the last-activity check share the lock used by `send_turn`.
+    async fn evict_idle_session(&self, session: &SessionActivity) -> bool {
+        let thread_id = session.thread_id.as_str();
+        let seen = session.last_activity;
+        // Other actors may have taken seconds to answer. Refresh before removing this one.
+        let tx = self
+            .sessions
+            .lock()
+            .get(thread_id)
+            .map(|handle| handle.tx.clone());
+        let Some(tx) = tx else { return false };
+        let Some(state) = query_idle_state(&tx).await else {
+            return false;
+        };
+        if Some(state) != session.state
+            || state.busy
+            || (state.has_process && !state.can_resume)
+            || self.shutting_down.load(Ordering::SeqCst)
+            || self.is_rolling_back(thread_id)
+        {
+            return false;
+        }
         let handle_opt = {
             let mut guard = self.sessions.lock();
             match guard.get(thread_id) {
-                Some(handle) if handle.last_activity == seen => guard.remove(thread_id),
+                Some(handle) if handle.last_activity == seen && handle.tx.same_channel(&tx) => {
+                    guard.remove(thread_id)
+                }
                 _ => None,
             }
         };
         let Some(handle) = handle_opt else {
-            return;
+            return false;
         };
         tracing::debug!(thread_id = %thread_id, "stopping idle agent session");
-        Self::stop_session(thread_id, handle, SHUTDOWN_TIMEOUT).await;
+        let stopped = Self::stop_session(thread_id, handle, SHUTDOWN_TIMEOUT).await;
         self.close_open_tool_calls(thread_id).await;
+        stopped
     }
 
     /// Stops all live agent sessions belonging to `project_id` so subsequent turns
@@ -3800,6 +3851,31 @@ mod tests {
 
     fn mins(n: u64) -> Duration {
         Duration::from_secs(n * 60)
+    }
+
+    #[test]
+    fn manual_release_keeps_recent_busy_unresponsive_and_non_resumable_sessions() {
+        let now = Instant::now() + mins(5);
+        let sessions = [
+            session("warm", MIN_QUIET, now, Some((false, true))),
+            session("recent", Duration::from_secs(29), now, Some((false, true))),
+            session("busy", mins(2), now, Some((true, true))),
+            session("unknown", mins(2), now, None),
+            session_with_state(
+                "volatile",
+                mins(2),
+                now,
+                Some(SessionIdleState {
+                    busy: false,
+                    has_process: true,
+                    can_resume: false,
+                }),
+            ),
+        ];
+        assert_eq!(
+            select_idle_evictions(&sessions, now, Duration::ZERO, 0, MIN_QUIET),
+            ["warm"]
+        );
     }
 
     #[test]

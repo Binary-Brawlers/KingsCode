@@ -9,6 +9,7 @@ import { hasCloudPublicConfig } from "./cloud/publicConfig";
 import { KINGSCODE_SUPPORTS } from "./kingsCodeFeatures";
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
+import { trackDesktopWorkspace } from "./desktopWorkspace";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
@@ -17,6 +18,7 @@ const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
 const router = startAppServices();
+if (isElectron) trackDesktopWorkspace(router);
 
 const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
 

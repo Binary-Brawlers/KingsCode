@@ -40,7 +40,9 @@ export function useComposerMultilinePrompt(): readonly [
     };
     measure();
     const editor = body.querySelector<HTMLElement>('[data-testid="composer-editor"]');
-    const stopObserving = observeResize(editor ? [body, editor] : body, measure);
+    const stopObserving = observeResize(editor ? [body, editor] : body, measure, {
+      syncReact: false,
+    });
     const mutationObserver = new MutationObserver(measure);
     mutationObserver.observe(body, { childList: true, characterData: true, subtree: true });
     return () => {

@@ -5,6 +5,8 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { takeDesktopWorkspace, canResumeThread } from "../desktopWorkspace";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
@@ -52,6 +54,29 @@ function IndexDraftLanding() {
       "updated_at",
     )[0] ?? null;
   const attempt = startState.retryRequest;
+  const resumeWorkspace = useEffectEvent(() => {
+    const target = takeDesktopWorkspace();
+    if (!target) return null;
+    if (target.kind === "draft") {
+      const draft = useComposerDraftStore.getState().getDraftSession(target.draftId);
+      if (!draft || draft.promotedTo) return null;
+      const project = readProject(scopeProjectRef(draft.environmentId, draft.projectId));
+      if (!project || project.archivedAt) return null;
+      return router.navigate({
+        to: "/draft/$draftId",
+        params: { draftId: target.draftId },
+        replace: true,
+      });
+    }
+    // Only resume threads already visible in this shell. The route still
+    // applies the usual access and visibility checks if cached data is stale.
+    if (!canResumeThread(target.threadRef, threads)) return null;
+    return router.navigate({
+      to: "/$environmentId/$threadId",
+      params: target.threadRef,
+      replace: true,
+    });
+  });
 
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
   useEffect(() => {
@@ -64,6 +89,13 @@ function IndexDraftLanding() {
       return;
     }
     startedAttemptRef.current = attempt;
+    const resume = resumeWorkspace();
+    if (resume) {
+      void resume.catch(() =>
+        setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 })),
+      );
+      return;
+    }
     void handleNewThread(projectRef, { replace: true })
       .then((opened) => {
         if (opened === null) {

@@ -2,6 +2,7 @@ import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import { T, useGT } from "gt-react";
+import { SidebarActivity } from "../sidebar/SidebarActivity";
 import { SidebarIcon, SidebarSimpleIcon } from "@phosphor-icons/react";
 import * as React from "react";
 import { cn } from "~/lib/utils";
@@ -17,6 +18,7 @@ import {
 } from "~/components/ui/sheet";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { createPanelResizeGuide } from "~/hooks/panelResizeGuide";
 import { useResizeDrag, type ResizeBounds } from "~/hooks/useResizeDrag";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -82,6 +84,17 @@ type SidebarInstanceContextProps = {
 };
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
+// Desktop visibility changes should not invalidate the thread list, dock
+// or chat controls that only interact with the mobile sheet.
+type MobileSidebar = Pick<SidebarContextProps, "isMobile" | "setOpenMobile" | "mobileSheetMounted">;
+const MobileSidebarContext = React.createContext<MobileSidebar | null>(null);
+
+function useMobileSidebar() {
+  const context = React.use(MobileSidebarContext);
+  if (!context) throw new Error("useMobileSidebar must be used within a SidebarProvider.");
+  return context;
+}
+
 const SidebarInstanceContext = React.createContext<SidebarInstanceContextProps | null>(null);
 
 function useSidebar() {
@@ -100,7 +113,7 @@ function useSidebarVisibility() {
 
 /** Whether the mobile sidebar sheet covers the page; false outside a SidebarProvider. */
 function useMobileSidebarSheetMounted() {
-  const context = React.use(SidebarContext);
+  const context = React.use(MobileSidebarContext);
   return context !== null && context.isMobile && context.mobileSheetMounted;
 }
 
@@ -214,6 +227,10 @@ function SidebarProvider({
 
   const state = resolveSidebarState({ isMobile, open, openMobile });
 
+  const mobileControls = React.useMemo(
+    () => ({ isMobile, setOpenMobile: store.setOpenMobile, mobileSheetMounted }),
+    [isMobile, store, mobileSheetMounted],
+  );
   const contextValue: SidebarContextProps = {
     isMobile,
     open,
@@ -248,7 +265,7 @@ function SidebarProvider({
         }
         {...props}
       >
-        {children}
+        <MobileSidebarContext value={mobileControls}>{children}</MobileSidebarContext>
       </div>
     </SidebarContext>
   );
@@ -365,7 +382,7 @@ function Sidebar({
               )}
               {...props}
             >
-              {children}
+              <SidebarActivity visible={openMobile}>{children}</SidebarActivity>
             </div>
           </SheetPopup>
         </Sheet>
@@ -387,7 +404,7 @@ function Sidebar({
       >
         <div
           className={cn(
-            "relative w-(--sidebar-width) bg-transparent",
+            "relative w-(--sidebar-width) bg-transparent [[data-sidebar-resizing]_&]:transition-none!",
             "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             "group-data-[collapsible=offcanvas]:w-0",
             "group-data-[side=right]:rotate-180",
@@ -399,11 +416,11 @@ function Sidebar({
         />
         <div
           className={cn(
-            "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex",
-            "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
+            "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex [[data-sidebar-resizing]_&]:transition-none!",
+            "[[data-panel-animations=true]_&]:transition-[translate,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             side === "left"
-              ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
-              : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
+              ? "left-0 group-data-[collapsible=offcanvas]:-translate-x-full"
+              : "right-0 group-data-[collapsible=offcanvas]:translate-x-full",
             variant === "floating" || variant === "inset"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
               : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
@@ -417,7 +434,7 @@ function Sidebar({
             data-sidebar="sidebar"
             data-slot="sidebar-inner"
           >
-            {children}
+            <SidebarActivity visible={!offcanvasCollapsed}>{children}</SidebarActivity>
           </div>
         </div>
       </div>
@@ -483,6 +500,14 @@ function commitSidebarWidth(
   options: SidebarResolvedResizableOptions,
   width: number,
 ) {
+  // The guide already showed the destination. Skip the toggle transition
+  // through the first paint of the committed width and open state.
+  if (wrapper.dataset.panelAnimations === "true") {
+    wrapper.dataset.sidebarResizing = "";
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => delete wrapper.dataset.sidebarResizing);
+    });
+  }
   wrapper.style.setProperty("--sidebar-width", `${width}px`);
   if (options.storageKey) {
     try {
@@ -503,30 +528,20 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
   const resize = useResizeDrag<HTMLButtonElement>((event) => {
     if (event.pointerType !== "mouse") return null;
     const wrapper = event.currentTarget.closest<HTMLElement>('[data-slot="sidebar-wrapper"]');
-    const sidebar = wrapper?.querySelector<HTMLElement>('[data-slot="sidebar"][data-side="left"]');
-    const container = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
-    const gap = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-gap"]');
-    if (!wrapper || !container || !gap) return null;
+    if (!wrapper) return null;
+    const guide = createPanelResizeGuide("left");
     readBounds.current = () => ({ min: 0, max: sidebarResizeBounds(options).max });
     let restorePending = false;
-    wrapper.dataset.sidebarDragState = "collapsed";
     return {
       width: 0,
       edge: "right",
       bounds: readBounds.current(),
+      immediate: true,
       cancelOnInterrupt: true,
       resize(nextWidth) {
-        const shouldRestore = nextWidth >= 48;
-        if (shouldRestore !== restorePending) {
-          restorePending = shouldRestore;
-          wrapper.dataset.sidebarDragState = restorePending ? "expanded" : "collapsed";
-        }
+        restorePending = nextWidth >= 48;
         const width = Math.max(options.minWidth, nextWidth);
-        container.style.left = restorePending ? "0px" : `${-width}px`;
-        for (const element of [container, gap]) {
-          element.style.width = `${restorePending || element === container ? width : 0}px`;
-          element.style.transitionDuration = "0ms";
-        }
+        guide.move(restorePending ? width : 0);
         return width;
       },
       finish(width, moved) {
@@ -538,12 +553,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
       },
       cleanup() {
         readBounds.current = null;
-        delete wrapper.dataset.sidebarDragState;
-        container.style.removeProperty("left");
-        for (const element of [container, gap]) {
-          element.style.removeProperty("width");
-          element.style.removeProperty("transition-duration");
-        }
+        guide.remove();
       },
     };
   });
@@ -631,40 +641,16 @@ function SidebarRail({
       Math.min(sidebarContainer.getBoundingClientRect().width, bounds.max),
     );
     let collapsePending = false;
-    if (canCollapse) wrapper.dataset.sidebarDragState = "expanded";
-    // Write width only to gap/container during drag; inherited --sidebar-width restyles the whole app, so
-    // update it at commit.
-    const widthTargets = [
-      sidebarRoot.querySelector<HTMLElement>("[data-slot='sidebar-gap']"),
-      sidebarContainer,
-    ].filter((element): element is HTMLElement => element !== null);
-    const setTargetWidth = (value: number) => {
-      widthTargets.forEach((element) => {
-        element.style.setProperty(
-          "width",
-          `${collapsePending && element !== sidebarContainer ? 0 : value}px`,
-        );
-      });
-      // Match the offcanvas left offset so releasing a drag cannot restart the slide.
-      if (canCollapse) sidebarContainer.style.left = collapsePending ? `${-value}px` : "0px";
-    };
-    widthTargets.forEach((element) => {
-      element.style.setProperty("transition-duration", "0ms");
-    });
-    setTargetWidth(width);
-
+    const guide = createPanelResizeGuide(side);
     return {
       width,
       edge: side === "left" ? "right" : "left",
       bounds,
+      immediate: true,
       cancelOnInterrupt: canCollapse,
       resize(nextWidth, rawWidth) {
-        const shouldCollapse =
+        collapsePending =
           canCollapse && rawWidth < options.minWidth * (1 - SIDEBAR_COLLAPSE_DRAG_RATIO);
-        if (shouldCollapse !== collapsePending) {
-          collapsePending = shouldCollapse;
-          wrapper.dataset.sidebarDragState = collapsePending ? "collapsed" : "expanded";
-        }
         const accepted =
           options.shouldAcceptWidth?.({
             currentWidth: width,
@@ -678,7 +664,7 @@ function SidebarRail({
         if (accepted) {
           width = nextWidth;
         }
-        setTargetWidth(width);
+        guide.move(collapsePending ? 0 : width);
         return width;
       },
       finish(finalWidth, moved) {
@@ -689,14 +675,7 @@ function SidebarRail({
       },
       cleanup() {
         readBounds.current = null;
-        if (canCollapse) {
-          delete wrapper.dataset.sidebarDragState;
-          sidebarContainer.style.removeProperty("left");
-        }
-        widthTargets.forEach((element) => {
-          element.style.removeProperty("width");
-          element.style.removeProperty("transition-duration");
-        });
+        guide.remove();
       },
     };
   });
@@ -938,8 +917,6 @@ function SidebarMenuButton({
   isActive?: boolean;
   tooltip?: string | React.ComponentProps<typeof TooltipPopup>;
 } & VariantProps<typeof sidebarMenuButtonVariants>) {
-  const { isMobile, state } = useSidebar();
-
   const defaultProps = {
     className: cn(sidebarMenuButtonVariants({ size, variant }), className),
     "data-active": isActive,
@@ -960,15 +937,26 @@ function SidebarMenuButton({
     return buttonElement;
   }
 
-  if (typeof tooltip === "string") {
-    tooltip = {
-      children: tooltip,
-    };
-  }
+  return (
+    <SidebarMenuTooltip
+      button={buttonElement as React.ReactElement<Record<string, unknown>>}
+      tooltip={typeof tooltip === "string" ? { children: tooltip } : tooltip}
+    />
+  );
+}
 
+// Plain menu buttons have no dependency on the toggle state.
+function SidebarMenuTooltip({
+  button,
+  tooltip,
+}: {
+  button: React.ReactElement<Record<string, unknown>>;
+  tooltip: React.ComponentProps<typeof TooltipPopup>;
+}) {
+  const { isMobile, state } = useSidebar();
   return (
     <Tooltip>
-      <TooltipTrigger render={buttonElement as React.ReactElement<Record<string, unknown>>} />
+      <TooltipTrigger render={button} />
       <TooltipPopup
         align="center"
         hidden={state !== "collapsed" || isMobile}
@@ -1054,6 +1042,7 @@ export {
   SidebarProvider,
   SidebarRail,
   SidebarTrigger,
+  useMobileSidebar,
   useMobileSidebarSheetMounted,
   useSidebar,
   useSidebarVisibility,

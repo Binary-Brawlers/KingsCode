@@ -8,7 +8,7 @@ import type { VectorBitmap, VectorRequest } from "./vector-pictures";
 const mediaToken = /^media:(0|[1-9]\d*)$/u;
 
 /** How many bytes of decoded images stay for repaints; the least recently drawn go first past it. */
-const budget = 256 * 1024 * 1024;
+const imageBudget = 256 * 1024 * 1024;
 
 type Size = { readonly width: number; readonly height: number };
 
@@ -129,23 +129,20 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
       }
     },
     /** Closes the least recently drawn images past the budget. Call it between paints, never during one. */
-    trim() {
+    trim(memoryConstrained: boolean) {
+      const budget = memoryConstrained ? imageBudget / 4 : imageBudget;
       const size = (entry: Decoded) =>
         entry.bitmap ? entry.bitmap.width * entry.bitmap.height * 4 : 0;
 
-      [...cache].reduce(
-        (total, [source, entry]) => {
-          if (total <= budget || !entry.bitmap) return total;
-
-          const freed = size(entry);
-
-          entry.bitmap.close();
-          cache.delete(source);
-
-          return total - freed;
-        },
-        [...cache.values()].reduce((total, entry) => total + size(entry), 0),
-      );
+      let total = 0;
+      for (const entry of cache.values()) total += size(entry);
+      for (const [source, entry] of cache) {
+        if (total <= budget) break;
+        if (!entry.bitmap) continue;
+        total -= size(entry);
+        entry.bitmap.close();
+        cache.delete(source);
+      }
     },
   };
 }

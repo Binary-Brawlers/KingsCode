@@ -7,7 +7,7 @@ import { cn } from "../../lib/utils";
 import type { BotAvatarReaction } from "../bots/botAvatar.logic";
 import { bindKingsBotInputs, requestKingsBotGesture } from "../bots/kingsBotInputs";
 import { loadRiveRenderer, rejectWebGpu } from "../bots/kingsBotRuntime";
-import { useKingsBotMotion } from "../bots/kingsBotSettings";
+import { useEffectiveBotMotion } from "../bots/kingsBotSettings";
 import { desktopDrawsInSoftware } from "../bots/softwareGraphics";
 import type { KnightLook } from "./knightLook.logic";
 import { applyLook, applyState, loadKnightsFile, setChoice, setFlag, setNumber } from "./knightModel";
@@ -32,7 +32,7 @@ export interface KnightGaze {
 
 /** Reduced motion follows KingsCode's own setting, or the system's when none is chosen. */
 export function useKnightsStill(): boolean {
-  const [motion] = useKingsBotMotion();
+  const motion = useEffectiveBotMotion();
   const system = useMediaQuery("(prefers-reduced-motion: reduce)");
   return motion === "reduced" || (motion === "system" && system);
 }

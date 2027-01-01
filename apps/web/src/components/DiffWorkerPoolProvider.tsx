@@ -1,3 +1,4 @@
+import { getPerformancePolicy, subscribeMemoryRelease } from "../lib/performancePolicy";
 import { WorkerPoolContext, useWorkerPool } from "@pierre/diffs/react";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import DiffsWorker from "@pierre/diffs/worker/worker.js?worker";
@@ -62,7 +63,7 @@ function createDiffWorkerPool(poolSize: number) {
         }
       },
       poolSize,
-      totalASTLRUCacheSize: 240,
+      totalASTLRUCacheSize: getPerformancePolicy().memoryConstrained ? 60 : 240,
     },
     {
       theme: themeName,
@@ -125,6 +126,16 @@ export function useDiffWorkerPoolReady(workerPool: WorkerPoolManager | undefined
   return ready;
 }
 
+function destroyIdleDiffPool() {
+  const entry = sharedWorkerPool;
+  if (!entry || entry.consumers !== 0) return;
+  clearTimeout(entry.idleTimer);
+  sharedWorkerPool = undefined;
+  entry.unsubscribeTheme();
+  entry.pool.terminate();
+}
+subscribeMemoryRelease(destroyIdleDiffPool);
+
 // Module-level so the subscribe identity is stable: a new one would release and reacquire
 // the shared pool on every render.
 function subscribeSharedWorkerPool(onStoreChange: () => void) {
@@ -134,12 +145,11 @@ function subscribeSharedWorkerPool(onStoreChange: () => void) {
   return () => {
     entry.consumers -= 1;
     if (entry.consumers !== 0) return;
-    entry.idleTimer = setTimeout(() => {
-      entry.idleTimer = undefined;
-      entry.unsubscribeTheme();
-      entry.pool.terminate();
-      if (sharedWorkerPool === entry) sharedWorkerPool = undefined;
-    }, DIFF_WORKER_IDLE_TTL_MS);
+    // Let a synchronous remount reuse the workers even under pressure.
+    entry.idleTimer = setTimeout(
+      destroyIdleDiffPool,
+      getPerformancePolicy().memoryConstrained ? 0 : DIFF_WORKER_IDLE_TTL_MS,
+    );
   };
 }
 

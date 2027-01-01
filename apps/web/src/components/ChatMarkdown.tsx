@@ -1,3 +1,8 @@
+import {
+  getPerformancePolicy,
+  subscribePerformancePolicy,
+  subscribeMemoryRelease,
+} from "../lib/performancePolicy";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -543,6 +548,14 @@ function blockFileLinkSources(
 const MAX_CACHED_BLOCK_CHARS = 2_000_000;
 const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
 let cachedBlockChars = 0;
+function releaseBlockSources() {
+  finishedBlockFileLinkSources.clear();
+  cachedBlockChars = 0;
+}
+subscribePerformancePolicy(() => {
+  if (getPerformancePolicy().memoryConstrained) releaseBlockSources();
+});
+subscribeMemoryRelease(releaseBlockSources);
 
 function fileLinkSourcesKey(
   text: string,
@@ -557,6 +570,9 @@ function fileLinkSourcesKey(
   const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000`;
   const hrefs = new Set<string>();
   const spans = new Set<string>();
+  const limit = getPerformancePolicy().memoryConstrained
+    ? MAX_CACHED_BLOCK_CHARS / 4
+    : MAX_CACHED_BLOCK_CHARS;
   const last = streamingBlocks.length - 1;
   for (const [index, block] of streamingBlocks.entries()) {
     // The last block still grows; caching each of its prefixes would only fill the cache.
@@ -564,11 +580,8 @@ function fileLinkSourcesKey(
     let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
     if (!sources) {
       sources = blockFileLinkSources(block, cwd, imageBaseDir);
-      if (index !== last) {
-        if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
-          finishedBlockFileLinkSources.clear();
-          cachedBlockChars = 0;
-        }
+      if (index !== last && key.length <= limit) {
+        if (cachedBlockChars + key.length > limit) releaseBlockSources();
         finishedBlockFileLinkSources.set(key, sources);
         cachedBlockChars += key.length;
       }

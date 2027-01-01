@@ -232,6 +232,35 @@ function bundledDevStableNamesPlugin(): Plugin {
   };
 }
 
+// Publish the hashed module paths without activating the hints in companion
+// or pet windows, which share index.html but never import the main workspace.
+function workspacePreloadPlugin(): Plugin {
+  return {
+    name: "kingscode:workspace-preload",
+    apply: "build",
+    transformIndexHtml(_html, { bundle }) {
+      if (!bundle) return;
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== "chunk" || !chunk.facadeModuleId?.endsWith("/src/main.tsx")) continue;
+        const files = [
+          chunk.fileName,
+          ...chunk.imports.filter((name) => {
+            const dependency = bundle[name];
+            return dependency?.type === "chunk" && !dependency.isEntry;
+          }),
+        ];
+        return [
+          {
+            tag: "meta",
+            attrs: { name: "kingscode-workspace-modules", content: files.join(" ") },
+            injectTo: "head",
+          },
+        ];
+      }
+    },
+  };
+}
+
 // Stamps index.html's title with the name branding.ts resolves once the app
 // loads, so a tab opens on the right channel instead of flashing another's.
 // Desktop swaps in its injected branding from an inline script in index.html.
@@ -323,6 +352,7 @@ export default defineConfig(() => {
     assetsInclude: ["**/*.wasm"],
     plugins: [
       bootstrapTitlePlugin(),
+      workspacePreloadPlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
       excalidrawAssetsPlugin(),

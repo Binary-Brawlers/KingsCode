@@ -76,7 +76,12 @@ export type WordMethods = {
    * SVG pictures it drew without, or too coarse: paint again once the worker has them.
    */
   readonly paint: Method<
-    { readonly index: number; readonly scale: number; readonly ratio: number },
+    {
+      readonly index: number;
+      readonly scale: number;
+      readonly ratio: number;
+      readonly memoryConstrained: boolean;
+    },
     { readonly bitmap: ImageBitmap; readonly vectors: readonly VectorRequest[] } | undefined
   >;
   /** Hands over SVG pictures rasterized for `VectorRequest`s. */

@@ -392,6 +392,35 @@ export function resolveTimelineMinimapTopPercent(index: number, itemCount: numbe
   return (Math.max(0, Math.min(index, itemCount - 1)) / (itemCount - 1)) * 100;
 }
 
+// At the natural 8px spacing this fills a rail taller than most windows, so more
+// strips would only overlap.
+export const TIMELINE_MINIMAP_MAX_STRIPS = 160;
+
+/** Long threads share strips between neighboring turns; every turn stays selectable. */
+export function resolveTimelineMinimapStripCount(itemCount: number): number {
+  return Math.min(itemCount, TIMELINE_MINIMAP_MAX_STRIPS);
+}
+
+/** The strip drawn closest to a turn's own position on the rail. */
+export function resolveTimelineMinimapStripIndex(index: number, itemCount: number): number {
+  const stripCount = resolveTimelineMinimapStripCount(itemCount);
+  if (stripCount === itemCount) return index;
+  return Math.round((index * (stripCount - 1)) / (itemCount - 1));
+}
+
+const TIMELINE_MINIMAP_MAX_ANIMATED_ROWS = 100;
+
+/** A smooth scroll mounts and measures every row it passes, so far jumps land directly. */
+export function shouldAnimateTimelineMinimapJump(
+  currentRowIndex: number | null | undefined,
+  targetRowIndex: number,
+): boolean {
+  return (
+    currentRowIndex == null ||
+    Math.abs(targetRowIndex - currentRowIndex) <= TIMELINE_MINIMAP_MAX_ANIMATED_ROWS
+  );
+}
+
 export function resolveTimelineMinimapIndexFromPointer(input: {
   readonly itemCount: number;
   readonly railTop: number;

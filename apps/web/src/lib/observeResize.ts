@@ -4,6 +4,7 @@ type ResizeCallback = (entries: readonly ResizeObserverEntry[]) => void;
 
 interface Subscription {
   readonly callback: ResizeCallback;
+  readonly syncReact: boolean;
   active: boolean;
 }
 
@@ -17,6 +18,7 @@ let observer: ResizeObserver | null = null;
 const targets = new Map<Element, Target>();
 
 function deliver(entries: readonly ResizeObserverEntry[]) {
+  let needsReactFlush = false;
   const batches = new Map<Subscription, ResizeObserverEntry[]>();
   for (const entry of entries) {
     const target = targets.get(entry.target);
@@ -35,13 +37,14 @@ function deliver(entries: readonly ResizeObserverEntry[]) {
     }
     target.last = entry;
     for (const subscription of recipients) {
+      needsReactFlush ||= subscription.syncReact;
       const batch = batches.get(subscription);
       if (batch) batch.push(entry);
       else batches.set(subscription, [entry]);
     }
   }
   if (batches.size === 0) return;
-  flushSync(() => {
+  const notify = () => {
     for (const [subscription, batch] of batches) {
       if (!subscription.active) continue;
       try {
@@ -52,17 +55,20 @@ function deliver(entries: readonly ResizeObserverEntry[]) {
         });
       }
     }
-  });
+  };
+  if (needsReactFlush) flushSync(notify);
+  else notify();
 }
 
-/** Flushes callbacks together before paint; ordinary React updates would leave a stale frame. */
+/** Skip forcing pending React work for batches that only measure or schedule future work. */
 export function observeResize(
   elements: Element | readonly Element[],
   callback: ResizeCallback,
+  { syncReact = true }: { syncReact?: boolean } = {},
 ): () => void {
   if (typeof ResizeObserver === "undefined") return () => {};
   const shared = (observer ??= new ResizeObserver(deliver));
-  const subscription: Subscription = { callback, active: true };
+  const subscription: Subscription = { callback, syncReact, active: true };
   const observed: readonly Element[] = Array.isArray(elements) ? elements : [elements as Element];
   for (const element of observed) {
     const target = targets.get(element);

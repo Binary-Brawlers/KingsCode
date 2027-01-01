@@ -37,7 +37,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
-import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
+import { resolveTimelineIsAtEnd, TIMELINE_MINIMAP_MAX_STRIPS } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
 import {
   type PendingApproval,
@@ -607,6 +607,37 @@ describe("MessagesTimeline messages", () => {
     expect(long!.offsetHeight).toBeGreaterThanOrEqual(foldedHeight * 2);
   });
 
+  it("scrolls on its own layer and keeps panel offsets out of the message rows", async () => {
+    setup();
+    const props = baseProps();
+    await using screen = await renderElement(
+      <div className="h-full [--chat-lane-inset-end:40px]">
+        <MessagesTimeline
+          {...props}
+          topFadeEnabled
+          timelineEntries={[message("Only message", {}, "turn-only")]}
+        />
+      </div>,
+    );
+    await vi.waitFor(() => expect(screen.text()).toContain("Only message"));
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const style = getComputedStyle(viewport);
+    // Either a mask or a missing layer redraws the whole conversation for every scrolled frame.
+    expect(style.maskImage).toBe("none");
+    expect(style.willChange).toBe("scroll-position");
+    expect(style.getPropertyValue("--chat-lane-inset-end")).toBe("40px");
+    expect(
+      getComputedStyle(viewport.firstElementChild!).getPropertyValue("--chat-lane-inset-end"),
+    ).toBe("");
+    // A layer per idle button forces a layer on every message after it.
+    for (const button of viewport.querySelectorAll("button")) {
+      expect(getComputedStyle(button).willChange).toBe("auto");
+    }
+    const fade = screen.container.querySelector("[data-timeline-top-fade]")!;
+    expect(fade.getBoundingClientRect().top).toBe(viewport.getBoundingClientRect().top);
+    expect(getComputedStyle(fade).pointerEvents).toBe("none");
+  });
+
   it("keeps the first and last message headings reachable from either end", async () => {
     setup();
     const props = baseProps();
@@ -728,6 +759,33 @@ describe("MessagesTimeline messages", () => {
         expect(Math.abs(after - before)).toBeLessThan(30);
       });
     }
+
+    // A wheel or trackpad scroll reports no end until it settles. Hold that back and resize.
+    const holdScrollEnd = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener("scrollend", holdScrollEnd, true);
+    onTestFinished(() => window.removeEventListener("scrollend", holdScrollEnd, true));
+    for (let tick = 0; tick < 12; tick += 1) {
+      viewport.scrollTop += 70;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    const box = viewport.getBoundingClientRect();
+    const middle = document.caretPositionFromPoint(
+      box.left + box.width / 2,
+      box.top + box.height / 2,
+    )!;
+    const reading = document.createRange();
+    reading.setStart(middle.offsetNode, middle.offset);
+    const offset = () => reading.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    const during = offset();
+    const textWidth = target.getBoundingClientRect().width;
+    screen.container.style.width = "500px";
+    await vi.waitFor(() => {
+      expect(target.getBoundingClientRect().width).toBeLessThan(textWidth);
+      // The followed line can sit half a screen from this one, so allow for rewrapping between.
+      expect(offset()).toBeGreaterThan(0);
+      expect(offset()).toBeLessThan(viewport.clientHeight);
+      expect(Math.abs(offset() - during)).toBeLessThan(viewport.clientHeight / 2);
+    });
   });
 
   it("disables the minimap's next turn button at the bottom of the thread", async () => {
@@ -793,6 +851,53 @@ describe("MessagesTimeline messages", () => {
         300,
       );
       expect(screen.button("Next turn")).not.toBeDisabled();
+    });
+  });
+
+  it("bounds the minimap of a long thread while every turn stays reachable", async () => {
+    setup();
+    const props = baseProps();
+    const turns = (count: number) =>
+      Array.from({ length: count }, (_, index) => [
+        message(`Question ${index}`, {}, `user-${index}`),
+        message(`Answer ${index}`, { role: "assistant" }, `assistant-${index}`),
+      ]).flat();
+    const entries = turns(400);
+    await using screen = await renderTimeline(entries, props);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const strips = () => [
+      ...screen.container.querySelectorAll<HTMLElement>("[data-minimap-strip]"),
+    ];
+    await vi.waitFor(() => expect(strips().at(-1)?.dataset.inView).toBe("true"));
+    const before = strips();
+    expect(before).toHaveLength(TIMELINE_MINIMAP_MAX_STRIPS);
+    expect(before[0]?.dataset.inView).toBe("false");
+
+    // New turns reuse the mounted strips.
+    await screen.rerender(<MessagesTimeline {...props} timelineEntries={turns(401)} />);
+    const after = strips();
+    expect(after).toHaveLength(before.length);
+    expect(after.every((strip, index) => strip === before[index])).toBe(true);
+
+    // Turn 1 shares a strip with its neighbor, but the keyboard still selects it exactly.
+    const jump = screen.buttons(/^Jump to message/)[0]!;
+    const press = (key: string) =>
+      act(() => {
+        jump.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      });
+    await act(() => jump.focus());
+    await press("Home");
+    await press("ArrowDown");
+    expect(jump.getAttribute("aria-label")).toContain("Question 1");
+    await press("Enter");
+    await vi.waitFor(() => {
+      const row = screen.container.querySelector('[data-message-id="user-1"]');
+      expect(row).not.toBeNull();
+      const offset = row!.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      expect(offset).toBeGreaterThanOrEqual(0);
+      expect(offset).toBeLessThan(100);
+      expect(strips()[0]?.dataset.inView).toBe("true");
+      expect(strips().at(-1)?.dataset.inView).toBe("false");
     });
   });
 

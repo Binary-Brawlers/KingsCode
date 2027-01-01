@@ -7,7 +7,7 @@ import {
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
   resolveThreadSwitchTimeline,
-  timelineHasEphemeralPreviewUrls,
+  timelineCacheBytes,
 } from "../ChatView.logic";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { useThreadKnightWork } from "./useThreadKnightWork";
@@ -50,10 +50,13 @@ export function ThreadTimeline({
   });
   // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- stores the committed ready timeline in the module-level cache used during thread switches
   useLayoutEffect(() => {
-    if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
+    if (detailLoading || entries.length === 0) {
       return;
     }
-    rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
+    rememberReadyThreadTimeline(
+      { threadKey: activeThreadKey, entries },
+      timelineCacheBytes(entries),
+    );
   }, [activeThreadKey, detailLoading, entries]);
   const knightWork = useThreadKnightWork(threadDetailRef);
   return (
