@@ -7,6 +7,7 @@ import type {
 import type { PreparedConnection } from "@kingscode/client-runtime/connection";
 import type {
   EditorId,
+  LaunchEditorInput,
   PreviewAdjustInput,
   PreviewClearProfileError,
   PreviewClearProfileInput,
@@ -85,7 +86,7 @@ export interface KingsCodePlatformHooks {
   listLocalEditors?(): Promise<readonly EditorId[]>;
 
   /** Opens the editor for an eligible local connection. An absent hook is a no-op. */
-  openLocalEditor?(input: { cwd: string; editor: string }): Promise<void>;
+  openLocalEditor?(input: LaunchEditorInput): Promise<void>;
 
   /** Generates a UUID for a peer-thread subscription and its daemon topic. */
   createSubscriptionId(): string;

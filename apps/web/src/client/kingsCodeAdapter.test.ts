@@ -346,7 +346,9 @@ describe("KingsCode adapter preview forwarding", () => {
 describe("kingsCodeAdapter", () => {
   it("refreshes local editors on focus and removes both lifecycle listeners when the session closes", async () => {
     const invoke = vi.fn(async (command: string) =>
-      command === "list_available_editors" ? ["vscode", "unknown-editor"] : undefined,
+      command === "list_available_editors"
+        ? ["vscode", "file-manager", "unknown-editor"]
+        : undefined,
     );
     const target = Object.assign(new EventTarget(), { __TAURI_INTERNALS__: { invoke } });
     const addListener = vi.spyOn(target, "addEventListener");
@@ -381,7 +383,19 @@ describe("kingsCodeAdapter", () => {
             const session = yield* (yield* RpcSessionFactory).connect(
               preparedKingsCodeConnection(),
             );
-            expect((yield* session.initialConfig).availableEditors).toEqual(["vscode"]);
+            const config = yield* session.initialConfig;
+            expect(config.availableEditors).toEqual(["vscode", "file-manager"]);
+            expect(config.shellRevealInFileManager).toBe(true);
+            yield* session.client[WS_METHODS.shellOpenInEditor]({
+              cwd: "/workspace/docs/readme.md",
+              editor: "file-manager",
+              reveal: true,
+            });
+            expect(invoke).toHaveBeenCalledWith(
+              "open_in_editor",
+              { editorId: "file-manager", path: "/workspace/docs/readme.md", reveal: true },
+              undefined,
+            );
             yield* session.client[WS_METHODS.shellOpenInEditor]({
               cwd: "/workspace",
               editor: "vscode",

@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@kingscode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { openInFileManagerLabel } from "../preview/fileExplorerLabel";
 import { fileManagerActionForPath, shouldShowOpenInPicker } from "./OpenInPicker.logic";
 
 describe("shouldShowOpenInPicker", () => {
@@ -36,4 +37,15 @@ describe("fileManagerActionForPath", () => {
       expect(fileManagerActionForPath({ isFolder, isSettled, canReveal })).toBe(action);
     }
   });
+});
+
+it("names the file manager from the platform or explicit reveal kind", () => {
+  for (const [platform, kind, label] of [
+    ["darwin", "finder", "Open in Finder"],
+    ["windows", "file-explorer", "Open in File Explorer"],
+    ["linux", "files", "Open in Files"],
+  ] as const) {
+    expect(openInFileManagerLabel(platform)).toBe(label);
+    expect(openInFileManagerLabel(kind)).toBe(label);
+  }
 });

@@ -681,11 +681,19 @@ pub fn open_in_editor(
     target: &Path,
     registered_roots: &[PathBuf],
     env: &BTreeMap<String, String>,
+    reveal: bool,
 ) -> Result<(), String> {
     let canonical_target = match validate_workspace_path(target, registered_roots) {
         Ok(path) => path,
         Err(err) => return Err(err),
     };
+    if reveal {
+        if editor != ExternalEditor::FileManager {
+            return Err("Only the file manager can reveal a path".to_string());
+        }
+        return tauri_plugin_opener::reveal_item_in_dir(&canonical_target)
+            .map_err(|err| format!("Failed to reveal file: {err}"));
+    }
     let Some(launch_target) = resolve_launch_target(editor, env) else {
         invalidate_detected_editors_cache();
         return Err(format!("External editor '{editor:?}' is not installed"));
@@ -1022,7 +1030,18 @@ mod tests {
         assert!(validate_workspace_path(&file, &[]).is_err());
 
         let registered = ok_or_panic(tempfile::tempdir(), "registered tempdir");
-        assert!(validate_workspace_path(&file, &[registered.path().to_path_buf()]).is_err());
+        let roots = [registered.path().to_path_buf()];
+        assert!(validate_workspace_path(&file, &roots).is_err());
+        let reveal = super::open_in_editor(
+            ExternalEditor::FileManager,
+            &file,
+            &roots,
+            &BTreeMap::new(),
+            true,
+        );
+        assert!(
+            matches!(reveal, Err(message) if message.contains("outside registered workspaces"))
+        );
     }
 
     #[test]
