@@ -577,6 +577,8 @@ struct DesktopUpdateReleaseNote {
     version: String,
     items: Vec<String>,
     total_items: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    released_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -623,6 +625,7 @@ struct DesktopUpdaterState {
     settings: parking_lot::Mutex<update_channel::ChannelSettings>,
     state: parking_lot::Mutex<DesktopUpdateState>,
     pending_update: parking_lot::Mutex<Option<tauri_plugin_updater::Update>>,
+    check_gate: parking_lot::Mutex<UpdateCheckGate>,
     operation_lock: tokio::sync::Mutex<()>,
 }
 
@@ -696,10 +699,14 @@ fn now_iso8601_utc() -> String {
     format_unix_seconds_iso8601(secs)
 }
 
-/// Turns a feed's release notes into popover items. Release notes keep the full changelog in a
-/// collapsed `<details>` block after the highlights; only the highlights are shown in the app, so
+/// Turns a feed's release notes into popover/modal items. Release notes keep the full changelog in
+/// a collapsed `<details>` block after the highlights; only the highlights are shown in the app, so
 /// reading stops there, and headings / HTML lines are skipped.
-fn build_release_notes(version: &str, body: Option<&str>) -> Vec<DesktopUpdateReleaseNote> {
+fn build_release_notes(
+    version: &str,
+    body: Option<&str>,
+    released_at: Option<String>,
+) -> Vec<DesktopUpdateReleaseNote> {
     let Some(raw_body) = body else {
         return Vec::new();
     };
@@ -725,6 +732,7 @@ fn build_release_notes(version: &str, body: Option<&str>) -> Vec<DesktopUpdateRe
         version: version.to_string(),
         items,
         total_items,
+        released_at,
     }]
 }
 
@@ -858,20 +866,88 @@ async fn check_desktop_update(app: tauri::AppHandle) -> DesktopUpdateCheckResult
     run_desktop_update_check(app, false).await
 }
 
-/// First automatic check after launch, then one every few hours while the app stays open.
-const BACKGROUND_UPDATE_CHECK_DELAY: std::time::Duration = std::time::Duration::from_secs(20);
-const BACKGROUND_UPDATE_CHECK_INTERVAL: std::time::Duration =
+/// First automatic check after launch; later quiet checks run only when the window regains focus
+/// after the cooldown has elapsed, so an idle or minimized app never polls in the background.
+const LAUNCH_UPDATE_CHECK_DELAY: std::time::Duration = std::time::Duration::from_secs(20);
+const FOCUS_UPDATE_CHECK_COOLDOWN: std::time::Duration =
     std::time::Duration::from_secs(4 * 60 * 60);
+const FOCUS_UPDATE_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// A backwards wall-clock adjustment larger than this resets the gate instead of stalling checks.
+const MAX_UPDATE_CHECK_CLOCK_SKEW: std::time::Duration =
+    std::time::Duration::from_secs(5 * 60 * 60);
 
-/// Checks the saved track's feed on a timer, so a new release shows as "Update available" without
-/// anyone asking. It only finds and offers updates; installing still waits for the user.
-fn spawn_background_update_checks(app: tauri::AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(BACKGROUND_UPDATE_CHECK_DELAY).await;
-        loop {
-            run_desktop_update_check(app.clone(), true).await;
-            tokio::time::sleep(BACKGROUND_UPDATE_CHECK_INTERVAL).await;
+struct UpdateCheckGate {
+    next_auto_check_at: std::time::SystemTime,
+    in_flight: bool,
+}
+
+impl UpdateCheckGate {
+    fn new(now: std::time::SystemTime) -> Self {
+        Self {
+            next_auto_check_at: now + LAUNCH_UPDATE_CHECK_DELAY,
+            in_flight: false,
         }
+    }
+
+    fn try_claim_auto(&mut self, now: std::time::SystemTime) -> bool {
+        if self.in_flight {
+            return false;
+        }
+        let ready = match now.duration_since(self.next_auto_check_at) {
+            Ok(_) => true,
+            Err(err) => err.duration() > MAX_UPDATE_CHECK_CLOCK_SKEW,
+        };
+        if !ready {
+            return false;
+        }
+        self.in_flight = true;
+        true
+    }
+
+    fn is_claimed(&self) -> bool {
+        self.in_flight
+    }
+
+    fn record_outcome(&mut self, now: std::time::SystemTime, cooldown: std::time::Duration) {
+        self.in_flight = false;
+        self.next_auto_check_at = now + cooldown;
+    }
+
+    fn release_without_check(&mut self) {
+        self.in_flight = false;
+    }
+}
+
+/// Schedules a single quiet check shortly after launch; later quiet checks are driven by window
+/// focus via `maybe_trigger_quiet_update_check`.
+fn spawn_launch_update_check(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(LAUNCH_UPDATE_CHECK_DELAY).await;
+        maybe_trigger_quiet_update_check(app);
+    });
+}
+
+/// Runs a quiet update check when the updater is idle and the cooldown gate has elapsed.
+fn maybe_trigger_quiet_update_check(app: tauri::AppHandle) {
+    let Some(updater_state) = app.try_state::<DesktopUpdaterState>() else {
+        return;
+    };
+    if !updater_state.configured {
+        return;
+    }
+    let status = updater_state.state.lock().status;
+    if matches!(status, "checking" | "downloading" | "downloaded") {
+        return;
+    }
+    let claimed = updater_state
+        .check_gate
+        .lock()
+        .try_claim_auto(std::time::SystemTime::now());
+    if !claimed {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        run_desktop_update_check(app, true).await;
     });
 }
 
@@ -884,9 +960,16 @@ async fn run_desktop_update_check(app: tauri::AppHandle, quiet: bool) -> Desktop
 
     if quiet {
         let current = updater_state.state.lock().clone();
+        if !updater_state.check_gate.lock().is_claimed() {
+            return DesktopUpdateCheckResult {
+                checked: false,
+                state: current,
+            };
+        }
         if !updater_state.configured
             || matches!(current.status, "checking" | "downloading" | "downloaded")
         {
+            updater_state.check_gate.lock().release_without_check();
             return DesktopUpdateCheckResult {
                 checked: false,
                 state: current,
@@ -895,6 +978,7 @@ async fn run_desktop_update_check(app: tauri::AppHandle, quiet: bool) -> Desktop
     }
 
     if !updater_state.configured {
+        updater_state.check_gate.lock().release_without_check();
         let snapshot = {
             let mut guard = updater_state.state.lock();
             *guard = initial_update_state(false);
@@ -920,7 +1004,16 @@ async fn run_desktop_update_check(app: tauri::AppHandle, quiet: bool) -> Desktop
 
     let updater = match build_channel_updater(&app, &updater_state) {
         Ok(instance) => instance,
-        Err((message, _)) if quiet => {
+        Err((message, can_retry)) if quiet => {
+            let cooldown = if can_retry {
+                FOCUS_UPDATE_RETRY_COOLDOWN
+            } else {
+                FOCUS_UPDATE_CHECK_COOLDOWN
+            };
+            updater_state
+                .check_gate
+                .lock()
+                .record_outcome(std::time::SystemTime::now(), cooldown);
             tracing::info!(%message, "Automatic update check skipped");
             return DesktopUpdateCheckResult {
                 checked: false,
@@ -928,6 +1021,15 @@ async fn run_desktop_update_check(app: tauri::AppHandle, quiet: bool) -> Desktop
             };
         }
         Err((message, can_retry)) => {
+            let cooldown = if can_retry {
+                FOCUS_UPDATE_RETRY_COOLDOWN
+            } else {
+                FOCUS_UPDATE_CHECK_COOLDOWN
+            };
+            updater_state
+                .check_gate
+                .lock()
+                .record_outcome(std::time::SystemTime::now(), cooldown);
             let snapshot = {
                 let mut guard = updater_state.state.lock();
                 guard.status = "error";
@@ -948,8 +1050,19 @@ async fn run_desktop_update_check(app: tauri::AppHandle, quiet: bool) -> Desktop
     match updater.check().await {
         Ok(Some(update)) => {
             let version = update.version.clone();
-            let notes = build_release_notes(&version, update.body.as_deref());
+            let released_at = match update.date {
+                Some(date) => match u64::try_from(date.unix_timestamp()) {
+                    Ok(secs) => Some(format_unix_seconds_iso8601(secs)),
+                    Err(_) => None,
+                },
+                None => None,
+            };
+            let notes = build_release_notes(&version, update.body.as_deref(), released_at);
             *updater_state.pending_update.lock() = Some(update);
+            updater_state
+                .check_gate
+                .lock()
+                .record_outcome(std::time::SystemTime::now(), FOCUS_UPDATE_CHECK_COOLDOWN);
             let snapshot = {
                 let mut guard = updater_state.state.lock();
                 guard.status = "available";
@@ -971,6 +1084,10 @@ async fn run_desktop_update_check(app: tauri::AppHandle, quiet: bool) -> Desktop
         }
         Ok(None) => {
             *updater_state.pending_update.lock() = None;
+            updater_state
+                .check_gate
+                .lock()
+                .record_outcome(std::time::SystemTime::now(), FOCUS_UPDATE_CHECK_COOLDOWN);
             let snapshot = {
                 let mut guard = updater_state.state.lock();
                 guard.status = "up-to-date";
@@ -991,6 +1108,7 @@ async fn run_desktop_update_check(app: tauri::AppHandle, quiet: bool) -> Desktop
             }
         }
         Err(err) => {
+            let is_missing_release = matches!(err, tauri_plugin_updater::Error::ReleaseNotFound);
             let message = match err {
                 // Every feed URL answered without a release, e.g. the track has none yet.
                 tauri_plugin_updater::Error::ReleaseNotFound => {
@@ -998,6 +1116,15 @@ async fn run_desktop_update_check(app: tauri::AppHandle, quiet: bool) -> Desktop
                 }
                 other => other.to_string(),
             };
+            let cooldown = if is_missing_release {
+                FOCUS_UPDATE_CHECK_COOLDOWN
+            } else {
+                FOCUS_UPDATE_RETRY_COOLDOWN
+            };
+            updater_state
+                .check_gate
+                .lock()
+                .record_outcome(std::time::SystemTime::now(), cooldown);
             if quiet {
                 tracing::info!(%message, "Automatic update check failed");
                 return DesktopUpdateCheckResult {
@@ -1761,10 +1888,13 @@ pub fn run() {
                 settings: parking_lot::Mutex::new(channel_settings),
                 state: parking_lot::Mutex::new(initial_state),
                 pending_update: parking_lot::Mutex::new(None),
+                check_gate: parking_lot::Mutex::new(UpdateCheckGate::new(
+                    std::time::SystemTime::now(),
+                )),
                 operation_lock: tokio::sync::Mutex::new(()),
             });
             if updater_configured {
-                spawn_background_update_checks(app.handle().clone());
+                spawn_launch_update_check(app.handle().clone());
             }
 
             app.manage(preview::PreviewManager::default());
@@ -1892,7 +2022,9 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Focused(focused) => {
                     let _ = main_focused_tx.send(*focused);
-                    if !focused {
+                    if *focused {
+                        maybe_trigger_quiet_update_check(window_for_events.app_handle().clone());
+                    } else {
                         bot_pet::keep_pet_on_top(window_for_events.app_handle());
                     }
                 }
@@ -2008,30 +2140,77 @@ mod tests {
 
     #[test]
     fn build_release_notes_splits_and_cleans_bullets() {
-        let notes = build_release_notes("0.2.0", Some("- First fix\n\n* Second feature\n"));
+        let notes = build_release_notes(
+            "0.2.0",
+            Some("- First fix\n\n* Second feature\n"),
+            Some("2026-01-01T00:00:00Z".to_string()),
+        );
         assert_eq!(
             notes,
             vec![DesktopUpdateReleaseNote {
                 version: "0.2.0".to_string(),
                 items: vec!["First fix".to_string(), "Second feature".to_string()],
                 total_items: 2,
+                released_at: Some("2026-01-01T00:00:00Z".to_string()),
             }]
         );
-        assert!(build_release_notes("0.2.0", None).is_empty());
+        assert!(build_release_notes("0.2.0", None, None).is_empty());
     }
 
     #[test]
     fn build_release_notes_keeps_only_highlights_before_the_full_changelog() {
         let body = "## Highlights\n\n- **Faster startup.** Opens in half the time.\n\n<details>\n<summary>Full changelog</summary>\n\n* fix: something by @someone\n</details>\n";
-        let notes = build_release_notes("0.2.0", Some(body));
+        let notes = build_release_notes("0.2.0", Some(body), None);
         assert_eq!(
             notes,
             vec![DesktopUpdateReleaseNote {
                 version: "0.2.0".to_string(),
                 items: vec!["**Faster startup.** Opens in half the time.".to_string()],
                 total_items: 1,
+                released_at: None,
             }]
         );
+    }
+
+    #[test]
+    fn update_check_gate_respects_launch_delay_in_flight_and_cooldown() {
+        let start = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let mut gate = UpdateCheckGate::new(start);
+
+        // Focus during the initial launch delay must not preempt the launch check.
+        assert!(!gate.is_claimed());
+        assert!(!gate.try_claim_auto(start + Duration::from_secs(5)));
+        assert!(gate.try_claim_auto(start + LAUNCH_UPDATE_CHECK_DELAY));
+        assert!(gate.is_claimed());
+        // Concurrent focus events while in flight are ignored.
+        assert!(!gate.try_claim_auto(start + LAUNCH_UPDATE_CHECK_DELAY + Duration::from_secs(1)));
+
+        // Releasing without completing a check allows a later focus to retry immediately.
+        gate.release_without_check();
+        assert!(!gate.is_claimed());
+        assert!(gate.try_claim_auto(start + LAUNCH_UPDATE_CHECK_DELAY + Duration::from_secs(2)));
+
+        // Completing a check enforces the cooldown window.
+        let checked_at = start + Duration::from_secs(30);
+        gate.record_outcome(checked_at, FOCUS_UPDATE_CHECK_COOLDOWN);
+        assert!(!gate.is_claimed());
+        assert!(!gate.try_claim_auto(checked_at + Duration::from_secs(60)));
+        assert!(
+            !gate.try_claim_auto(checked_at + FOCUS_UPDATE_CHECK_COOLDOWN - Duration::from_secs(1))
+        );
+        assert!(gate.try_claim_auto(checked_at + FOCUS_UPDATE_CHECK_COOLDOWN));
+
+        // Transient failure uses the shorter retry cooldown.
+        let failed_at = checked_at + FOCUS_UPDATE_CHECK_COOLDOWN + Duration::from_secs(10);
+        gate.record_outcome(failed_at, FOCUS_UPDATE_RETRY_COOLDOWN);
+        assert!(!gate.try_claim_auto(failed_at + Duration::from_secs(10 * 60)));
+        assert!(gate.try_claim_auto(failed_at + FOCUS_UPDATE_RETRY_COOLDOWN));
+
+        // Large backwards wall-clock jumps recover instead of stalling forever.
+        let future = failed_at + FOCUS_UPDATE_RETRY_COOLDOWN;
+        gate.record_outcome(future, FOCUS_UPDATE_CHECK_COOLDOWN);
+        let rolled_back = future - MAX_UPDATE_CHECK_CLOCK_SKEW - Duration::from_secs(60);
+        assert!(gate.try_claim_auto(rolled_back));
     }
 
     #[test]
