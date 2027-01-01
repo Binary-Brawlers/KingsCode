@@ -7,6 +7,8 @@ import {
   resolveTimelineMinimapHeightStyle,
   resolveTimelineMinimapIndexFromPointer,
   resolveTimelineMinimapNavigationInteractive,
+  resolveTimelineMinimapStripCount,
+  resolveTimelineMinimapStripIndex,
   resolveTimelineMinimapTopPercent,
   TIMELINE_MINIMAP_MIN_ITEMS,
 } from "./MessagesTimeline.logic";
@@ -47,7 +49,7 @@ export function TimelineMinimap({
   canGoBack: boolean;
   canGoForward: boolean;
   items: ReadonlyArray<TimelineMinimapItem>;
-  stripMap: Map<string, HTMLSpanElement>;
+  stripMap: Map<number, HTMLSpanElement>;
   onWheel: (event: WheelEvent) => void;
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
@@ -198,8 +200,12 @@ export function TimelineMinimap({
             type="button"
           >
             <MinimapStrips
-              items={items}
-              resolvedActiveIndex={resolvedActiveIndex}
+              count={resolveTimelineMinimapStripCount(items.length)}
+              activeStripIndex={
+                resolvedActiveIndex === null
+                  ? null
+                  : resolveTimelineMinimapStripIndex(resolvedActiveIndex, items.length)
+              }
               stripMap={stripMap}
             />
             {activeItem ? (
@@ -240,56 +246,76 @@ export function TimelineMinimap({
   );
 }
 
-// Scrolling changes the navigation buttons, but strip visibility is updated
-// directly by the timeline. Keep the strip elements and their refs mounted.
+// Strips are keyed by slot, not by turn: streamed text and, once a long thread
+// fills every slot, new turns leave them alone. The timeline updates their
+// in-view state directly, so the elements and their refs stay mounted.
 const MinimapStrips = memo(function MinimapStrips({
-  items,
-  resolvedActiveIndex,
+  count,
+  activeStripIndex,
   stripMap,
 }: {
-  items: ReadonlyArray<TimelineMinimapItem>;
-  resolvedActiveIndex: number | null;
-  stripMap: Map<string, HTMLSpanElement>;
+  count: number;
+  activeStripIndex: number | null;
+  stripMap: Map<number, HTMLSpanElement>;
 }) {
   return (
     <>
-      {items.map((item, index) => {
-        const top = `${resolveTimelineMinimapTopPercent(index, items.length)}%`;
-        const activeDistance =
-          resolvedActiveIndex === null ? null : Math.abs(index - resolvedActiveIndex);
-        return (
-          // Compositor-friendly on purpose: in-view state and the hover
-          // fisheye animate constantly (every scroll tick and streaming
-          // update flips a band of strips), so the strip animates only
-          // transform and opacity.
-          <span
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
-              activeDistance === 0 ? "bg-muted-foreground/60" : "bg-muted-foreground/25",
-              activeDistance === 0
-                ? "scale-x-100"
-                : activeDistance === 1
-                  ? "scale-x-[0.667]"
-                  : activeDistance === 2
-                    ? "scale-x-[0.417]"
-                    : "scale-x-[0.333]",
-            )}
-            data-in-view="false"
-            data-minimap-strip
-            key={item.id}
-            ref={(node) => {
-              if (node) {
-                stripMap.set(item.id, node);
-              } else {
-                stripMap.delete(item.id);
-              }
-            }}
-            style={{ top }}
-          />
-        );
-      })}
+      {Array.from({ length: count }, (_, index) => (
+        <MinimapStrip
+          key={index}
+          index={index}
+          count={count}
+          // Clamped so hovering only re-renders the strips inside the fisheye.
+          activeDistance={
+            activeStripIndex === null ? 3 : Math.min(3, Math.abs(index - activeStripIndex))
+          }
+          stripMap={stripMap}
+        />
+      ))}
     </>
+  );
+});
+
+const MinimapStrip = memo(function MinimapStrip({
+  index,
+  count,
+  activeDistance,
+  stripMap,
+}: {
+  index: number;
+  count: number;
+  activeDistance: number;
+  stripMap: Map<number, HTMLSpanElement>;
+}) {
+  return (
+    // Compositor-friendly on purpose: in-view state and the hover
+    // fisheye animate constantly (every scroll tick and streaming
+    // update flips a band of strips), so the strip animates only
+    // transform and opacity.
+    <span
+      aria-hidden="true"
+      className={cn(
+        "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
+        activeDistance === 0 ? "bg-muted-foreground/60" : "bg-muted-foreground/25",
+        activeDistance === 0
+          ? "scale-x-100"
+          : activeDistance === 1
+            ? "scale-x-[0.667]"
+            : activeDistance === 2
+              ? "scale-x-[0.417]"
+              : "scale-x-[0.333]",
+      )}
+      data-in-view="false"
+      data-minimap-strip
+      ref={(node) => {
+        if (node) {
+          stripMap.set(index, node);
+        } else {
+          stripMap.delete(index);
+        }
+      }}
+      style={{ top: `${resolveTimelineMinimapTopPercent(index, count)}%` }}
+    />
   );
 });
 
