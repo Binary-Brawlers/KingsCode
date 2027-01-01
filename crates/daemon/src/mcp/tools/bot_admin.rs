@@ -1,8 +1,5 @@
-//! The `bots_*` tools: creating and managing bots from a thread the user allowed to do it.
-//!
-//! Only the user turns this on, per thread (`thread.set_bot_manager`), and every call checks it
-//! again, since agents cache their tool list. Bot chats and delegated subagents never get it, so
-//! a bot cannot make or change other bots here.
+//! Normal user threads can manage knights with approval cards. Trusted managers may make
+//! routine edits directly. Only trusted managers may delete. Bot chats and delegated threads cannot use these tools.
 //!
 //! Creating or deleting a bot always asks the user on a card. So does anything that would let a
 //! thread act through a bot with more access than it has itself: giving a bot that access, or
@@ -10,18 +7,22 @@
 //! was told before, since that may not have needed a card. A card nobody answers times out, and
 //! nothing happens.
 
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use kingscode_core::ScheduledTaskRecord;
 use kingscode_protocol::{
     AutomationCondition, AutomationTrigger, Bot, BotEventTriggerUpsertInput, BotHomeFile,
     BotItemStatus, BotScheduleUpsertInput, InteractionMode, RuntimeMode,
     ScheduledTaskUpsertSchedule, TaskModelSelection, Thread,
 };
+use kingscode_protocol::{BotKnowledgeEntry, BotKnowledgeKind};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
+use tokio::io::AsyncReadExt;
 
 use super::bots::{
     MAX_COMMENT_CHARS, MAX_ID_CHARS, MAX_SCHEDULE_PROMPT_CHARS, MAX_SCHEDULE_TITLE_CHARS,
@@ -54,13 +55,22 @@ const MAX_CARD_CHARS: usize = 4_000;
 /// How much of a new bot's instructions its card quotes when the bot has no extra access.
 const CARD_EXCERPT_CHARS: usize = 400;
 
-const NOT_ALLOWED: &str = "This thread cannot manage knights (bots). The user can allow it with \"Allow managing knights\" in this thread's menu.";
+const MAX_KNOWLEDGE_FILES_PER_CALL: usize = 10;
+const MAX_KNOWLEDGE_LINKS_PER_CALL: usize = 10;
+const MAX_KNOWLEDGE_TOTAL_BYTES: usize = 10 * 1024 * 1024;
+
+const NOT_ALLOWED: &str =
+    "This thread cannot manage knights or its management permission was revoked.";
 const PLAN_MODE: &str = "Plan-mode threads can look at knights (bots) but not change them.";
 const BOT_CHANGED: &str = "The knight changed while waiting for the user. Nothing was changed.";
 
 /// Whether `thread` may use these tools at all.
-pub(super) fn is_manager(thread: &Thread) -> bool {
-    thread.can_manage_bots == Some(true) && thread.bot_id.is_none() && thread.subagent.is_none()
+pub(super) fn can_access(thread: &Thread) -> bool {
+    thread.bot_id.is_none() && thread.subagent.is_none()
+}
+
+pub(super) fn is_trusted_manager(thread: &Thread) -> bool {
+    can_access(thread) && thread.can_manage_bots == Some(true)
 }
 
 fn bot_id_schema() -> Value {
@@ -111,12 +121,38 @@ fn profile_properties(access: &str) -> Map<String, Value> {
     properties
 }
 
-pub(super) fn specs() -> Vec<ToolSpec> {
+pub(super) fn specs(trusted_manager: bool) -> Vec<ToolSpec> {
+    let mut create =
+        profile_properties("What it may do without asking. Defaults to approval-required.");
+    let metadata = json!({"title":{"type":"string","maxLength":160},"note":{"type":"string","maxLength":1000},"tag":{"type":"string","maxLength":64}});
+    let mut file = metadata.clone();
+    let mut link = metadata;
+    if let Some(props) = file.as_object_mut() {
+        props.extend([
+            ("path".into(),json!({"type":"string","description":"Project, worktree or current thread attachment path."})),
+            ("file_name".into(),json!({"type":"string","description":"Safe basename. Required for inline content."})),
+            ("content".into(),json!({"type":"string","description":"Inline text or markdown instead of a path."})),
+            ("kind".into(),json!({"type":"string","enum":["file","image"]})),
+        ]);
+    }
+    if let Some(props) = link.as_object_mut() {
+        props.insert("url".into(), json!({"type":"string"}));
+        props.insert("snapshot".into(), json!({"type":"boolean","default":false}));
+    }
+    create.insert("knowledge_files".into(),json!({"type":"array","maxItems":MAX_KNOWLEDGE_FILES_PER_CALL,"items":{"type":"object","properties":file}}));
+    create.insert("knowledge_links".into(),json!({"type":"array","maxItems":MAX_KNOWLEDGE_LINKS_PER_CALL,"items":{"type":"object","properties":link,"required":["url"]}}));
+    let mut add = serde_json::Map::new();
+    add.insert("bot_id".into(), bot_id_schema());
+    for fields in [file, link] {
+        if let Value::Object(props) = fields {
+            add.extend(props);
+        }
+    }
     let mut update = profile_properties(
         "What it may do without asking. More than this thread has needs the user's approval.",
     );
     update.insert("bot_id".to_string(), bot_id_schema());
-    vec![
+    let mut specs = vec![
         ToolSpec {
             name: "bots_list",
             description: "List every knight. A knight is the user's own specialist agent; the app calls it a knight, these tools call it a bot. Gives its id, purpose, access, whether it is paused, and how many of its items wait on the user.",
@@ -137,12 +173,27 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "bots_create",
-            description: "Create a knight (a bot, in these tools): a specialist agent of the user's own. Call it a knight when you talk to the user. The user approves it on a card. A new knight does nothing until it has a schedule or trigger (bots_schedule_save, bots_trigger_save) or is run with bots_run_now.",
+            description: "Create any specialist or lead/boss knight directly from chat with user approval on a card. Write comprehensive instructions (SOUL.md). For boss, lead or reviewer knights explain peer collaboration with bot_list, bot_assign_step, bot_check_peer, bot_artifact_attach and bot_message_peer. Attach .md or reference files via knowledge_files (path or file_name + content, 3 MB each, 10 MiB total) and URLs via knowledge_links. Reply with [Customize appearance](customizeLink) using the returned URL and the @slug handle to summon the knight.",
             input_schema: json!({
                 "type": "object",
-                "properties": profile_properties("What it may do without asking. Defaults to approval-required."),
+                "properties": create,
                 "required": ["name", "purpose"],
             }),
+        },
+        ToolSpec {
+            name: "bots_knowledge_list",
+            description: "List a knight's knowledge entries and their ids.",
+            input_schema: json!({"type":"object","properties":{"bot_id":bot_id_schema()},"required":["bot_id"]}),
+        },
+        ToolSpec {
+            name: "bots_knowledge_add",
+            description: "Attach one reference to a knight. Supply a path, inline content with file_name, or an HTTP(S) url.",
+            input_schema: json!({"type":"object","properties":add,"required":["bot_id"]}),
+        },
+        ToolSpec {
+            name: "bots_knowledge_delete",
+            description: "Remove one knowledge entry from a knight.",
+            input_schema: json!({"type":"object","properties":{"bot_id":bot_id_schema(),"entry_id":{"type":"string"}},"required":["bot_id","entry_id"]}),
         },
         ToolSpec {
             name: "bots_update",
@@ -284,7 +335,11 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                 "required": ["bot_id", "number"],
             }),
         },
-    ]
+    ];
+    if !trusted_manager {
+        specs.retain(|tool| !tool.name.contains("delete"));
+    }
+    specs
 }
 
 fn runs_in_schema() -> Value {
@@ -315,6 +370,9 @@ fn start<'a>(ctx: &'a ToolContext, name: &str, args: &'a Value) -> Option<ToolFu
         "bots_list" => Box::pin(list(ctx)),
         "bots_status" => Box::pin(status(ctx, args)),
         "bots_create" => Box::pin(create(ctx, args)),
+        "bots_knowledge_list" => Box::pin(knowledge_list(ctx, args)),
+        "bots_knowledge_add" => Box::pin(knowledge_add(ctx, args)),
+        "bots_knowledge_delete" => Box::pin(knowledge_delete(ctx, args)),
         "bots_update" => Box::pin(update(ctx, args)),
         "bots_delete" => Box::pin(delete(ctx, args)),
         "bots_set_paused" => Box::pin(set_paused(ctx, args)),
@@ -348,11 +406,10 @@ async fn rpc(state: &Arc<DaemonState>, method: &str, params: Value) -> Result<Va
     }
 }
 
-/// The calling thread, when the user lets it manage bots. Read on every call, so turning the
-/// permission off stops a session that still lists the tools.
+/// Recheck the caller even when the provider cached its tool list.
 async fn reader(ctx: &ToolContext) -> Result<Thread, String> {
     match ctx.state.store.get_thread(&ctx.session.thread_id).await {
-        Ok(thread) if is_manager(&thread) => Ok(thread),
+        Ok(thread) if can_access(&thread) => Ok(thread),
         _ => Err(NOT_ALLOWED.to_string()),
     }
 }
@@ -364,6 +421,25 @@ async fn writer(ctx: &ToolContext) -> Result<Thread, String> {
             Err(PLAN_MODE.to_string())
         }
         other => other,
+    }
+}
+
+/// Deletion requires explicit management permission, even for cached tool calls.
+async fn trusted_writer(ctx: &ToolContext) -> Result<Thread, String> {
+    match reader(ctx).await {
+        Ok(thread) if !is_trusted_manager(&thread) => Err(NOT_ALLOWED.to_string()),
+        Ok(thread) if thread.interaction_mode == InteractionMode::Plan => {
+            Err(PLAN_MODE.to_string())
+        }
+        other => other,
+    }
+}
+
+async fn recheck_writer(ctx: &ToolContext, was_trusted: bool) -> Result<(), String> {
+    match writer(ctx).await {
+        Ok(now) if was_trusted && !is_trusted_manager(&now) => Err(NOT_ALLOWED.to_string()),
+        Ok(_) => Ok(()),
+        Err(message) => Err(message),
     }
 }
 
@@ -543,6 +619,13 @@ fn full_card_text(lines: &CardLines<'_>) -> Result<String, String> {
     Ok(text)
 }
 
+fn routine_card_text(lines: &CardLines<'_>) -> String {
+    lines
+        .iter()
+        .map(|(label, value)| format!(" {label}: {}.", on_one_line(&excerpt(value))))
+        .collect()
+}
+
 /// Whether acting through a bot with `access` would reach further than `caller` can itself.
 fn exceeds(access: RuntimeMode, caller: &Thread) -> bool {
     runtime_mode_rank(access) > runtime_mode_rank(caller.runtime_mode)
@@ -567,8 +650,7 @@ async fn reach(ctx: &ToolContext, bot: &Bot) -> Result<RuntimeMode, String> {
         }))
 }
 
-/// Lets `caller` do something to `bot`, asking the user first when the bot has, or is about to
-/// get (`new_access`), more access than the thread. `action` completes "… the knight".
+/// Only trusted managers can skip approval, and only within their own access.
 async fn allow_change(
     ctx: &ToolContext,
     caller: &Thread,
@@ -582,31 +664,38 @@ async fn allow_change(
         Err(message) => return Err(message),
     };
     let raised = new_access.filter(|access| exceeds(*access, caller));
-    if !exceeds(reach_before, caller) && raised.is_none() {
+    let needs_escalation_card = exceeds(reach_before, caller) || raised.is_some();
+    let was_trusted = is_trusted_manager(caller);
+    if !needs_escalation_card && was_trusted {
         return Ok(());
     }
-    let details = match full_card_text(lines) {
-        Ok(details) => details,
-        Err(message) => return Err(message),
+    let name = on_one_line(&bot.name);
+    let question = if needs_escalation_card {
+        let details = match full_card_text(lines) {
+            Ok(details) => details,
+            Err(message) => return Err(message),
+        };
+        let access = match raised {
+            Some(access) => format!(
+                "It would get more access than this thread: {}.",
+                access_name(access)
+            ),
+            None if reach_before != bot.runtime_mode => format!(
+                "One of its chats has more access than this thread: {}.",
+                access_name(reach_before)
+            ),
+            None => format!(
+                "It has more access than this thread: {}.",
+                access_name(bot.runtime_mode)
+            ),
+        };
+        format!("{action} the knight \"{name}\". {access}{details}")
+    } else {
+        format!(
+            "{action} the knight \"{name}\".{}",
+            routine_card_text(lines)
+        )
     };
-    let access = match raised {
-        Some(access) => format!(
-            "It would get more access than this thread: {}.",
-            access_name(access)
-        ),
-        None if reach_before != bot.runtime_mode => format!(
-            "One of its chats has more access than this thread: {}.",
-            access_name(reach_before)
-        ),
-        None => format!(
-            "It has more access than this thread: {}.",
-            access_name(bot.runtime_mode)
-        ),
-    };
-    let question = format!(
-        "{action} the knight \"{}\". {access}{details}",
-        on_one_line(&bot.name)
-    );
     if let Err(message) = ask_to_allow(
         ctx,
         caller,
@@ -618,7 +707,7 @@ async fn allow_change(
     {
         return Err(message);
     }
-    still_allowed(ctx, bot, reach_before).await
+    still_allowed(ctx, bot, reach_before, was_trusted).await
 }
 
 /// Checks nothing the user's yes rested on changed while the card was open.
@@ -626,8 +715,9 @@ async fn still_allowed(
     ctx: &ToolContext,
     bot: &Bot,
     reach_before: RuntimeMode,
+    was_trusted: bool,
 ) -> Result<(), String> {
-    if let Err(message) = writer(ctx).await {
+    if let Err(message) = recheck_writer(ctx, was_trusted).await {
         return Err(message);
     }
     let now = match bot_by_id(ctx, &bot.id).await {
@@ -703,6 +793,18 @@ fn bot_json(bot: &Bot) -> Map<String, Value> {
     let mut summary = Map::new();
     for (key, value) in [
         ("botId", json!(bot.id)),
+        ("slug", json!(bot.slug)),
+        (
+            "profileLink",
+            json!(format!("kingscode-knight://{}", bot.id)),
+        ),
+        (
+            "customizeLink",
+            json!(format!(
+                "kingscode-knight://{}?tab=setup&section=profile",
+                bot.id
+            )),
+        ),
         ("name", json!(bot.name)),
         ("purpose", json!(bot.purpose)),
         ("paused", json!(bot.paused)),
@@ -812,6 +914,10 @@ async fn status(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
         Err(message) => return Err(message),
     };
     let mut result = bot_json(&bot);
+    match knowledge_entries(ctx, &bot.id).await {
+        Ok(entries) => result.insert("knowledge".into(), Value::Array(entries)),
+        Err(message) => return Err(message),
+    };
     let runs: Vec<Value> = runs
         .iter()
         .map(|run| {
@@ -893,6 +999,394 @@ fn excerpt(text: &str) -> String {
     format!("{opening}… (the first {CARD_EXCERPT_CHARS} of {total} characters)")
 }
 
+/// Keep the reviewed bytes in memory. Never reopen a path after approval.
+struct PreparedKnowledge {
+    params: Map<String, Value>,
+    bytes: Option<Vec<u8>>,
+    description: String,
+}
+
+impl PreparedKnowledge {
+    fn card_lines(&self, show_text: bool) -> Vec<(&str, &str)> {
+        let mut lines = vec![("Knowledge", self.description.as_str())];
+        for (key, label) in [("title", "Title"), ("note", "Note"), ("tag", "Tag")] {
+            if let Some(text) = self.params.get(key).and_then(Value::as_str) {
+                lines.push((label, text));
+            }
+        }
+        // Check the actual bytes, even when a caller renamed a text file as an image.
+        if show_text
+            && let Some(bytes) = &self.bytes
+            && let Ok(text) = std::str::from_utf8(bytes)
+        {
+            lines.push(("Content", text));
+        }
+        lines
+    }
+
+    async fn attach(mut self, ctx: &ToolContext, id: &str) -> Result<Value, String> {
+        self.params.insert("id".into(), json!(id));
+        let method = if let Some(bytes) = self.bytes {
+            self.params.insert(
+                "contentBase64".into(),
+                Value::String(STANDARD.encode(bytes)),
+            );
+            "bots.knowledge.addFile"
+        } else {
+            "bots.knowledge.addLink"
+        };
+        match rpc(&ctx.state, method, Value::Object(self.params)).await {
+            Ok(result) => {
+                match typed::<kingscode_protocol::BotKnowledgeMutationResult>(result, "knowledge") {
+                    Ok(result) => Ok(knowledge_summary(&result.entry, false)),
+                    Err(message) => Err(message),
+                }
+            }
+            Err(message) => Err(format!("{}: {message}", self.description)),
+        }
+    }
+}
+
+fn knowledge_metadata(spec: &Value) -> Result<Map<String, Value>, String> {
+    let mut params = Map::new();
+    for (key, limit) in [("title", 160), ("note", 1000), ("tag", 64)] {
+        match optional_text(spec, key, limit) {
+            Ok(Some(text)) => {
+                params.insert(key.into(), Value::String(text));
+            }
+            Ok(None) => {}
+            Err(message) => return Err(message),
+        }
+    }
+    Ok(params)
+}
+
+async fn knowledge_roots(ctx: &ToolContext, caller: &Thread) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(worktree) = &caller.worktree_path
+        && let Ok(root) = tokio::fs::canonicalize(worktree).await
+    {
+        roots.push(root);
+    }
+    if let Ok(project) = ctx.state.store.get_project(&caller.project_id).await
+        && let Ok(root) = tokio::fs::canonicalize(project.root_path).await
+    {
+        roots.push(root);
+    }
+    if !caller.id.is_empty()
+        && caller
+            .id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && let Ok(root) =
+            tokio::fs::canonicalize(ctx.state.store.db().blobs_dir().join(&caller.id)).await
+    {
+        roots.push(root);
+    }
+    roots
+}
+
+async fn read_knowledge_file(roots: &[PathBuf], path: &Path) -> Result<(String, Vec<u8>), String> {
+    for root in roots {
+        let Ok(resolved) = tokio::fs::canonicalize(root.join(path)).await else {
+            continue;
+        };
+        if !resolved.starts_with(root)
+            || !tokio::fs::metadata(&resolved)
+                .await
+                .is_ok_and(|m| m.is_file())
+        {
+            continue;
+        }
+        let Some(name) = resolved.file_name().and_then(|s| s.to_str()) else {
+            return Err("Invalid knowledge file name.".into());
+        };
+        let file = match tokio::fs::File::open(&resolved).await {
+            Ok(file) => file,
+            Err(err) => return Err(format!("Could not open {name}: {err}")),
+        };
+        let mut bytes = Vec::new();
+        return match file
+            .take((bot_home::MAX_KNOWLEDGE_FILE_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .await
+        {
+            Ok(_) => Ok((name.to_string(), bytes)),
+            Err(err) => Err(format!("Could not read {name}: {err}")),
+        };
+    }
+    Err("Knowledge path must be a regular file inside the worktree, project or this thread's attachments.".into())
+}
+
+fn knowledge_mime(name: &str, inline: bool) -> &'static str {
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("md" | "markdown") => "text/markdown",
+        Some("txt") => "text/plain",
+        Some("json") => "application/json",
+        Some("yaml" | "yml") => "application/yaml",
+        Some("csv") => "text/csv",
+        Some("pdf") => "application/pdf",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        _ if inline => "text/plain",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn prepare_knowledge_files(
+    ctx: &ToolContext,
+    caller: &Thread,
+    specs: &[Value],
+) -> Result<Vec<PreparedKnowledge>, String> {
+    if specs.len() > MAX_KNOWLEDGE_FILES_PER_CALL {
+        return Err("At most 10 knowledge files per call.".into());
+    }
+    let roots = if specs.iter().any(|s| s.get("path").is_some()) {
+        knowledge_roots(ctx, caller).await
+    } else {
+        Vec::new()
+    };
+    let mut files = Vec::new();
+    let mut total = 0;
+    for spec in specs {
+        let mut params = match knowledge_metadata(spec) {
+            Ok(params) => params,
+            Err(message) => return Err(message),
+        };
+        let inline = spec.get("content").is_some();
+        let (basename, bytes) = match (spec.get("path"), spec.get("content"), spec.get("url")) {
+            (Some(Value::String(path)), None, None) => {
+                match read_knowledge_file(&roots, Path::new(path)).await {
+                    Ok(file) => file,
+                    Err(message) => return Err(message),
+                }
+            }
+            (None, Some(Value::String(content)), None) => {
+                (String::new(), content.as_bytes().to_vec())
+            }
+            _ => return Err("Supply exactly one file path or inline content.".into()),
+        };
+        total += bytes.len();
+        if bytes.is_empty()
+            || bytes.len() > bot_home::MAX_KNOWLEDGE_FILE_BYTES
+            || total > MAX_KNOWLEDGE_TOTAL_BYTES
+        {
+            return Err(
+                "Knowledge files must be nonempty, at most 3 MB each and 10 MiB total.".into(),
+            );
+        }
+        let name = match spec.get("file_name") {
+            None => basename.as_str(),
+            Some(Value::String(name)) => name.as_str(),
+            _ => return Err("Invalid file_name.".into()),
+        };
+        if name.trim().is_empty()
+            || name == "."
+            || name.contains(['/', '\\'])
+            || name.contains("..")
+            || name.chars().any(char::is_control)
+        {
+            return Err("Provide a safe file_name without path components.".into());
+        }
+        let mime = knowledge_mime(name, inline);
+        let kind = match spec.get("kind") {
+            None if !inline && mime.starts_with("image/") => BotKnowledgeKind::Image,
+            None => BotKnowledgeKind::File,
+            Some(Value::String(kind)) if kind == "file" => BotKnowledgeKind::File,
+            Some(Value::String(kind)) if kind == "image" && !inline => BotKnowledgeKind::Image,
+            _ => return Err("Use file or image for paths and file for inline content.".into()),
+        };
+        let size = if bytes.len() < 1024 {
+            format!("{} B", bytes.len())
+        } else {
+            format!("{:.1} KB", bytes.len() as f64 / 1024.0)
+        };
+        let label = if kind == BotKnowledgeKind::Image {
+            "image"
+        } else {
+            "file"
+        };
+        params.insert("fileName".into(), json!(name));
+        params.insert("mimeType".into(), json!(mime));
+        params.insert("kind".into(), json!(kind));
+        files.push(PreparedKnowledge {
+            params,
+            bytes: Some(bytes),
+            description: format!("{label} {name} ({size})"),
+        });
+    }
+    Ok(files)
+}
+
+fn prepare_knowledge_links(specs: &[Value]) -> Result<Vec<PreparedKnowledge>, String> {
+    if specs.len() > MAX_KNOWLEDGE_LINKS_PER_CALL {
+        return Err("At most 10 knowledge links per call.".into());
+    }
+    let mut links = Vec::new();
+    for spec in specs {
+        let Some(url) = spec.get("url").and_then(Value::as_str) else {
+            return Err("A knowledge link requires a URL.".into());
+        };
+        if spec.get("path").is_some()
+            || spec.get("content").is_some()
+            || url.chars().any(char::is_control)
+        {
+            return Err(
+                "Provide an HTTP(S) URL without file content, path or control characters.".into(),
+            );
+        }
+        let url = match bot_rpc::validate_public_http_url(url) {
+            Ok(url) => url,
+            Err(message) => return Err(message),
+        };
+        let snapshot = match optional_bool(spec, "snapshot") {
+            Ok(value) => value == Some(true),
+            Err(message) => return Err(message),
+        };
+        let mut params = match knowledge_metadata(spec) {
+            Ok(params) => params,
+            Err(message) => return Err(message),
+        };
+        params.insert("url".into(), json!(url.as_str()));
+        params.insert("snapshot".into(), json!(snapshot));
+        let description = if snapshot {
+            format!("Snapshot of {url}")
+        } else {
+            url.to_string()
+        };
+        links.push(PreparedKnowledge {
+            params,
+            bytes: None,
+            description,
+        });
+    }
+    Ok(links)
+}
+
+fn knowledge_summary(entry: &BotKnowledgeEntry, detailed: bool) -> Value {
+    let file_name = entry
+        .path
+        .as_deref()
+        .and_then(|p| Path::new(p).file_name())
+        .and_then(|s| s.to_str());
+    let mut summary = json!({"id":entry.id,"kind":entry.kind,"title":entry.title,"fileName":file_name,"url":entry.url});
+    if detailed && let Some(fields) = summary.as_object_mut() {
+        fields.insert("note".into(), json!(entry.note));
+        fields.insert("tag".into(), json!(entry.tag));
+        fields.insert("sizeBytes".into(), json!(entry.size_bytes));
+    }
+    summary
+}
+
+async fn knowledge_entries(ctx: &ToolContext, id: &str) -> Result<Vec<Value>, String> {
+    let result = match rpc(&ctx.state, "bots.knowledge.list", json!({"id":id})).await {
+        Ok(result) => result,
+        Err(message) => return Err(message),
+    };
+    match typed::<kingscode_protocol::BotKnowledgeListResult>(result, "knowledge") {
+        Ok(result) => Ok(result
+            .entries
+            .iter()
+            .map(|entry| knowledge_summary(entry, true))
+            .collect()),
+        Err(message) => Err(message),
+    }
+}
+
+async fn knowledge_list(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
+    if let Err(message) = reader(ctx).await {
+        return Err(message);
+    }
+    let bot = match bot_arg(ctx, args).await {
+        Ok(bot) => bot,
+        Err(message) => return Err(message),
+    };
+    knowledge_entries(ctx, &bot.id)
+        .await
+        .map(|entries| json!({"entries":entries}))
+}
+
+async fn knowledge_add(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
+    let caller = match writer(ctx).await {
+        Ok(caller) => caller,
+        Err(message) => return Err(message),
+    };
+    let bot = match bot_arg(ctx, args).await {
+        Ok(bot) => bot,
+        Err(message) => return Err(message),
+    };
+    let spec = std::slice::from_ref(args);
+    let prepared = if args.get("url").is_some() {
+        prepare_knowledge_links(spec)
+    } else {
+        prepare_knowledge_files(ctx, &caller, spec).await
+    };
+    let entry = match prepared {
+        Ok(mut entries) => match entries.pop() {
+            Some(entry) => entry,
+            None => return Err("Provide one reference.".into()),
+        },
+        Err(message) => return Err(message),
+    };
+    let lines = entry.card_lines(true);
+    if let Err(message) =
+        allow_change(ctx, &caller, &bot, "Attach knowledge to", None, &lines).await
+    {
+        return Err(message);
+    }
+    entry.attach(ctx, &bot.id).await
+}
+
+async fn knowledge_delete(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
+    let caller = match trusted_writer(ctx).await {
+        Ok(caller) => caller,
+        Err(message) => return Err(message),
+    };
+    let bot = match bot_arg(ctx, args).await {
+        Ok(bot) => bot,
+        Err(message) => return Err(message),
+    };
+    let id = match required_text(args, "entry_id", MAX_ID_CHARS) {
+        Ok(id) => id,
+        Err(message) => return Err(message),
+    };
+    let entries = match knowledge_entries(ctx, &bot.id).await {
+        Ok(entries) => entries,
+        Err(message) => return Err(message),
+    };
+    let Some(entry) = entries
+        .iter()
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(&id))
+    else {
+        return Err("That knight has no knowledge entry with that id.".into());
+    };
+    let description = entry.to_string();
+    if let Err(message) = allow_change(
+        ctx,
+        &caller,
+        &bot,
+        "Remove knowledge from",
+        None,
+        &[("Entry", &description)],
+    )
+    .await
+    {
+        return Err(message);
+    }
+    rpc(
+        &ctx.state,
+        "bots.knowledge.delete",
+        json!({"id":bot.id,"entryId":id}),
+    )
+    .await
+}
+
 async fn create(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
     let caller = match writer(ctx).await {
         Ok(caller) => caller,
@@ -928,23 +1422,41 @@ async fn create(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
     let has_extra_access = exceeds(access, &caller);
     let project_names = project_names(&projects);
     let model_name = model_selection.as_ref().map(model_name);
-    let shown_instructions = instructions.as_deref().map(|text| {
-        if has_extra_access {
-            text.to_string()
-        } else {
-            excerpt(text)
+    let files = match args.get("knowledge_files") {
+        None => &[] as &[Value],
+        Some(Value::Array(files)) => files.as_slice(),
+        _ => return Err("knowledge_files must be an array.".into()),
+    };
+    let mut knowledge = match prepare_knowledge_files(ctx, &caller, files).await {
+        Ok(files) => files,
+        Err(message) => return Err(message),
+    };
+    if let Some(links) = args.get("knowledge_links") {
+        let Some(links) = links.as_array() else {
+            return Err("knowledge_links must be an array.".into());
+        };
+        match prepare_knowledge_links(links) {
+            Ok(links) => knowledge.extend(links),
+            Err(message) => return Err(message),
         }
-    });
+    }
     let mut lines = vec![("Purpose", purpose.as_str()), ("Works in", &project_names)];
     if let Some(model) = &model_name {
         lines.push(("Runs on", model));
     }
-    if let Some(text) = &shown_instructions {
+    if let Some(text) = &instructions {
         lines.push(("Instructions", text));
     }
-    let details = match full_card_text(&lines) {
-        Ok(details) => details,
-        Err(message) => return Err(message),
+    for item in &knowledge {
+        lines.extend(item.card_lines(has_extra_access));
+    }
+    let details = if has_extra_access {
+        match full_card_text(&lines) {
+            Ok(details) => details,
+            Err(message) => return Err(message),
+        }
+    } else {
+        routine_card_text(&lines)
     };
     let question = format!(
         "Create the knight \"{}\". Access: {}{}.{details}",
@@ -961,7 +1473,7 @@ async fn create(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
     {
         return Err(message);
     }
-    if let Err(message) = writer(ctx).await {
+    if let Err(message) = recheck_writer(ctx, is_trusted_manager(&caller)).await {
         return Err(message);
     }
 
@@ -978,17 +1490,38 @@ async fn create(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
         Ok(created) => created,
         Err(message) => return Err(format!("Could not create the bot ({message})")),
     };
-    bot_result(created)
+    let bot = match read_bot(created) {
+        Ok(bot) => bot,
+        Err(message) => return Err(message),
+    };
+    let mut summary = bot_json(&bot);
+    let mut attached = Vec::new();
+    let mut errors = Vec::new();
+    for item in knowledge {
+        match item.attach(ctx, &bot.id).await {
+            Ok(entry) => attached.push(entry),
+            Err(message) => errors.push(message),
+        }
+    }
+    summary.insert("attachedKnowledge".into(), Value::Array(attached));
+    if !errors.is_empty() {
+        summary.insert("knowledgeErrors".into(), json!(errors));
+    }
+    Ok(Value::Object(summary))
 }
 
 /// The `{ bot }` a `bots.*` change returns, in the shape these tools use.
 fn bot_result(result: Value) -> Result<Value, String> {
+    read_bot(result).map(|bot| Value::Object(bot_json(&bot)))
+}
+
+fn read_bot(result: Value) -> Result<Bot, String> {
     match result
         .get("bot")
         .cloned()
         .map(serde_json::from_value::<Bot>)
     {
-        Some(Ok(bot)) => Ok(Value::Object(bot_json(&bot))),
+        Some(Ok(bot)) => Ok(bot),
         _ => Err("KingsCode could not read the bot back. Check it with bots_list.".to_string()),
     }
 }
@@ -1107,7 +1640,7 @@ async fn update(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
 }
 
 async fn delete(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
-    let caller = match writer(ctx).await {
+    let caller = match trusted_writer(ctx).await {
         Ok(caller) => caller,
         Err(message) => return Err(message),
     };
@@ -1124,7 +1657,7 @@ async fn delete(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
     {
         return Err(message);
     }
-    if let Err(message) = writer(ctx).await {
+    if let Err(message) = recheck_writer(ctx, is_trusted_manager(&caller)).await {
         return Err(message);
     }
     match rpc(&ctx.state, "bots.delete", json!({ "id": bot.id })).await {
@@ -1148,7 +1681,10 @@ async fn set_paused(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
         Err(message) => return Err(message),
     };
     // Stopping a bot never reaches further than the thread; letting it run again might.
-    if !paused && let Err(message) = allow_change(ctx, &caller, &bot, "Resume", None, &[]).await {
+    let action = if paused { "Pause" } else { "Resume" };
+    if (!paused || !is_trusted_manager(&caller))
+        && let Err(message) = allow_change(ctx, &caller, &bot, action, None, &[]).await
+    {
         return Err(message);
     }
     match rpc(
@@ -1307,7 +1843,7 @@ async fn schedule_save(ctx: &ToolContext, args: &Value) -> Result<Value, String>
 }
 
 async fn schedule_delete(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
-    let caller = match writer(ctx).await {
+    let caller = match trusted_writer(ctx).await {
         Ok(caller) => caller,
         Err(message) => return Err(message),
     };
@@ -1466,7 +2002,7 @@ async fn trigger_of(ctx: &ToolContext, bot: &Bot, id: &str) -> Result<Value, Str
 }
 
 async fn trigger_delete(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
-    let caller = match writer(ctx).await {
+    let caller = match trusted_writer(ctx).await {
         Ok(caller) => caller,
         Err(message) => return Err(message),
     };
@@ -1548,8 +2084,14 @@ async fn item_update(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
     if let Some(answer) = &answer {
         lines.push(("Answer in your name", answer));
     }
-    if (comment.is_some() || answer.is_some())
-        && let Err(message) = allow_change(ctx, &caller, &bot, "Reply to", None, &lines).await
+    let status_text = status.map(|s| json!(s).to_string());
+    if let Some(text) = &status_text {
+        lines.push(("Status", text));
+    }
+    let reply = comment.is_some() || answer.is_some();
+    let action = if reply { "Reply to" } else { "Update" };
+    if (reply || !is_trusted_manager(&caller))
+        && let Err(message) = allow_change(ctx, &caller, &bot, action, None, &lines).await
     {
         return Err(message);
     }

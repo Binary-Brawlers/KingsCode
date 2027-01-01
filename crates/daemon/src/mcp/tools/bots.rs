@@ -4,6 +4,8 @@
 //! Each resolves the calling thread's bot and refuses in any other chat, so an ordinary agent
 //! session can neither post a notification as a bot, edit a bot's memory, nor change its items.
 
+use crate::bot_assignments as engine;
+use kingscode_protocol::{BotAssignment, BotAssignmentArtifactInput, BotRun, BotRunStatus};
 use std::path::Path;
 
 use kingscode_core::automation::{iso_from_ms, ms_from_iso};
@@ -115,6 +117,9 @@ pub(super) fn schedule_input_schema() -> Value {
     })
 }
 
+fn artifact_schema() -> Value {
+    json!({"type":"object","properties":{"kind":{"enum":["image","link","file","report","pr","diff"]},"title":{"type":"string"},"path":{"type":"string"},"url":{"type":"string"},"note":{"type":"string"},"intended_for":{"type":"string"},"assignment_id":{"type":"string"}},"required":["kind","title"]})
+}
 pub(super) fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
@@ -397,11 +402,44 @@ pub(super) fn specs() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "bot_assignment_status",
+            description: "Read your assignment, steps, reports and visible artifacts.",
+            input_schema: json!({"type":"object","properties":{"assignment_id":{"type":"string"}}}),
+        },
+        ToolSpec {
+            name: "bot_artifact_attach",
+            description: "Attach a versioned file, link or report to your assignment.",
+            input_schema: artifact_schema(),
+        },
+        ToolSpec {
+            name: "bot_assign_step",
+            description: "Delegate a step to a Knight. By default you receive a review step when delegated work finishes.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "assignment_id": {"type": "string"},
+                    "acceptance_criteria": {"type": "string"},
+                    "artifacts": {"type": "array", "items": artifact_schema()},
+                    "notify_on_complete": {"type": "boolean", "default": true},
+                    "bot": {"type": "string"},
+                    "instructions": {"type": "string", "maxLength": MAX_BODY_CHARS},
+                    "role_label": {"type": "string"},
+                    "provider": {"type": "string"},
+                    "model": {"type": "string"}
+                },
+                "required": ["bot", "instructions"]
+            }),
+        },
+        ToolSpec {
             name: "bot_message_peer",
             description: "Send a message, handoff, or reply to another KingsCode agent. By default wakes the target agent to respond or continue work (subject to loop-depth and rate limits).",
             input_schema: json!({
                 "type": "object",
                 "properties": {
+                    "assignment_id": {"type": "string"},
+                    "acceptance_criteria": {"type": "string"},
+                    "artifacts": {"type": "array", "items": artifact_schema()},
+                    "notify_on_complete": {"type": "boolean"},
                     "bot": {
                         "type": "string",
                         "description": "The peer agent's id, slug, or name.",
@@ -815,6 +853,22 @@ pub(super) fn item_summary(item: &BotItem) -> Value {
 
 /// Tells the owner about an item that now needs them, when the bot's policy asks for it.
 async fn notify_needs_you(ctx: &ToolContext, bot: &Bot, item: &BotItem) {
+    if let Ok(Some(run)) = ctx
+        .state
+        .store
+        .active_bot_run_for_thread(&ctx.session.thread_id)
+        .await
+        && run.assignment_id.is_some()
+    {
+        let _ = ctx
+            .state
+            .store
+            .set_bot_assignment_step_needs_you_by_run(&run.id, true)
+            .await;
+        ctx.state
+            .automation_hub
+            .publish(HubEvent::BotAssignmentsChanged);
+    }
     if !bot.notifications.needs_you {
         return;
     }
@@ -1158,12 +1212,7 @@ pub(super) async fn bot_list(ctx: &ToolContext, _args: &Value) -> ToolResult {
             .await
             .ok()
             .flatten();
-        let needs_you = match ctx
-            .state
-            .store
-            .count_bot_items_needing_you(&each.id)
-            .await
-        {
+        let needs_you = match ctx.state.store.count_bot_items_needing_you(&each.id).await {
             Ok(count) => count,
             Err(_) => 0,
         };
@@ -1191,11 +1240,7 @@ pub(super) async fn bot_list(ctx: &ToolContext, _args: &Value) -> ToolResult {
     ToolResult::Ok(Value::Array(entries))
 }
 
-async fn resolve_peer_bot(
-    ctx: &ToolContext,
-    caller: &Bot,
-    target: &str,
-) -> Result<Bot, String> {
+async fn resolve_peer_bot(ctx: &ToolContext, caller: &Bot, target: &str) -> Result<Bot, String> {
     let wanted = target.trim();
     if wanted.is_empty() {
         return Err("`bot` is required".to_string());
@@ -1298,6 +1343,10 @@ pub(super) async fn bot_check_peer(ctx: &ToolContext, args: &Value) -> ToolResul
             .state
             .store
             .record_bot_message(NewBotMessage {
+                assignment_id: None,
+                step_id: None,
+                delivery_state: None,
+                artifact_ids: Vec::new(),
                 from_bot_id: caller.id.clone(),
                 to_bot_id: peer.id.clone(),
                 kind: BotMessageKind::StatusCheck,
@@ -1342,6 +1391,112 @@ pub(super) async fn bot_check_peer(ctx: &ToolContext, args: &Value) -> ToolResul
         "openItems": open_items.iter().map(item_summary).collect::<Vec<_>>(),
         "recentMessages": recent_messages,
     }))
+}
+
+macro_rules! tool_value {
+    ($expr:expr) => {
+        match $expr {
+            Ok(v) => v,
+            Err(e) => return ToolResult::Err(e.to_string()),
+        }
+    };
+}
+
+async fn assignment_context(
+    ctx: &ToolContext,
+    caller: &Bot,
+    args: &Value,
+) -> Result<(Option<BotRun>, Option<BotAssignment>), String> {
+    let run = match ctx
+        .state
+        .store
+        .active_bot_run_for_thread(&ctx.session.thread_id)
+        .await
+    {
+        Ok(run) => run,
+        Err(e) => return Err(e.to_string()),
+    };
+    let id = match optional_text(args, "assignment_id", MAX_ID_CHARS) {
+        Ok(id) => id,
+        Err(e) => return Err(e),
+    };
+    let Some(id) = id.or_else(|| run.as_ref().and_then(|r| r.assignment_id.clone())) else {
+        return Ok((run, None));
+    };
+    let a = match ctx.state.store.get_bot_assignment(&id).await {
+        Ok(a) => a,
+        Err(e) => return Err(e.to_string()),
+    };
+    if !(a.lead_bot_id.as_ref() == Some(&caller.id)
+        || a.steps.iter().any(|s| s.bot_id == caller.id))
+        || a.project_id
+            .as_ref()
+            .is_some_and(|p| !crate::bot_rpc::works_in(caller, p))
+    {
+        return Err("You cannot access this assignment".into());
+    }
+    Ok((run, Some(a)))
+}
+
+pub(super) async fn bot_assignment_status(ctx: &ToolContext, args: &Value) -> ToolResult {
+    let caller = tool_value!(calling_bot(ctx).await);
+    let (_, Some(mut a)) = tool_value!(assignment_context(ctx, &caller, args).await) else {
+        return ToolResult::Err("No assignment selected".into());
+    };
+    a.artifacts
+        .retain(|f| engine::visible(f, &caller, a.project_id.as_deref()));
+    ToolResult::Ok(json!({"assignment":a}))
+}
+
+pub(super) async fn bot_artifact_attach(ctx: &ToolContext, args: &Value) -> ToolResult {
+    let caller = tool_value!(calling_bot(ctx).await);
+    let (run, Some(a)) = tool_value!(assignment_context(ctx, &caller, args).await) else {
+        return ToolResult::Err("No assignment selected".into());
+    };
+    let mut input: BotAssignmentArtifactInput = tool_value!(serde_json::from_value(args.clone()));
+    if let Some(id) = tool_value!(optional_text(args, "intended_for", MAX_ID_CHARS)) {
+        input.intended_for_bot_id = Some(id);
+    }
+    let step = run
+        .as_ref()
+        .filter(|r| r.assignment_id.as_ref() == Some(&a.id))
+        .and_then(|r| r.assignment_step_id.as_deref());
+    let file = tool_value!(
+        engine::prepare_artifact(
+            &ctx.state,
+            &a.id,
+            step,
+            a.project_id.as_deref(),
+            Some(&caller),
+            run.as_ref().map(|r| r.id.clone()),
+            input
+        )
+        .await
+    );
+    let artifact = tool_value!(ctx.state.store.attach_bot_assignment_artifact(file).await);
+    ctx.state
+        .automation_hub
+        .publish(HubEvent::BotAssignmentsChanged);
+    ToolResult::Ok(json!({"artifact":artifact,"artifactId":artifact.id,"assignmentId":a.id}))
+}
+
+pub(super) async fn bot_assign_step(ctx: &ToolContext, args: &Value) -> ToolResult {
+    let mut payload = args.clone();
+    let Some(obj) = payload.as_object_mut() else {
+        return ToolResult::Err("Expected an object".into());
+    };
+    obj.insert(
+        "message".into(),
+        json!(tool_value!(required_text(
+            args,
+            "instructions",
+            MAX_BODY_CHARS
+        ))),
+    );
+    obj.insert("kind".into(), json!("handoff"));
+    obj.insert("wake".into(), json!(true));
+    obj.entry("notify_on_complete").or_insert(json!(true));
+    bot_message_peer(ctx, &payload).await
 }
 
 pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolResult {
@@ -1433,10 +1588,117 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         ));
     }
 
+    let (active, assignment) = tool_value!(assignment_context(ctx, &caller, args).await);
+    let mut assignment_id = assignment.as_ref().map(|a| a.id.clone());
+    let mut step_id = None;
+    let mut artifact_ids = Vec::new();
+    let tracked = assignment.is_some()
+        || ["artifacts", "acceptance_criteria", "notify_on_complete"]
+            .iter()
+            .any(|key| args.get(*key).is_some());
+    let mut assignment_guard = None;
+    if tracked && wake {
+        let notify = match args.get("notify_on_complete") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            _ => return ToolResult::Err("notify_on_complete must be boolean".into()),
+        };
+        let project = match &assignment {
+            Some(a) => a.project_id.clone(),
+            None => resolve_inherited_project_context(ctx, &peer).await.0,
+        };
+        if project
+            .as_ref()
+            .is_some_and(|p| !crate::bot_rpc::works_in(&peer, p))
+        {
+            return ToolResult::Err("Peer cannot access this project".into());
+        }
+        let step = kingscode_core::NewBotAssignmentStep {
+            bot_id: peer.id.clone(),
+            instructions: message.clone(),
+            role_label: tool_value!(optional_text(args, "role_label", 200)),
+            acceptance_criteria: tool_value!(optional_text(args, "acceptance_criteria", 16000)),
+            assigned_by_bot_id: Some(caller.id.clone()),
+            model_override: model_override.clone(),
+            notify_parent_on_complete: notify,
+            ..Default::default()
+        };
+        let files: Vec<BotAssignmentArtifactInput> = match args.get("artifacts") {
+            Some(v) => tool_value!(serde_json::from_value(v.clone())),
+            None => vec![],
+        };
+        let mut artifacts = Vec::new();
+        for mut file in files {
+            file.intended_for_bot_id = Some(peer.id.clone());
+            let source = active
+                .as_ref()
+                .filter(|r| r.assignment_id == assignment_id)
+                .and_then(|r| r.assignment_step_id.as_deref());
+            artifacts.push(tool_value!(
+                engine::prepare_artifact(
+                    &ctx.state,
+                    assignment_id.as_deref().map_or("", |v| v),
+                    source,
+                    project.as_deref(),
+                    Some(&caller),
+                    active.as_ref().map(|r| r.id.clone()),
+                    file
+                )
+                .await
+            ));
+        }
+        if let Some(a) = assignment {
+            assignment_guard = Some(
+                ctx.state
+                    .request_locks
+                    .lock(&format!("bot-assignment:{}", a.id))
+                    .await,
+            );
+            for file in artifacts {
+                artifact_ids.push(
+                    tool_value!(ctx.state.store.attach_bot_assignment_artifact(file).await).id,
+                )
+            }
+            step_id =
+                Some(tool_value!(ctx.state.store.add_bot_assignment_step(&a.id, step).await).id);
+        } else {
+            let a = tool_value!(
+                ctx.state
+                    .store
+                    .create_bot_assignment(kingscode_core::NewBotAssignment {
+                        title: match &subject {
+                            Some(v) => v.clone(),
+                            None => format!("{} to {}", caller.name, peer.name),
+                        },
+                        brief: message.clone(),
+                        acceptance_criteria: None,
+                        mode: kingscode_protocol::BotAssignmentMode::Lead,
+                        lead_bot_id: Some(caller.id.clone()),
+                        project_id: project,
+                        source_thread_id: Some(ctx.session.thread_id.clone()),
+                        source_scope_key: None,
+                        auto_resume_lead: false,
+                        steps: vec![step],
+                        artifacts
+                    })
+                    .await
+            );
+            assignment_id = Some(a.id);
+            artifact_ids = a.artifacts.into_iter().map(|f| f.id).collect();
+            step_id = a.steps.first().map(|s| s.id.clone());
+        }
+        ctx.state
+            .automation_hub
+            .publish(HubEvent::BotAssignmentsChanged);
+    }
     let recorded = match ctx
         .state
         .store
         .record_bot_message(NewBotMessage {
+            assignment_id: assignment_id.clone(),
+            step_id: step_id.clone(),
+            delivery_state: None,
+            artifact_ids: artifact_ids.clone(),
             from_bot_id: caller.id.clone(),
             to_bot_id: peer.id.clone(),
             kind,
@@ -1456,67 +1718,73 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
 
     let mut woke_run_id: Option<String> = None;
     let mut wake_error: Option<String> = None;
+    let mut queued = false;
     if wake {
-        let kind_word = match kind {
-            BotMessageKind::Handoff => "handoff",
-            BotMessageKind::Reply => "reply",
-            _ => "message",
-        };
-        let topic = match subject.clone() {
-            Some(topic) => topic,
-            None => format!("{kind_word} from {}", caller.name),
-        };
-        let prompt = format!(
-            "You received a {kind_word} from teammate agent **{}** (`@{}`).\n\
+        let started = if let (Some(id), Some(step)) = (&assignment_id, &step_id) {
+            engine::start_step(&ctx.state, id, step, Some(caller.id.clone()), next_depth).await
+        } else {
+            let kind_word = match kind {
+                BotMessageKind::Handoff => "handoff",
+                BotMessageKind::Reply => "reply",
+                _ => "message",
+            };
+            let topic = match subject.clone() {
+                Some(topic) => topic,
+                None => format!("{kind_word} from {}", caller.name),
+            };
+            let prompt = format!(
+                "You received a {kind_word} from teammate agent **{}** (`@{}`).\n\
              Their home folder is `{}`.\n\
              Subject: {topic}\n\n\
              Message:\n{message}\n\n\
              Respond concisely to the owner or use `bot_message_peer` (bot: \"{}\", kind: \"reply\") if {} needs your answer. Respect the collaboration depth limit ({next_depth}/{MAX_COLLAB_DEPTH}).",
-            caller.name, caller.slug, caller.home_path, caller.slug, caller.name
-        );
-        let (inherited_project_id, inherited_project_context) =
-            resolve_inherited_project_context(ctx, &peer).await;
-        let request = crate::bot_runner::BotRunRequest {
-            bot_id: peer.id.clone(),
-            prompt,
-            runs_in: BotRunsIn::NewChat,
-            results_to: BotResultsTo::Chat,
-            automation_id: None,
-            event: Some(crate::bot_preamble::BotEvent {
-                source: "peer".to_string(),
-                kind: kind_word.to_string(),
-                subject: Some(topic.clone()),
-                facts: vec![
-                    ("from_bot".to_string(), caller.name.clone()),
-                    ("from_slug".to_string(), caller.slug.clone()),
-                    ("depth".to_string(), next_depth.to_string()),
-                ],
-                untrusted: None,
-            }),
-            subject: Some(topic),
-            summoned_by_bot_id: Some(caller.id.clone()),
-            collab_depth: next_depth,
-            project_context: inherited_project_context,
-            model_override: model_override.clone(),
+                caller.name, caller.slug, caller.home_path, caller.slug, caller.name
+            );
+            let (inherited_project_id, inherited_project_context) =
+                resolve_inherited_project_context(ctx, &peer).await;
+            let request = crate::bot_runner::BotRunRequest {
+                target_thread_id: None,
+                assignment_id: None,
+                assignment_step_id: None,
+                bot_id: peer.id.clone(),
+                prompt,
+                runs_in: BotRunsIn::NewChat,
+                results_to: BotResultsTo::Chat,
+                automation_id: None,
+                event: Some(crate::bot_preamble::BotEvent {
+                    source: "peer".to_string(),
+                    kind: kind_word.to_string(),
+                    subject: Some(topic.clone()),
+                    facts: vec![
+                        ("from_bot".to_string(), caller.name.clone()),
+                        ("from_slug".to_string(), caller.slug.clone()),
+                        ("depth".to_string(), next_depth.to_string()),
+                    ],
+                    untrusted: None,
+                }),
+                subject: Some(topic),
+                summoned_by_bot_id: Some(caller.id.clone()),
+                collab_depth: next_depth,
+                project_context: inherited_project_context,
+                model_override: model_override.clone(),
+            };
+            crate::bot_runner::admit_with_options(
+                &ctx.state,
+                crate::bot_runner::Checkpoint {
+                    request,
+                    project: inherited_project_id,
+                    remaining: vec![],
+                    reports: String::new(),
+                },
+                None,
+                true,
+            )
+            .await
         };
-        let started = match inherited_project_id {
-            Some(project_id) => {
-                crate::bot_runner::admit(
-                    &ctx.state,
-                    crate::bot_runner::Checkpoint {
-                        request,
-                        project: Some(project_id),
-                        remaining: vec![],
-                        reports: String::new(),
-                    },
-                    None,
-                )
-                .await
-            }
-            None => crate::bot_runner::start_bot_run(&ctx.state, request).await,
-        };
+        drop(assignment_guard);
         match started {
             Ok(run) => {
+                queued = run.status == BotRunStatus::Queued;
                 let _ = ctx
                     .state
                     .store
@@ -1547,6 +1815,8 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         "to": peer.name,
         "toSlug": peer.slug,
         "woke": woke_run_id.is_some(),
+    "assignmentId":assignment_id,"stepId":step_id,"artifactIds":artifact_ids,
+    "queued":queued,"deliveryState":if queued{"queued_busy"}else if wake_error.is_some(){"failed"}else{"delivered"},
         "runId": woke_run_id,
         "wakeError": wake_error,
         "depth": next_depth,

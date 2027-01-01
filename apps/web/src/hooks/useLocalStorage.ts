@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import * as Record from "effect/Record";
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 export class LocalStorageOperationError extends Schema.TaggedError<LocalStorageOperationError>()(
   "LocalStorageOperationError",
@@ -201,7 +201,10 @@ export function useLocalStorage<T, E>(
   const subscribe = (onStoreChange: () => void) => subscribeLocalStorageKey(key, onStoreChange);
 
   const serializedValue = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const storedValue = decodeOrInitial(key, schema, serializedValue, initialValue);
+  const storedValue = useMemo(
+    () => decodeOrInitial(key, schema, serializedValue, initialValue),
+    [key, schema, serializedValue, initialValue],
+  );
 
   const setValue = (value: T | ((val: T) => T)) => {
     writeLocalStorageValue(key, value, initialValue, schema);

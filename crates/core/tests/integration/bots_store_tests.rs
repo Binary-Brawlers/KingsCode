@@ -1586,6 +1586,10 @@ async fn bot_messages_and_collab_lineage_persist_and_filter() {
     let handoff = ok_or_panic(
         store
             .record_bot_message(NewBotMessage {
+                assignment_id: None,
+                step_id: None,
+                delivery_state: None,
+                artifact_ids: Vec::new(),
                 from_bot_id: researcher.id.clone(),
                 to_bot_id: designer.id.clone(),
                 kind: BotMessageKind::Handoff,
@@ -1606,6 +1610,10 @@ async fn bot_messages_and_collab_lineage_persist_and_filter() {
     let _check = ok_or_panic(
         store
             .record_bot_message(NewBotMessage {
+                assignment_id: None,
+                step_id: None,
+                delivery_state: None,
+                artifact_ids: Vec::new(),
                 from_bot_id: researcher.id.clone(),
                 to_bot_id: designer.id.clone(),
                 kind: BotMessageKind::StatusCheck,
@@ -1671,6 +1679,10 @@ async fn bot_message_history_keeps_pairs_rate_limits_and_chats() {
         "create noisy",
     );
     let send = |from: &Bot, to: &Bot, kind: BotMessageKind, run: Option<String>| NewBotMessage {
+        assignment_id: None,
+        step_id: None,
+        delivery_state: None,
+        artifact_ids: Vec::new(),
         from_bot_id: from.id.clone(),
         to_bot_id: to.id.clone(),
         kind,
@@ -2030,4 +2042,742 @@ async fn a_declined_action_is_not_repeated_and_the_first_answer_counts() {
         RuleVerdict::Allow
     );
     knight.db.close().await;
+}
+
+mod assignments {
+    use super::{CoreDb, CoreStore, NewBotMessage, new_bot, new_item, ok_or_panic};
+    use kingscode_core::{
+        BotAssignmentFilter, NewBotAssignment, NewBotAssignmentArtifact, NewBotAssignmentStep,
+    };
+    use kingscode_protocol::{
+        Bot, BotArtifactKind, BotAssignment, BotAssignmentMode, BotAssignmentStatus as Status,
+        BotAssignmentStepStatus as Step, BotDeliveryState as Delivery, BotMessageKind,
+        BotRunStatus,
+    };
+
+    async fn setup() -> (tempfile::TempDir, CoreStore, Bot, Bot) {
+        let dir = ok_or_panic(tempfile::tempdir(), "tempdir");
+        let store = CoreStore::new(ok_or_panic(CoreDb::open(dir.path()).await, "open"));
+        let lead = ok_or_panic(store.create_bot(new_bot("Lead", dir.path())).await, "lead");
+        let worker = ok_or_panic(
+            store.create_bot(new_bot("Worker", dir.path())).await,
+            "worker",
+        );
+        (dir, store, lead, worker)
+    }
+
+    fn input(bot: &Bot) -> NewBotAssignment {
+        NewBotAssignment {
+            title: "Release".into(),
+            brief: "Check release".into(),
+            acceptance_criteria: None,
+            mode: BotAssignmentMode::Lead,
+            lead_bot_id: Some(bot.id.clone()),
+            project_id: None,
+            source_thread_id: None,
+            source_scope_key: Some("scope".into()),
+            auto_resume_lead: true,
+            steps: vec![NewBotAssignmentStep {
+                bot_id: bot.id.clone(),
+                instructions: "Review".into(),
+                notify_parent_on_complete: true,
+                model_override: Some(bot.model_selection.clone()),
+                ..Default::default()
+            }],
+            artifacts: vec![NewBotAssignmentArtifact {
+                assignment_id: String::new(),
+                step_id: None,
+                produced_by_bot_id: None,
+                produced_by_run_id: None,
+                intended_for_bot_id: Some(bot.id.clone()),
+                kind: BotArtifactKind::File,
+                title: "Notes".into(),
+                path: Some(r".\docs\notes.md".into()),
+                url: None,
+                note: None,
+                mime_type: None,
+                size_bytes: None,
+                sha256: None,
+            }],
+        }
+    }
+
+    fn first<T>(items: &[T]) -> &T {
+        match items.first() {
+            Some(item) => item,
+            None => panic!("missing first item"),
+        }
+    }
+
+    async fn read(store: &CoreStore, id: &str) -> BotAssignment {
+        ok_or_panic(store.get_bot_assignment(id).await, "read assignment")
+    }
+
+    #[tokio::test]
+    async fn queued_claim_is_fifo_exclusive_and_delivers_handoffs() {
+        let (_dir, store, lead, bot) = setup().await;
+        let a = ok_or_panic(store.create_bot_assignment(input(&bot)).await, "create");
+        let step = first(&a.steps);
+        let mut ids = Vec::new();
+        for (checkpoint, step_id, cancel) in [
+            (r#"{"remaining":[]}"#, Some(step.id.as_str()), false),
+            ("{}", None, false),
+            ("{}", None, true),
+        ] {
+            let run = ok_or_panic(
+                store
+                    .begin_checkpointed_run_full(
+                        &bot.id,
+                        None,
+                        None,
+                        Some(&lead.id),
+                        1,
+                        Some(checkpoint),
+                        None,
+                        BotRunStatus::Queued,
+                        Some(&a.id),
+                        step_id,
+                    )
+                    .await,
+                "queue",
+            );
+            if let Some(id) = step_id {
+                ok_or_panic(
+                    store
+                        .link_bot_assignment_step_run(
+                            id,
+                            &run.id,
+                            Step::Queued,
+                            Delivery::QueuedBusy,
+                        )
+                        .await,
+                    "link",
+                );
+            }
+            let message = ok_or_panic(
+                store
+                    .record_bot_message(NewBotMessage {
+                        from_bot_id: lead.id.clone(),
+                        to_bot_id: bot.id.clone(),
+                        kind: BotMessageKind::Handoff,
+                        subject: None,
+                        body: "Review".into(),
+                        from_thread_id: None,
+                        to_thread_id: None,
+                        to_run_id: None,
+                        depth: 1,
+                        assignment_id: None,
+                        step_id: None,
+                        artifact_ids: vec![first(&a.artifacts).id.clone()],
+                        delivery_state: None,
+                    })
+                    .await,
+                "message",
+            );
+            ok_or_panic(
+                store.set_bot_message_run(&message.id, &run.id, None).await,
+                "link message",
+            );
+            if cancel {
+                ok_or_panic(
+                    store
+                        .finish_bot_run(&run.id, BotRunStatus::Cancelled, None, None)
+                        .await,
+                    "cancel queued run",
+                );
+            } else {
+                ids.push(run.id);
+            }
+        }
+        assert_eq!(
+            ok_or_panic(store.list_bots_with_queued_runs().await, "queued bots"),
+            vec![bot.id.clone()]
+        );
+        assert_eq!(
+            ok_or_panic(store.count_running_bot_runs(&bot.id).await, "running"),
+            0
+        );
+        assert_eq!(
+            ok_or_panic(store.count_queued_bot_runs(&bot.id).await, "waiting"),
+            2
+        );
+        let messages = ok_or_panic(store.list_bot_messages(None, 10).await, "queued messages");
+        assert_eq!(first(&messages).delivery_state, Some(Delivery::Cancelled));
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|m| m.delivery_state == Some(Delivery::QueuedBusy))
+                .count(),
+            2
+        );
+        let (left, right) = tokio::join!(
+            store.claim_next_queued_bot_run(&bot.id, 1),
+            store.claim_next_queued_bot_run(&bot.id, 1)
+        );
+        let claims: Vec<_> = [ok_or_panic(left, "left"), ok_or_panic(right, "right")]
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(claims.len(), 1);
+        let (run, checkpoint) = first(&claims);
+        assert_eq!(&run.id, first(&ids));
+        assert_eq!(run.status, BotRunStatus::Running);
+        assert_eq!(checkpoint, r#"{"remaining":[]}"#);
+        let current = read(&store, &a.id).await;
+        assert_eq!(current.status, Status::Running);
+        assert_eq!(first(&current.steps).delivery_state, Delivery::Delivered);
+        assert!(first(&current.steps).started_at.is_some());
+        let messages = ok_or_panic(store.list_bot_messages(None, 10).await, "messages");
+        assert!(messages.iter().any(|m| m.step_id.as_ref() == Some(&step.id)
+            && m.delivery_state == Some(Delivery::Delivered)
+            && m.artifact_ids == vec![first(&a.artifacts).id.clone()]));
+        let second = ok_or_panic(
+            store.claim_next_queued_bot_run(&bot.id, 0).await,
+            "unlimited",
+        );
+        assert_eq!(second.as_ref().map(|(r, _)| &r.id), ids.last());
+        assert!(ok_or_panic(store.claim_next_queued_bot_run(&bot.id, 0).await, "empty").is_none());
+    }
+
+    #[tokio::test]
+    async fn assignment_hydrates_versions_and_tracks_lead_progress() {
+        let (_dir, store, lead, worker) = setup().await;
+        let mut request = input(&lead);
+        let mut artifact = first(&request.artifacts).clone();
+        let a = ok_or_panic(store.create_bot_assignment(request.clone()).await, "create");
+        assert_eq!(a.status, Status::Queued);
+        assert_eq!(first(&a.artifacts).version, 1);
+        let step = first(&a.steps);
+        assert_eq!(
+            ok_or_panic(store.get_step_model_override(&step.id).await, "model"),
+            Some(lead.model_selection.clone())
+        );
+        artifact.assignment_id = a.id.clone();
+        artifact.path = Some("docs/notes.md".into());
+        artifact.title = "Updated notes".into();
+        artifact.step_id = Some(step.id.clone());
+        let v2 = ok_or_panic(
+            store.attach_bot_assignment_artifact(artifact.clone()).await,
+            "next version",
+        );
+        assert_eq!(v2.version, 2);
+        let b = ok_or_panic(
+            store.create_bot_assignment(input(&worker)).await,
+            "other assignment",
+        );
+        artifact.assignment_id = b.id.clone();
+        assert!(
+            store
+                .attach_bot_assignment_artifact(artifact)
+                .await
+                .is_err()
+        );
+        let added = ok_or_panic(
+            store
+                .add_bot_assignment_step(
+                    &b.id,
+                    NewBotAssignmentStep {
+                        bot_id: lead.id.clone(),
+                        instructions: "Sign off".into(),
+                        depends_on_step_id: Some(first(&b.steps).id.clone()),
+                        ..Default::default()
+                    },
+                )
+                .await,
+            "append",
+        );
+        assert_eq!(added.seq, 2);
+        let list = ok_or_panic(
+            store
+                .list_bot_assignments(
+                    BotAssignmentFilter {
+                        source_scope_key: Some("scope".into()),
+                        ..Default::default()
+                    },
+                    10,
+                )
+                .await,
+            "batch list",
+        );
+        assert_eq!(list.len(), 2);
+        assert!(
+            list.iter()
+                .any(|r| r.id == a.id && r.steps.len() == 1 && r.artifacts.last() == Some(&v2))
+        );
+        assert!(
+            list.iter()
+                .any(|r| r.id == b.id && r.steps.last() == Some(&added) && r.artifacts.len() == 1)
+        );
+        let run = ok_or_panic(store.begin_bot_run(&lead.id, None, None).await, "run");
+        ok_or_panic(
+            store
+                .link_bot_assignment_step_run(&step.id, &run.id, Step::Running, Delivery::Delivered)
+                .await,
+            "link",
+        );
+        ok_or_panic(
+            store
+                .set_bot_assignment_step_thread_by_run(&run.id, "lead-chat")
+                .await,
+            "thread",
+        );
+        let active = read(&store, &a.id).await;
+        assert_eq!(active.lead_thread_id.as_deref(), Some("lead-chat"));
+        assert_eq!(active.lead_run_id, Some(run.id.clone()));
+        assert_eq!(active.status, Status::Running);
+        for (needs, expected) in [(true, Status::NeedsYou), (false, Status::Running)] {
+            ok_or_panic(
+                store
+                    .set_bot_assignment_step_needs_you_by_run(&run.id, needs)
+                    .await,
+                "attention",
+            );
+            assert_eq!(read(&store, &a.id).await.status, expected);
+        }
+        ok_or_panic(
+            store
+                .finish_bot_run(&run.id, BotRunStatus::Quiet, None, None)
+                .await,
+            "finish",
+        );
+        ok_or_panic(
+            store
+                .finish_bot_assignment_step_by_run(
+                    &run.id,
+                    BotRunStatus::Quiet,
+                    Some("clear"),
+                    None,
+                )
+                .await,
+            "report",
+        );
+        let done = read(&store, &a.id).await;
+        assert_eq!(done.status, Status::Done);
+        assert!(done.finished_at.is_some());
+        assert_eq!(first(&done.steps).delivery_state, Delivery::Completed);
+        let (cancelled, _) = ok_or_panic(store.cancel_bot_assignment(&b.id, None).await, "cancel");
+        assert_eq!(cancelled.status, Status::Cancelled);
+        assert!(cancelled.steps.iter().all(|s| s.status == Step::Cancelled));
+        request.artifacts = vec![NewBotAssignmentArtifact {
+            title: String::new(),
+            ..first(&request.artifacts).clone()
+        }];
+        assert!(store.create_bot_assignment(request).await.is_err());
+        let recovered = ok_or_panic(
+            store.list_open_bot_assignments().await,
+            "recover finished notifications",
+        );
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(first(&recovered).id, a.id);
+    }
+
+    #[tokio::test]
+    async fn retry_reopens_only_failed_step_and_cancelled_descendants() {
+        let (_dir, store, lead, worker) = setup().await;
+        let mut request = input(&lead);
+        request.mode = BotAssignmentMode::Ordered;
+        for _ in 0..2 {
+            request.steps.push(NewBotAssignmentStep {
+                bot_id: worker.id.clone(),
+                instructions: "Build".into(),
+                ..Default::default()
+            });
+        }
+        let a = ok_or_panic(store.create_bot_assignment(request).await, "ordered");
+        let step = first(&a.steps);
+        ok_or_panic(
+            store
+                .fail_unstarted_assignment_step(&a.id, &step.id, "failed")
+                .await,
+            "fail",
+        );
+        ok_or_panic(
+            store.fail_pending_dependent_steps(&a.id, "blocked").await,
+            "block",
+        );
+        ok_or_panic(store.claim_lead_resumption(&a.id, 3).await, "claim");
+        ok_or_panic(
+            store
+                .set_bot_assignment_final_summary(&a.id, "failed", Status::Failed)
+                .await,
+            "finish",
+        );
+        let failed = read(&store, &a.id).await;
+        assert!(failed.finished_at.is_some() && failed.final_summary.is_some());
+        assert!(
+            failed
+                .steps
+                .iter()
+                .skip(1)
+                .all(|s| s.status == Step::Cancelled)
+        );
+        let retry = ok_or_panic(
+            store.retry_bot_assignment_step(&a.id, &step.id).await,
+            "retry",
+        );
+        assert_eq!(retry.status, Status::Queued);
+        assert!(retry.finished_at.is_none() && retry.final_summary.is_none());
+        assert_eq!(
+            ok_or_panic(
+                store.get_bot_assignment_lead_resumed_seq(&a.id).await,
+                "seq"
+            ),
+            (step.seq - 1).max(0)
+        );
+        assert!(retry.steps.iter().all(|s| s.status == Step::Pending
+            && s.delivery_state == Delivery::Pending
+            && s.run_id.is_none()
+            && s.thread_id.is_none()
+            && s.error.is_none()
+            && s.finished_at.is_none()));
+        assert!(
+            store
+                .retry_bot_assignment_step(&a.id, &step.id)
+                .await
+                .is_err()
+        );
+        ok_or_panic(
+            store
+                .fail_unstarted_assignment_step(&a.id, &step.id, "failed")
+                .await,
+            "fail",
+        );
+        ok_or_panic(store.cancel_bot_assignment(&a.id, None).await, "cancel");
+        assert!(
+            store
+                .retry_bot_assignment_step(&a.id, &step.id)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_preserves_the_lead_claim_only_for_synthesis_itself() {
+        let (_dir, store, lead, worker) = setup().await;
+        let mut request = input(&lead);
+        request.mode = BotAssignmentMode::Ordered;
+        request.steps = vec![NewBotAssignmentStep {
+            bot_id: worker.id,
+            instructions: "Build".into(),
+            ..Default::default()
+        }];
+        let a = ok_or_panic(store.create_bot_assignment(request).await, "ordered");
+        let step = first(&a.steps);
+        ok_or_panic(
+            store
+                .fail_unstarted_assignment_step(&a.id, &step.id, "worker failed")
+                .await,
+            "fail worker",
+        );
+        let synthesis = NewBotAssignmentStep {
+            bot_id: lead.id,
+            role_label: Some("Lead synthesis".into()),
+            instructions: "Summarize".into(),
+            ..Default::default()
+        };
+        let Some(review) = ok_or_panic(
+            store
+                .add_claimed_assignment_step(&a.id, synthesis, &[], Some(step.seq))
+                .await,
+            "claim synthesis",
+        ) else {
+            panic!("missing synthesis");
+        };
+        ok_or_panic(
+            store
+                .fail_unstarted_assignment_step(&a.id, &review.id, "lead failed")
+                .await,
+            "fail synthesis",
+        );
+        assert!(
+            !ok_or_panic(store.list_open_bot_assignments().await, "open")
+                .iter()
+                .any(|open| open.id == a.id)
+        );
+        ok_or_panic(
+            store.retry_bot_assignment_step(&a.id, &review.id).await,
+            "retry synthesis",
+        );
+        assert_eq!(
+            ok_or_panic(
+                store.get_bot_assignment_lead_resumed_seq(&a.id).await,
+                "claim"
+            ),
+            review.seq
+        );
+        ok_or_panic(
+            store.retry_bot_assignment_step(&a.id, &step.id).await,
+            "retry worker",
+        );
+        assert_eq!(
+            ok_or_panic(
+                store.get_bot_assignment_lead_resumed_seq(&a.id).await,
+                "rewound claim"
+            ),
+            step.seq - 1
+        );
+    }
+
+    #[tokio::test]
+    async fn ordered_failure_cancels_descendants_and_review_claim_is_durable() {
+        let (_dir, store, lead, worker) = setup().await;
+        let mut request = input(&lead);
+        request.mode = BotAssignmentMode::Ordered;
+        for _ in 0..2 {
+            request.steps.push(NewBotAssignmentStep {
+                bot_id: worker.id.clone(),
+                instructions: "Build".into(),
+                ..Default::default()
+            })
+        }
+        let a = ok_or_panic(store.create_bot_assignment(request).await, "ordered");
+        let step = first(&a.steps);
+        let run = ok_or_panic(
+            store
+                .begin_checkpointed_run_full(
+                    &lead.id,
+                    None,
+                    None,
+                    None,
+                    0,
+                    None,
+                    None,
+                    BotRunStatus::Running,
+                    Some(&a.id),
+                    Some(&step.id),
+                )
+                .await,
+            "admit",
+        );
+        ok_or_panic(
+            store
+                .finish_bot_assignment_step_by_run(
+                    &run.id,
+                    BotRunStatus::Failed,
+                    None,
+                    Some("failed"),
+                )
+                .await,
+            "fail",
+        );
+        assert_eq!(read(&store, &a.id).await.status, Status::Queued);
+        ok_or_panic(
+            store.fail_pending_dependent_steps(&a.id, "blocked").await,
+            "cancel dependencies",
+        );
+        let failed = read(&store, &a.id).await;
+        assert_eq!(failed.status, Status::Failed);
+        assert!(
+            failed
+                .steps
+                .iter()
+                .skip(1)
+                .all(|s| s.status == Step::Cancelled && s.error.as_deref() == Some("blocked"))
+        );
+        let review = NewBotAssignmentStep {
+            bot_id: lead.id.clone(),
+            instructions: "Review".into(),
+            ..Default::default()
+        };
+        for expected in [true, false] {
+            let created = ok_or_panic(
+                store
+                    .add_claimed_assignment_step(&a.id, review.clone(), &[&step.id], None)
+                    .await,
+                "claim review",
+            );
+            assert_eq!(created.is_some(), expected);
+        }
+        assert_eq!(read(&store, &a.id).await.steps.len(), 4);
+        assert!(
+            ok_or_panic(
+                store.list_unnotified_finished_steps(&a.id).await,
+                "notifications"
+            )
+            .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn notification_and_lead_claims_are_idempotent() {
+        let (_dir, store, lead, _) = setup().await;
+        let a = ok_or_panic(store.create_bot_assignment(input(&lead)).await, "create");
+        let step = first(&a.steps);
+        for expected in [true, false] {
+            assert_eq!(
+                ok_or_panic(
+                    store.claim_step_parent_notification(&step.id).await,
+                    "notify"
+                ),
+                expected
+            );
+            assert_eq!(
+                ok_or_panic(store.claim_lead_resumption(&a.id, step.seq).await, "resume"),
+                expected
+            );
+        }
+        assert!(ok_or_panic(
+            store.claim_lead_resumption(&a.id, step.seq + 1).await,
+            "next"
+        ));
+        assert!(!ok_or_panic(
+            store.claim_lead_resumption(&a.id, step.seq).await,
+            "stale"
+        ));
+    }
+
+    #[tokio::test]
+    async fn cancel_removes_queued_checkpoints_and_returns_running_threads() {
+        let (_dir, store, lead, worker) = setup().await;
+        let a = ok_or_panic(store.create_bot_assignment(input(&lead)).await, "create");
+        let step = ok_or_panic(
+            store
+                .add_bot_assignment_step(
+                    &a.id,
+                    NewBotAssignmentStep {
+                        bot_id: worker.id.clone(),
+                        instructions: "Wait".into(),
+                        ..Default::default()
+                    },
+                )
+                .await,
+            "worker",
+        );
+        let running = ok_or_panic(store.begin_bot_run(&lead.id, None, None).await, "start");
+        ok_or_panic(
+            store
+                .link_bot_assignment_step_run(
+                    &first(&a.steps).id,
+                    &running.id,
+                    Step::Running,
+                    Delivery::Delivered,
+                )
+                .await,
+            "link lead",
+        );
+        ok_or_panic(
+            store
+                .set_bot_assignment_step_thread_by_run(&running.id, "running-chat")
+                .await,
+            "thread",
+        );
+        let queued = ok_or_panic(
+            store
+                .begin_checkpointed_run_full(
+                    &worker.id,
+                    None,
+                    None,
+                    None,
+                    0,
+                    Some("{}"),
+                    None,
+                    BotRunStatus::Queued,
+                    Some(&a.id),
+                    Some(&step.id),
+                )
+                .await,
+            "queue",
+        );
+        ok_or_panic(
+            store
+                .link_bot_assignment_step_run(
+                    &step.id,
+                    &queued.id,
+                    Step::Queued,
+                    Delivery::QueuedBusy,
+                )
+                .await,
+            "link",
+        );
+        ok_or_panic(
+            store
+                .record_bot_message(NewBotMessage {
+                    from_bot_id: lead.id,
+                    to_bot_id: worker.id,
+                    kind: BotMessageKind::Handoff,
+                    subject: None,
+                    body: "Wait".into(),
+                    from_thread_id: None,
+                    to_thread_id: None,
+                    to_run_id: Some(queued.id.clone()),
+                    depth: 1,
+                    assignment_id: Some(a.id.clone()),
+                    step_id: Some(step.id),
+                    artifact_ids: Vec::new(),
+                    delivery_state: Some(Delivery::QueuedBusy),
+                })
+                .await,
+            "message",
+        );
+        let (cancelled, threads) = ok_or_panic(
+            store.cancel_bot_assignment(&a.id, Some("stop")).await,
+            "cancel",
+        );
+        assert_eq!(threads.len(), 1);
+        assert_eq!(first(&threads).thread_id.as_deref(), Some("running-chat"));
+        assert_eq!(first(&threads).run_id, running.id);
+        assert_eq!(cancelled.status, Status::Cancelled);
+        assert!(cancelled.steps.iter().any(|step| {
+            step.run_id.as_ref() == Some(&running.id)
+                && step.status == Step::Cancelled
+                && step.delivery_state == Delivery::Cancelled
+                && step.finished_at.is_some()
+        }));
+        assert_eq!(
+            cancelled.steps.last().map(|s| s.delivery_state),
+            Some(Delivery::Cancelled)
+        );
+        assert_eq!(
+            ok_or_panic(store.get_bot_run(&queued.id).await, "queued run").status,
+            BotRunStatus::Cancelled
+        );
+        assert!(ok_or_panic(store.knight_checkpoints().await, "checkpoints").is_empty());
+        assert_eq!(
+            first(&ok_or_panic(
+                store.list_bot_messages(None, 10).await,
+                "messages"
+            ))
+            .delivery_state,
+            Some(Delivery::Cancelled)
+        );
+        ok_or_panic(
+            store
+                .finish_bot_assignment_step_by_run(&running.id, BotRunStatus::Done, None, None)
+                .await,
+            "late result",
+        );
+        assert_eq!(read(&store, &a.id).await.status, Status::Cancelled);
+    }
+
+    #[tokio::test]
+    async fn summaries_limit_each_bot_independently() {
+        let (_dir, store, lead, worker) = setup().await;
+        for bot in [&lead, &worker] {
+            for label in ["one", "two", "three"] {
+                ok_or_panic(store.begin_bot_run(&bot.id, None, Some(label)).await, "run");
+            }
+            ok_or_panic(
+                store
+                    .create_bot_item(&bot.id, new_item("Review"), "user")
+                    .await,
+                "item",
+            );
+        }
+        let runs = ok_or_panic(store.list_recent_bot_runs_all(2).await, "recent");
+        assert_eq!(runs.len(), 4);
+        for bot in [&lead, &worker] {
+            let subjects: Vec<_> = runs
+                .iter()
+                .filter(|r| r.bot_id == bot.id)
+                .map(|r| r.subject.as_deref())
+                .collect();
+            assert_eq!(subjects, vec![Some("three"), Some("two")]);
+        }
+        assert_eq!(
+            ok_or_panic(store.list_open_bot_items_all().await, "items").len(),
+            2
+        );
+        assert!(ok_or_panic(store.list_all_bot_scheduled_tasks().await, "tasks").is_empty());
+        assert!(ok_or_panic(store.list_all_bot_automations().await, "triggers").is_empty());
+    }
 }

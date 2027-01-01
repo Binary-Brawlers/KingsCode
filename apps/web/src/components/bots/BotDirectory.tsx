@@ -40,6 +40,7 @@ import { useGT, useMessages } from "gt-react";
 
 import type { EnvironmentId, ProjectId } from "@kingscode/contracts";
 import { isTauriRuntime } from "../../bridge/tauriNative";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -64,9 +65,16 @@ import type { CompanionBot } from "./companion";
 import { CompanionPublisher } from "./CompanionPublisher";
 import { useBotReplies } from "./useBotReplies";
 import { useBotSummaries } from "./useBotSummary";
-import type { BotMessage } from "@kingscode/protocol";
+import type { BotAssignment, BotMessage } from "@kingscode/protocol";
 import * as Schema from "effect/Schema";
-import { answerBotItem, runBotNow, type BotsState, useBotMessages, useBots } from "./useBots";
+import {
+  answerBotItem,
+  runBotNow,
+  type BotsState,
+  useBotAssignments,
+  useBotMessages,
+  useBots,
+} from "./useBots";
 import {
   activePeerLinks,
   clampStagePosition,
@@ -86,6 +94,7 @@ import { type KnightLive, useKnightLive } from "../knights/useKnightLive";
 import { randomUUID, newMessageId } from "../../lib/utils";
 import { PetThreadContext, updatePetThreads, type PetThreadTarget } from "./PetThreadContext";
 
+const EMPTY_PINS: readonly string[] = [];
 const PinnedIdsSchema = Schema.Array(Schema.String);
 const PositionsSchema = Schema.Record(
   Schema.String,
@@ -95,6 +104,7 @@ const PositionsSchema = Schema.Record(
 interface BotDirectoryValue extends BotsState {
   readonly environmentId: EnvironmentId | null;
   readonly summaries: ReadonlyMap<string, BotSummary>;
+  readonly botAssignments: ReadonlyArray<BotAssignment>;
   readonly botMessages: ReadonlyArray<BotMessage>;
   readonly nowMs: number;
   readonly voice?: ReturnType<typeof useBotVoice>;
@@ -120,6 +130,7 @@ const BotDirectory = createContext<BotDirectoryValue>({
   offline: false,
   environmentId: null,
   summaries: new Map(),
+  botAssignments: [],
   botMessages: [],
   nowMs: 0,
   loaded: false,
@@ -133,6 +144,7 @@ const BotDirectory = createContext<BotDirectoryValue>({
 export function BotDirectoryProvider({ children }: { readonly children: ReactNode }) {
   const snapshot = useBots();
   const botMessages = useBotMessages(40);
+  const botAssignments = useBotAssignments(30);
   const environmentId = usePrimaryEnvironmentId();
   const summaries = useBotSummaries(snapshot.bots);
   const voice = useBotVoice();
@@ -190,7 +202,7 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   );
   const [pinnedBotIds, setPinnedBotIds] = useLocalStorage(
     "kingscode:bots:pinnedStage",
-    [],
+    EMPTY_PINS,
     PinnedIdsSchema,
   );
   const [stagePositions, setStagePositions] = useLocalStorage(
@@ -201,7 +213,7 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   const [zenMode, setZenMode] = useState(false);
   const [hiddenAgentIds, setHiddenAgentIds] = useState<ReadonlySet<string>>(() => new Set());
   const desktop = isTauriRuntime() && typeof BroadcastChannel !== "undefined";
-  const saved = desktop ? decodePetTarget(savedPet) : null;
+  const saved = useMemo(() => (desktop ? decodePetTarget(savedPet) : null), [desktop, savedPet]);
   const missing =
     saved?.kind === "bot" &&
     snapshot.loaded &&
@@ -275,35 +287,66 @@ export function BotDirectoryProvider({ children }: { readonly children: ReactNod
   useEffect(() => {
     if (missing) clearMissing();
   }, [missing]);
-  useNowMinute();
-  const nowMs = Date.now();
+  const minute = useNowMinute();
+  const nowMs = useMemo(() => {
+    void minute;
+    void summaries;
+    return Date.now();
+  }, [minute, summaries]);
+  const showPetStable = useStableCallback(showPet);
+  const showThreadPetStable = useStableCallback(showThreadPet);
+  const togglePinStable = useStableCallback(togglePinAgent);
+  const setAutoFloatStable = useStableCallback(setAutoFloat);
+  const value = useMemo<BotDirectoryValue>(
+    () => ({
+      botAssignments,
+      ...snapshot,
+      environmentId,
+      summaries,
+      botMessages,
+      nowMs,
+      voice,
+      companion,
+      showCompanion,
+      pet,
+      petTarget,
+      autoFloat,
+      pinnedBotIds,
+      zenMode,
+      ...(desktop
+        ? {
+            showPet: showPetStable,
+            showThreadPet: showThreadPetStable,
+            setAutoFloat: setAutoFloatStable,
+            togglePinAgent: togglePinStable,
+            setZenMode,
+          }
+        : {}),
+    }),
+    [
+      snapshot,
+      botAssignments,
+      environmentId,
+      summaries,
+      botMessages,
+      nowMs,
+      voice,
+      companion,
+      showCompanion,
+      pet,
+      petTarget,
+      autoFloat,
+      pinnedBotIds,
+      zenMode,
+      desktop,
+      showPetStable,
+      showThreadPetStable,
+      setAutoFloatStable,
+      togglePinStable,
+    ],
+  );
   return (
-    <BotDirectory
-      value={{
-        ...snapshot,
-        environmentId,
-        summaries,
-        botMessages,
-        nowMs,
-        voice,
-        companion,
-        showCompanion,
-        pet,
-        petTarget,
-        autoFloat,
-        pinnedBotIds,
-        zenMode,
-        ...(desktop
-          ? {
-              showPet,
-              showThreadPet,
-              setAutoFloat,
-              togglePinAgent,
-              setZenMode,
-            }
-          : {}),
-      }}
-    >
+    <BotDirectory value={value}>
       {voice.settings.size > 0 && <ReplyListener speak={voice.speak} />}
       {companion !== undefined && (
         <CompanionPublisher

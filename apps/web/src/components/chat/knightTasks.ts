@@ -77,11 +77,16 @@ export function teamBrief(
   bot: Bot,
   team: readonly Bot[],
   ordered = false,
+  leadBotId?: string,
 ) {
+  const lead = (leadBotId ? team.find((b) => b.id === leadBotId) : undefined) ?? team[0];
   if (team.length === 1) return clean;
   if (ordered) {
     const roster = team
-      .map((b, i) => `${i + 1}. @${b.slug} — ${b.name} (${b.purpose})`)
+      .map(
+        (b, i) =>
+          `${i + 1}. @${b.slug}${b.id === lead?.id ? " (Lead)" : ""} — ${b.name} (${b.purpose})`,
+      )
       .join("\n");
     const index = team.findIndex((b) => b.id === bot.id);
     const next = index >= 0 ? team[index + 1] : undefined;
@@ -104,22 +109,33 @@ export function teamBrief(
   }
   const roster = team
     .map(
-      (b, i) => (i === 0 ? "Lead " : "") + "@" + b.slug + " — " + b.name + " (" + b.purpose + ")",
+      (b) =>
+        (b.id === lead?.id ? "Lead " : "") + "@" + b.slug + " — " + b.name + " (" + b.purpose + ")",
     )
     .join("\n");
   return [
     "Round Table. Your identity is @" + bot.slug + ".",
     roster,
     "Each tagged Knight receives a separate run. Follow your named assignment in the brief. If none is named, contribute only your specialty. Avoid duplicate edits. Use bot_message_peer with wake=false for progress or a handoff to an already running teammate. Do not claim another Knight's work.",
-    bot.id === team[0]?.id
+    bot.id === lead?.id
       ? "Coordinate dependencies, report your own findings and identify any outstanding work."
       : "Return your contribution and dependencies to @" +
-        team[0]?.slug +
+        lead?.slug +
         " via bot_message_peer (kind reply, wake=false).",
     "Original brief",
     raw,
   ].join("\n\n");
 }
+export function leadBrief(raw: string, lead: Bot, teammates: readonly Bot[]): string {
+  return [
+    `You are @${lead.slug}, the Lead Knight. Coordinate the work, delegate steps using bot_assign_step to the selected teammates below, and consolidate their reports into a final answer.`,
+    ...teammates.map((b) => `- @${b.slug} — ${b.name} (${b.purpose})`),
+    "",
+    "Original brief",
+    raw,
+  ].join("\n");
+}
+
 export async function taskFiles(files: readonly (File | null)[]) {
   let size = 0;
   const sections: string[] = [];

@@ -292,9 +292,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           iconClassName="size-4"
         />
       ) : null}
-      {props.item.type === "bot" ? (
-        <BotKnight bot={props.item.bot} className="size-5" />
-      ) : null}
+      {props.item.type === "bot" ? <BotKnight bot={props.item.bot} className="size-5" /> : null}
       {pullRequestPresentation ? (
         <pullRequestPresentation.Icon
           role="img"
@@ -313,6 +311,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             props.item.label
           )}
         </span>
+        {props.item.type === "bot" &&
+          !props.item.description.includes(`@${props.item.bot.slug}`) && (
+            <span className="max-w-[35%] truncate text-xs text-muted-foreground">
+              @{props.item.bot.slug}
+            </span>
+          )}
         <Tooltip open={descriptionTruncated && !props.descriptionDismissed}>
           <TooltipTrigger
             tabIndex={-1}

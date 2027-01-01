@@ -507,6 +507,21 @@ impl AgentManager {
         self.active_turns.load(Ordering::SeqCst)
     }
 
+    /// A live session must confirm it is idle before its thread can be reused.
+    pub async fn is_thread_session_busy(&self, thread_id: &str) -> bool {
+        if self.is_rolling_back(thread_id) {
+            return true;
+        }
+        let tx = match self.sessions.lock().get(thread_id) {
+            Some(handle) if !handle.tx.is_closed() => handle.tx.clone(),
+            _ => return false,
+        };
+        match query_idle_state(&tx).await {
+            Some(state) => state.busy,
+            None => true,
+        }
+    }
+
     /// The skills `agent_id` can use: its user skill folders, plus `cwd`'s project folders.
     ///
     /// # Errors
@@ -4030,6 +4045,59 @@ mod tests {
             Err(err) => panic!("list_queued_messages failed: {err}"),
         };
         assert!(queue.is_empty());
+    }
+
+    #[tokio::test]
+    async fn is_thread_session_busy_requires_live_session_to_confirm_idle() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir")
+        };
+        let Ok(db) = CoreDb::open(dir.path()).await else {
+            panic!("open db")
+        };
+        let manager = AgentManager::new(
+            CoreStore::new(db),
+            EnvResolver::new(dir.path().to_path_buf(), Vec::new()),
+            None,
+        );
+        assert!(!manager.is_thread_session_busy("t").await);
+        let Ok(guard) = manager.begin_rollback("t") else {
+            panic!("rollback")
+        };
+        assert!(manager.is_thread_session_busy("t").await);
+        drop(guard);
+        let (tx, mut rx) = mpsc::channel(1);
+        manager.sessions.lock().insert(
+            "t".into(),
+            super::SessionHandle {
+                tx,
+                supports_mid_turn_input: false,
+                last_activity: Instant::now(),
+                has_stale_tools: false,
+            },
+        );
+        for busy in [Some(false), Some(true), None] {
+            let actor = async {
+                let Some(SessionCommand::ReportIdleState { reply }) = rx.recv().await else {
+                    panic!("missing idle query");
+                };
+                if let Some(busy) = busy {
+                    assert!(
+                        reply
+                            .send(super::SessionIdleState {
+                                busy,
+                                has_process: true,
+                                can_resume: true,
+                            })
+                            .is_ok()
+                    );
+                }
+            };
+            let (actual, ()) = tokio::join!(manager.is_thread_session_busy("t"), actor);
+            assert_eq!(actual, busy != Some(false));
+        }
+        drop(rx);
+        assert!(!manager.is_thread_session_busy("t").await);
     }
 
     #[tokio::test]

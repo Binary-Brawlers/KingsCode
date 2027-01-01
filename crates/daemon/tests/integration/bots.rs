@@ -3059,3 +3059,503 @@ async fn an_uncertain_outside_action_waits_for_the_owner_across_restarts() {
     assert!(open_questions(&mut ws, &bot_id).await.is_empty());
     handle.shutdown().await;
 }
+
+async fn assignment_knight(ws: &mut WsStream, name: &str) -> String {
+    let created = call_ok(
+        ws,
+        "bots.create",
+        json!({"name":name,"modelSelection":{"agentId":"claude-code"}}),
+    )
+    .await;
+    let id =
+        some_or_panic(created.pointer("/bot/id").and_then(Value::as_str), "Knight").to_string();
+    let limits = kingscode_protocol::BotLimits {
+        max_concurrent_runs: 1,
+        ..Default::default()
+    };
+    call_ok(ws, "bots.update", json!({"id":id,"limits":limits})).await;
+    id
+}
+
+async fn wait_assignment(ws: &mut WsStream, id: &str, ready: impl Fn(&Value) -> bool) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let result = call_ok(ws, "bots.assignments.get", json!({"id":id})).await;
+        let a = some_or_panic(result.get("assignment"), "assignment");
+        if ready(a) {
+            return a.clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "assignment timed out {a}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn assignment_hands_off_artifacts_queues_and_resumes_lead() {
+    let (_data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let root = ok_or_panic(tempfile::tempdir(), "workspace");
+    ok_or_panic(
+        std::fs::write(root.path().join("study.md"), b"abc"),
+        "write study",
+    );
+    let project = call_ok(
+        &mut ws,
+        "project.add",
+        json!({"name":"Study","rootPath":root.path()}),
+    )
+    .await;
+    let research = assignment_knight(&mut ws, "Research").await;
+    let builder = assignment_knight(&mut ws, "Builder").await;
+    let reviewer = assignment_knight(&mut ws, "Reviewer").await;
+    // Give the test's MCP client time to attach the file before fake Claude replies.
+    let fake = ok_or_panic(fake_claude_cli_bin_path(), "fixture");
+    handle.state().agent_manager.set_agent_override(
+        "claude-code",
+        fake.to_string_lossy().into_owned(),
+        vec!["--fake-startup-delay-ms".into(), "2500".into()],
+    );
+    call_ok(
+        &mut ws,
+        "bots.runNow",
+        json!({"id":reviewer,"prompt":"trigger_slow"}),
+    )
+    .await;
+    let created=call_ok(&mut ws,"bots.assignments.create",json!({"mode":"ordered","brief":"Deliver the study","leadBotId":research,"autoResumeLead":true,"projectId":project.pointer("/project/id"),"steps":[{"botId":research},{"botId":builder},{"botId":reviewer,"instructions":"Review verdict 718"}]})).await;
+    let id = some_or_panic(
+        created.pointer("/assignment/id").and_then(Value::as_str),
+        "assignment id",
+    );
+    let started = wait_assignment(&mut ws, id, |a| a.pointer("/steps/0/threadId").is_some()).await;
+    let thread = some_or_panic(
+        started.pointer("/steps/0/threadId").and_then(Value::as_str),
+        "research thread",
+    );
+    let token = mcp_token(&handle, thread).await;
+    let app = build_router(handle.state().clone());
+    let (error, file) = mcp_call_tool(
+        &app,
+        handle.state(),
+        &token,
+        "bot_artifact_attach",
+        json!({"title":"Study","kind":"file","path":"study.md"}),
+    )
+    .await;
+    assert!(!error, "{file}");
+    handle.state().agent_manager.set_agent_override(
+        "claude-code",
+        fake.to_string_lossy().into_owned(),
+        vec![],
+    );
+    let path = some_or_panic(
+        file.pointer("/artifact/path").and_then(Value::as_str),
+        "path",
+    );
+    let queued = wait_assignment(&mut ws, id, |a| {
+        a.pointer("/steps/2/status") == Some(&json!("queued"))
+    })
+    .await;
+    assert_eq!(
+        queued.pointer("/steps/2/deliveryState"),
+        Some(&json!("queued_busy"))
+    );
+    assert!(queued.pointer("/steps/2/error").is_none());
+    let prompt = told(&handle, &mut ws, &builder).await;
+    assert!(
+        prompt.contains(&format!("[v1] Study (file) — {path} [sha256:ba7816bf8f01]")),
+        "{prompt}"
+    );
+    let done = wait_assignment(&mut ws, id, |a| {
+        a.pointer("/steps/3/status") == Some(&json!("done")) && a.get("finalSummary").is_some()
+    })
+    .await;
+    assert_eq!(done.pointer("/steps/3/botId"), Some(&json!(research)));
+    assert_eq!(done.pointer("/steps/3/threadId"), Some(&json!(thread)));
+    assert_ne!(
+        done.pointer("/steps/0/runId"),
+        done.pointer("/steps/3/runId")
+    );
+    // The fresh synthesis turn must run, not recover the old turn as uncertain.
+    assert_eq!(
+        done.pointer("/steps/2/deliveryState"),
+        Some(&json!("completed"))
+    );
+    let answer = told(&handle, &mut ws, &research).await;
+    assert!(
+        answer.contains("Report from Reviewer") && answer.contains("Review verdict 718"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn assignment_workspace_allows_knight_files_without_a_project() {
+    let (data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let bot = assignment_knight(&mut ws, "Writer").await;
+    let created = call_ok(
+        &mut ws,
+        "bots.assignments.create",
+        json!({
+            "mode":"ordered", "brief":"trigger_slow", "steps":[{"botId":bot}]
+        }),
+    )
+    .await;
+    let id = some_or_panic(
+        created.pointer("/assignment/id").and_then(Value::as_str),
+        "assignment",
+    );
+    let started = wait_assignment(&mut ws, id, |a| a.pointer("/steps/0/threadId").is_some()).await;
+    let thread = some_or_panic(
+        started.pointer("/steps/0/threadId").and_then(Value::as_str),
+        "thread",
+    );
+    let token = mcp_token(&handle, thread).await;
+    let app = build_router(handle.state().clone());
+    let root = data.path().join("assignments");
+    ok_or_panic(
+        std::fs::write(root.join(id).join("notes.md"), "shared draft"),
+        "write draft",
+    );
+    ok_or_panic(
+        std::fs::write(root.join("outside.md"), "private"),
+        "outside",
+    );
+    let (error, _) = mcp_call_tool(
+        &app,
+        handle.state(),
+        &token,
+        "bot_artifact_attach",
+        json!({"title":"Outside","kind":"file","path":"../outside.md"}),
+    )
+    .await;
+    assert!(error);
+    let (error, file) = mcp_call_tool(
+        &app,
+        handle.state(),
+        &token,
+        "bot_artifact_attach",
+        json!({"title":"Notes","kind":"file","path":"notes.md"}),
+    )
+    .await;
+    assert!(!error, "{file}");
+    let preview = call_ok(
+        &mut ws,
+        "bots.assignments.readArtifact",
+        json!({"assignmentId":id,"artifactId":file.pointer("/artifact/id")}),
+    )
+    .await;
+    assert_eq!(preview.get("textPreview"), Some(&json!("shared draft")));
+    assert_eq!(preview.get("truncated"), Some(&json!(false)));
+}
+
+#[tokio::test]
+async fn assignment_retry_restarts_ordered_work_and_synthesizes() {
+    let (data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let lead = assignment_knight(&mut ws, "Lead").await;
+    let writer = assignment_knight(&mut ws, "Writer").await;
+    let reviewer = assignment_knight(&mut ws, "Reviewer").await;
+    let store = &handle.state().store;
+    let a = ok_or_panic(
+        store
+            .create_bot_assignment(kingscode_core::NewBotAssignment {
+                title: "Review".into(),
+                brief: "Review".into(),
+                acceptance_criteria: None,
+                mode: kingscode_protocol::BotAssignmentMode::Ordered,
+                lead_bot_id: Some(lead),
+                project_id: None,
+                source_thread_id: None,
+                source_scope_key: None,
+                auto_resume_lead: true,
+                steps: [writer, reviewer]
+                    .into_iter()
+                    .map(|bot_id| kingscode_core::NewBotAssignmentStep {
+                        bot_id,
+                        instructions: "Check notes".into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                artifacts: vec![],
+            })
+            .await,
+        "create",
+    );
+    let step = some_or_panic(a.steps.first(), "step");
+    ok_or_panic(
+        store
+            .fail_unstarted_assignment_step(&a.id, &step.id, "unavailable")
+            .await,
+        "fail",
+    );
+    ok_or_panic(
+        store.fail_pending_dependent_steps(&a.id, "blocked").await,
+        "block",
+    );
+    // Recovery advances the failed chain through its first synthesis before the retry.
+    drop(ws);
+    handle.shutdown().await;
+    drop(handle);
+    let handle = start_daemon_at(data.path()).await;
+    let mut ws = connect(&handle).await;
+    let before = wait_assignment(&mut ws, &a.id, |a| {
+        a.pointer("/steps/2/status") == Some(&json!("done")) && a.get("finalSummary").is_some()
+    })
+    .await;
+    assert_eq!(before.pointer("/steps/0/status"), Some(&json!("failed")));
+    assert_eq!(before.pointer("/steps/1/status"), Some(&json!("cancelled")));
+    assert_eq!(
+        before.pointer("/steps/2/roleLabel"),
+        Some(&json!("Lead synthesis"))
+    );
+    let thread = str_field(&before, "leadThreadId", "initial synthesis");
+    assert_eq!(before.pointer("/steps/2/threadId"), Some(&json!(thread)));
+
+    let result = call_ok(
+        &mut ws,
+        "bots.assignments.retryStep",
+        json!({"id":a.id,"stepId":step.id}),
+    )
+    .await;
+    assert!(result.pointer("/assignment/steps/0/runId").is_some());
+    let done = wait_assignment(&mut ws, &a.id, |a| {
+        a.pointer("/steps/3/status") == Some(&json!("done")) && a.get("finalSummary").is_some()
+    })
+    .await;
+    assert_eq!(done.pointer("/steps/0/status"), Some(&json!("done")));
+    assert_eq!(done.pointer("/steps/1/status"), Some(&json!("done")));
+    assert_eq!(
+        done.pointer("/steps/3/roleLabel"),
+        Some(&json!("Lead synthesis"))
+    );
+    assert_eq!(
+        done.get("steps").and_then(Value::as_array).map(Vec::len),
+        Some(4)
+    );
+    assert_eq!(done.pointer("/steps/3/threadId"), Some(&json!(thread)));
+    assert_ne!(
+        done.pointer("/steps/3/runId"),
+        before.pointer("/steps/2/runId")
+    );
+    assert_eq!(
+        done.get("finalSummary"),
+        done.pointer("/steps/3/reportSummary")
+    );
+    assert_ne!(done.get("finalSummary"), before.get("finalSummary"));
+    assert!(
+        !ok_or_panic(
+            handle.state().store.list_open_bot_assignments().await,
+            "open"
+        )
+        .iter()
+        .any(|open| open.id == a.id)
+    );
+}
+
+#[tokio::test]
+async fn assignment_queue_survives_restart_and_resumes_lead_once() {
+    let (data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let lead = assignment_knight(&mut ws, "Lead").await;
+    let peer = assignment_knight(&mut ws, "Reviewer").await;
+    let blocker = ok_or_panic(
+        handle.state().store.begin_bot_run(&peer, None, None).await,
+        "occupy slot",
+    );
+    let created=call_ok(&mut ws,"bots.assignments.create",json!({"mode":"ordered","leadBotId":lead,"autoResumeLead":true,"brief":"Check revision 42","steps":[{"botId":peer}]})).await;
+    assert_eq!(
+        created.pointer("/assignment/steps/0/status"),
+        Some(&json!("queued"))
+    );
+    let id = some_or_panic(
+        created.pointer("/assignment/id").and_then(Value::as_str),
+        "assignment id",
+    );
+    // Simulate losing the process after persisting completion, before dispatching the queue.
+    ok_or_panic(
+        handle
+            .state()
+            .store
+            .finish_bot_run(
+                &blocker.id,
+                kingscode_protocol::BotRunStatus::Done,
+                None,
+                None,
+            )
+            .await,
+        "release slot",
+    );
+    drop(ws);
+    handle.shutdown().await;
+    drop(handle);
+    let handle = start_daemon_at(data.path()).await;
+    let mut ws = connect(&handle).await;
+    let done = wait_assignment(&mut ws, id, |a| {
+        a.pointer("/steps/1/status") == Some(&json!("done")) && a.get("finalSummary").is_some()
+    })
+    .await;
+    assert_eq!(done.pointer("/steps/1/botId"), Some(&json!(lead)));
+    assert_eq!(
+        done.get("steps").and_then(Value::as_array).map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(
+        ok_or_panic(
+            handle.state().store.list_bot_runs(&lead, 10).await,
+            "lead runs"
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        ok_or_panic(
+            handle.state().store.list_bot_runs(&peer, 10).await,
+            "review runs"
+        )
+        .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn assignment_preview_rechecks_workspace_and_cancellation_withdraws_queue() {
+    let (data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let root = data.path().join("work");
+    ok_or_panic(std::fs::create_dir(&root), "mkdir");
+    ok_or_panic(std::fs::write(root.join("inside.md"), "verified"), "inside");
+    ok_or_panic(
+        std::fs::write(data.path().join("outside.md"), "secret"),
+        "outside",
+    );
+    let p = call_ok(
+        &mut ws,
+        "project.add",
+        json!({"rootPath":root,"name":"Work"}),
+    )
+    .await;
+    let bot = assignment_knight(&mut ws, "Busy").await;
+    let other = assignment_knight(&mut ws, "Available").await;
+    ok_or_panic(
+        handle.state().store.begin_bot_run(&bot, None, None).await,
+        "occupy",
+    );
+    let created=call_ok(&mut ws,"bots.assignments.create",json!({"brief":"Read","mode":"parallel","projectId":p.pointer("/project/id"),"steps":[{"botId":bot}]})).await;
+    let id = some_or_panic(
+        created.pointer("/assignment/id").and_then(Value::as_str),
+        "id",
+    );
+    let attach = |path: &str| json!({"assignmentId":id,"artifact":{"title":"Notes","kind":"file","path":path}});
+    assert!(
+        call(
+            &mut ws,
+            "bots.assignments.attachArtifact",
+            attach("../outside.md")
+        )
+        .await
+        .is_err()
+    );
+    let file = call_ok(
+        &mut ws,
+        "bots.assignments.attachArtifact",
+        attach("inside.md"),
+    )
+    .await;
+    let read = json!({"assignmentId":id,"artifactId":file.pointer("/artifact/id")});
+    let result = call_ok(&mut ws, "bots.assignments.readArtifact", read.clone()).await;
+    assert_eq!(result.get("textPreview"), Some(&json!("verified")));
+    ok_or_panic(
+        std::fs::rename(root.join("inside.md"), root.join("moved.md")),
+        "move",
+    );
+    assert!(
+        call(&mut ws, "bots.assignments.readArtifact", read)
+            .await
+            .is_err()
+    );
+    let summaries = call_ok(&mut ws, "bots.summaries.list", json!({"runsLimit":1})).await;
+    let rows = some_or_panic(
+        summaries.get("summaries").and_then(Value::as_array),
+        "summaries",
+    );
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|r| r.get("botId") == Some(&json!(other))));
+    assert!(rows.iter().any(|r| r.get("botId") == Some(&json!(bot))
+        && r.pointer("/runs/0/status") == Some(&json!("queued"))));
+    let cancelled = call_ok(&mut ws, "bots.assignments.cancel", json!({"id":id})).await;
+    assert_eq!(
+        cancelled.pointer("/assignment/steps/0/deliveryState"),
+        Some(&json!("cancelled"))
+    );
+    assert_eq!(
+        ok_or_panic(
+            handle.state().store.count_queued_bot_runs(&bot).await,
+            "queue"
+        ),
+        0
+    );
+}
+
+#[tokio::test]
+async fn assignment_mcp_queues_busy_peer_and_sends_one_parent_review() {
+    let (_data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let parent = assignment_knight(&mut ws, "Planner").await;
+    let peer = assignment_knight(&mut ws, "Author").await;
+    let thread = bot_home_thread_id(&mut ws, &parent).await;
+    let token = mcp_token(&handle, &thread).await;
+    let app = build_router(handle.state().clone());
+    let blocker = ok_or_panic(
+        handle.state().store.begin_bot_run(&peer, None, None).await,
+        "busy",
+    );
+    let (error,result)=mcp_call_tool(&app,handle.state(),&token,"bot_assign_step",json!({"bot":peer,"instructions":"Write notes","artifacts":[{"kind":"report","title":"Draft","note":"revision 13"}]})).await;
+    assert!(!error, "{result}");
+    assert_eq!(result.get("queued"), Some(&json!(true)));
+    assert_eq!(result.get("deliveryState"), Some(&json!("queued_busy")));
+    assert_eq!(result.get("wakeError"), Some(&Value::Null));
+    let id = str_field(&result, "assignmentId", "delegation");
+    let (error, status) = mcp_call_tool(
+        &app,
+        handle.state(),
+        &token,
+        "bot_assignment_status",
+        json!({"assignment_id":id}),
+    )
+    .await;
+    assert!(!error, "{status}");
+    assert_eq!(
+        status.pointer("/assignment/steps/0/status"),
+        Some(&json!("queued"))
+    );
+    ok_or_panic(
+        handle
+            .state()
+            .store
+            .finish_bot_run(
+                &blocker.id,
+                kingscode_protocol::BotRunStatus::Done,
+                None,
+                None,
+            )
+            .await,
+        "release",
+    );
+    call_ok(&mut ws, "bots.setPaused", json!({"id":peer,"paused":false})).await;
+    let done = wait_assignment(&mut ws, id, |a| {
+        a.pointer("/steps/1/status") == Some(&json!("done"))
+    })
+    .await;
+    assert_eq!(
+        done.pointer("/steps/1/roleLabel"),
+        Some(&json!("Review results"))
+    );
+    assert_eq!(done.pointer("/steps/1/botId"), Some(&json!(parent)));
+    assert_eq!(
+        done.get("steps").and_then(Value::as_array).map(Vec::len),
+        Some(2)
+    );
+}

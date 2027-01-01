@@ -1,10 +1,19 @@
 import { modelSelectionFromTask, taskModelSelection } from "../bots/botModel.logic";
 import type { Bot } from "@kingscode/protocol";
-import { creationName, recruitTeam, taskFiles, teamBrief, taskRoster } from "./knightTasks";
+import {
+  creationName,
+  leadBrief,
+  recruitTeam,
+  taskFiles,
+  teamBrief,
+  taskRoster,
+} from "./knightTasks";
 import { describe, expect, it } from "vite-plus/test";
 import {
   extractPromptModelOverrides,
   extractSummonedBots,
+  inferLeadKnight,
+  inferSummonMode,
   inferOrderedSummon,
   matchComposerBotItems,
   type ProviderChoiceEntry,
@@ -327,10 +336,10 @@ describe("inferOrderedSummon", () => {
 
   it("lets explicit parallel or unordered cues override sequential wording", () => {
     expect(
-      inferOrderedSummon("@ui-designer build it, then @senior-product-designer review in parallel", [
-        designer,
-        lead,
-      ]),
+      inferOrderedSummon(
+        "@ui-designer build it, then @senior-product-designer review in parallel",
+        [designer, lead],
+      ),
     ).toBe(false);
     expect(
       inferOrderedSummon(
@@ -339,10 +348,10 @@ describe("inferOrderedSummon", () => {
       ),
     ).toBe(false);
     expect(
-      inferOrderedSummon(
-        "@ui-designer -> @senior-product-designer simultaneously",
-        [designer, lead],
-      ),
+      inferOrderedSummon("@ui-designer -> @senior-product-designer simultaneously", [
+        designer,
+        lead,
+      ]),
     ).toBe(false);
     expect(
       inferOrderedSummon(
@@ -363,10 +372,10 @@ describe("inferOrderedSummon", () => {
       inferOrderedSummon("@ui-designer @senior-product-designer review this PR", [designer, lead]),
     ).toBe(false);
     expect(
-      inferOrderedSummon(
-        "@ui-designer @senior-product-designer fix this bug in order to ship",
-        [designer, lead],
-      ),
+      inferOrderedSummon("@ui-designer @senior-product-designer fix this bug in order to ship", [
+        designer,
+        lead,
+      ]),
     ).toBe(false);
     expect(
       inferOrderedSummon("@ui-designer @senior-product-designer fix the CI pipeline", [
@@ -415,12 +424,12 @@ describe("inferOrderedSummon", () => {
   });
 
   it("detects arrows, numbered steps, and first/second framing", () => {
-    expect(
-      inferOrderedSummon("@ui-designer -> @senior-product-designer", [designer, lead]),
-    ).toBe(true);
-    expect(
-      inferOrderedSummon("@ui-ux-researcher → @ui-designer", [researcher, designer]),
-    ).toBe(true);
+    expect(inferOrderedSummon("@ui-designer -> @senior-product-designer", [designer, lead])).toBe(
+      true,
+    );
+    expect(inferOrderedSummon("@ui-ux-researcher → @ui-designer", [researcher, designer])).toBe(
+      true,
+    );
     expect(
       inferOrderedSummon(
         "1. @ui-designer build the screen.\n2. @senior-product-designer review it.",
@@ -494,4 +503,163 @@ describe("inferOrderedSummon", () => {
       ),
     ).toBe(true);
   });
+});
+
+describe("Lead Knight inference", () => {
+  const team = [researcher, designer, lead];
+  it.each([
+    ["make @reviewer lead", "reviewer"],
+    ["@senior-product-designer is the lead", lead.slug],
+    ["Choose Senior Product Designer as the team lead", lead.slug],
+    ["lead: @ui-designer", designer.slug],
+    ["lead knight = UI Designer", designer.slug],
+    ["led by @ui-designer", designer.slug],
+    ["@ui-designer(lead)", designer.slug],
+    ["@ui-designer[lead]", designer.slug],
+    ["UI-DESIGNER is in charge", designer.slug],
+    ["UI Designer should lead this", designer.slug],
+    ["don't make @ui-designer lead, make @senior-product-designer lead", lead.slug],
+    [
+      "Do not assign UI Designer as lead. Pick Senior Product Designer instead as reviewer. Senior Product Designer leads.",
+      lead.slug,
+    ],
+    ["@ui-designer coordinates the team, @senior-product-designer is the owner", lead.slug],
+  ])("recognizes %s", (text, slug) => {
+    const reviewer = makeBot("r", "Reviewer", "reviewer", "Review");
+    expect(inferLeadKnight(text, [...team, reviewer])).toMatchObject({
+      bot: { slug },
+      reason: "explicit",
+      source: "prompt",
+    });
+  });
+  it("uses the longest bounded alias and ignores unrelated words", () => {
+    const short = makeBot("short", "Senior", "senior", "Design");
+    expect(inferLeadKnight("Lead: Senior Product Designer", [short, lead])?.bot).toBe(lead);
+    expect(inferLeadKnight("Lead: @senior-product-designer-extra", [short, lead])?.source).toBe(
+      "default",
+    );
+    expect(inferLeadKnight("Lead: Seniority", [lead, short])?.source).toBe("default");
+  });
+  it.each([
+    "have @senior-product-designer coordinate @ui-ux-researcher and @ui-designer",
+    "@senior-product-designer oversees the knights",
+    "UI Designer summarizes results. Senior Product Designer will dispatch subtasks to UI Designer",
+  ])("recognizes coordination in %s", (text) => {
+    expect(inferLeadKnight(text, team)).toEqual({
+      bot: lead,
+      source: "prompt",
+      reason: "coordinates",
+    });
+  });
+  it.each([
+    "report back to @senior-product-designer",
+    "send your findings back to Senior Product Designer",
+    "@ui-designer @senior-product-designer will consolidate the reports",
+    "Senior Product Designer has the final say",
+  ])("recognizes consolidation in %s", (text) => {
+    expect(inferLeadKnight(text, team)).toEqual({
+      bot: lead,
+      source: "prompt",
+      reason: "summarizes",
+    });
+  });
+  it("prefers a unique role in a name or slug over a purpose without changing mode", () => {
+    const coordinator = { ...designer, purpose: "Team coordinator" };
+    for (const boss of [
+      { ...lead, name: "The Boss" },
+      { ...lead, slug: "team-lead" },
+    ]) {
+      const bots = [researcher, coordinator, boss];
+      const inferred = inferLeadKnight("review this", bots);
+      expect(inferred).toEqual({ bot: boss, source: "profile", reason: "role" });
+      expect(inferSummonMode("review this", bots, inferred).mode).not.toBe("lead");
+      expect(inferLeadKnight("lead: @ui-designer", bots)?.bot).toBe(coordinator);
+    }
+    expect(inferLeadKnight("", [researcher, coordinator])?.bot).toBe(coordinator);
+  });
+  it("ignores negated purposes and falls back to the first Knight on ties", () => {
+    const negated = { ...designer, purpose: "Not a manager, not the boss" };
+    const tied = [
+      { ...designer, name: "Chief" },
+      { ...lead, name: "Director" },
+    ];
+    for (const bots of [
+      [researcher, negated],
+      [researcher, ...tied],
+    ]) {
+      expect(inferLeadKnight("", bots)).toEqual({
+        bot: researcher,
+        source: "default",
+        reason: "first",
+      });
+    }
+  });
+  it("defaults to the first Knight only on multi-Knight assignments", () => {
+    expect(inferLeadKnight("review this", team)).toEqual({
+      bot: researcher,
+      source: "default",
+      reason: "first",
+    });
+    expect(inferLeadKnight("@ui-designer should not summarize results", team)?.source).toBe(
+      "default",
+    );
+    expect(inferLeadKnight("@ui-designer leads", [designer])).toBeNull();
+    expect(inferLeadKnight("", [])).toBeNull();
+  });
+  it("keeps the lead tag separate from provider overrides", () => {
+    expect(
+      extractPromptModelOverrides(
+        "@ui-designer(lead) everyone use Claude Opus",
+        team,
+        providers,
+      ).get(designer.id)?.instanceId,
+    ).toBe("claude-code");
+  });
+});
+
+describe("summon mode precedence", () => {
+  const team = [designer, lead];
+  it.each([
+    ["have @senior-product-designer coordinate @ui-designer", "lead", "prompt"],
+    ["@senior-product-designer delegate tasks to @ui-designer", "lead", "prompt"],
+    ["@senior-product-designer(lead) recruit @ui-designer", "lead", "prompt"],
+    ["@ui-designer -> @senior-product-designer", "ordered", "prompt"],
+    ["@ui-designer -> @senior-product-designer in parallel", "parallel", "prompt"],
+    ["have @ui-designer coordinate @senior-product-designer sequentially", "ordered", "prompt"],
+    ["assign @ui-designer as lead and delegate to @senior-product-designer", "lead", "prompt"],
+    ["@ui-designer leads. Please recruit @senior-product-designer", "lead", "prompt"],
+    ["@ui-designer leads, @senior-product-designer coordinates the team", "parallel", "default"],
+    ["@ui-designer leads, run together", "parallel", "prompt"],
+    ["@ui-designer leads, do not delegate", "parallel", "default"],
+    ["report back to @senior-product-designer", "parallel", "default"],
+    ["review this", "parallel", "default"],
+  ])("%s", (prompt, mode, source) =>
+    expect(inferSummonMode(prompt, team)).toEqual({ mode, source }),
+  );
+  it("always starts one Knight in ordered mode", () => {
+    expect(inferSummonMode("in parallel", [designer])).toEqual({
+      mode: "ordered",
+      source: "default",
+    });
+  });
+});
+
+it("keeps the chosen lead independent of relay order and names available delegates", () => {
+  const team = [researcher, designer, lead];
+  const member = teamBrief("task", "", researcher, team, false, lead.id);
+  expect(member).toContain("Lead @senior-product-designer");
+  expect(member).toContain("dependencies to @senior-product-designer");
+  expect(teamBrief("task", "", lead, team, false, lead.id)).toContain("Coordinate dependencies");
+  expect(teamBrief("task", "", designer, team, true, lead.id)).toContain(
+    "3. @senior-product-designer (Lead)",
+  );
+  expect(teamBrief("task", "", designer, team, false, "missing")).toContain(
+    "Lead @ui-ux-researcher",
+  );
+  const brief = leadBrief("original task", lead, [designer, researcher]);
+  expect(brief).toContain("@senior-product-designer, the Lead Knight");
+  expect(brief).toContain("bot_assign_step");
+  for (const bot of [designer, researcher])
+    expect(brief).toContain(`@${bot.slug} — ${bot.name} (${bot.purpose})`);
+  expect(brief.endsWith("original task")).toBe(true);
 });

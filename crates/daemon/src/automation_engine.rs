@@ -670,6 +670,9 @@ impl AutomationEngine {
                     untrusted: event.thread_title.clone(),
                 };
                 let request = crate::bot_runner::BotRunRequest {
+                    target_thread_id: None,
+                    assignment_id: None,
+                    assignment_step_id: None,
                     bot_id: bot_id.clone(),
                     prompt: prompt.clone(),
                     runs_in: *runs_in,

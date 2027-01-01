@@ -96,6 +96,8 @@ pub(crate) fn spawn_topic_forwarder<F, Fut>(
             if !send {
                 continue;
             }
+            use tokio::sync::broadcast::error::TryRecvError;
+            while matches!(rx.try_recv(), Ok(_) | Err(TryRecvError::Lagged(_))) {}
             let Some(state) = weak.upgrade() else {
                 break;
             };

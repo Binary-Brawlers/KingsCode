@@ -1,6 +1,8 @@
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ThreadId } from "@kingscode/contracts";
+import { KnightAssignmentCard } from "../bots/KnightAssignmentsPanel";
+import { isAssignmentActive, matchAssignmentsForScope } from "../bots/knightAssignments.logic";
 import { prepareKnightWindow } from "../bots/openKnightWindow";
 import { useBotDirectory } from "../bots/BotDirectory";
 import { observeTasks, readTasks, taskRoster, type Assignment } from "./knightTasks";
@@ -8,13 +10,49 @@ import { observeTasks, readTasks, taskRoster, type Assignment } from "./knightTa
 import { useGT, useMessages } from "gt-react";
 import { botStatusLine, EMPTY_BOT_SUMMARY } from "../bots/botStatus.logic";
 
-export function KnightTask({
-  scope,
-  follow,
-}: {
+interface KnightTaskProps {
   scope: string;
+  threadId?: string | null;
   follow: (handles: string) => void;
-}) {
+}
+
+export function KnightTask({ scope, threadId, follow }: KnightTaskProps) {
+  const gt = useGT();
+  const { botAssignments } = useBotDirectory();
+  const matches = useMemo(
+    () => matchAssignmentsForScope(botAssignments, scope, threadId),
+    [botAssignments, scope, threadId],
+  );
+  const [chosen, choose] = useState<string>();
+  const task = matches.find((a) => a.id === chosen) ?? matches[0];
+  if (!task) return <LegacyKnightTask scope={scope} follow={follow} />;
+  return (
+    <section data-testid="knight-task" className="mb-2 max-h-[42vh] overflow-y-auto">
+      {matches.length > 1 && (
+        <select
+          aria-label={gt("Assignments")}
+          className="mb-1 max-w-full rounded border bg-background p-1 text-xs"
+          value={task.id}
+          onChange={(e) => choose(e.target.value)}
+        >
+          {matches.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.title}
+            </option>
+          ))}
+        </select>
+      )}
+      <KnightAssignmentCard
+        key={task.id}
+        assignment={task}
+        follow={follow}
+        defaultOpen={isAssignmentActive(task)}
+      />
+    </section>
+  );
+}
+
+function LegacyKnightTask({ scope, follow }: KnightTaskProps) {
   const tasks = useSyncExternalStore(observeTasks, () => readTasks(scope));
   const [chosen, choose] = useState<string>();
   const task = tasks?.find((t) => t.id === chosen) ?? tasks?.[0];

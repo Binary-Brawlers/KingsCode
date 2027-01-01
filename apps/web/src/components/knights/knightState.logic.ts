@@ -50,6 +50,21 @@ export interface KnightState {
   readonly messageId: string | null;
 }
 
+export function sameKnightState(a: KnightState, b: KnightState): boolean {
+  return (
+    a.temperament === b.temperament &&
+    a.identity === b.identity &&
+    a.activity === b.activity &&
+    a.needsYou === b.needsYou &&
+    a.onBackup === b.onBackup &&
+    a.contextUsage === b.contextUsage &&
+    a.gesture === b.gesture &&
+    a.cueId === b.cueId &&
+    a.worksFor === b.worksFor &&
+    a.messageId === b.messageId
+  );
+}
+
 /** How long a finished run is celebrated. After that the knight rests. */
 export const KNIGHT_RESULT_MS = 8_000;
 

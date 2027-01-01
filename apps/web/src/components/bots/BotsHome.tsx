@@ -21,6 +21,7 @@ import { EMPTY_BOT_SUMMARY } from "./botStatus.logic";
 import { groupBotTemplates } from "./botTemplates.logic";
 import { GiveWork } from "./GiveWork";
 import { KnightAttention } from "./KnightAttention";
+import { KnightAssignmentsPanel } from "./KnightAssignmentsPanel";
 import { KnightTeam } from "./KnightTeam";
 import { listBotTemplates } from "./useBots";
 
@@ -138,6 +139,7 @@ export function BotsHome({
             textRef={taskBox}
           />
         )}
+        <KnightAssignmentsPanel />
         <KnightTeam
           bots={bots}
           onGiveWork={(botId) => {

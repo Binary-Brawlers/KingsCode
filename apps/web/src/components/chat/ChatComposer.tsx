@@ -79,6 +79,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -163,7 +164,8 @@ import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
-import { PenToolIcon } from "lucide-react";
+import type { Bot, BotAssignmentMode } from "@kingscode/protocol";
+import { PenToolIcon, ShieldIcon } from "lucide-react";
 import {
   openExcalidrawSketchDialog,
   readRememberedSketch,
@@ -232,21 +234,21 @@ import { threadContextAttachment } from "~/lib/threadContextAttachment";
 import { KnightManage, type ManageRequest } from "./KnightManage";
 import { prepareKnightWindow } from "../bots/openKnightWindow";
 import { KnightTask } from "./KnightTask";
-import { creationName, recruitTeam, recordTask, teamBrief, taskFiles } from "./knightTasks";
+import { creationName, recruitTeam, leadBrief, teamBrief, taskFiles } from "./knightTasks";
 import { prepareKnight } from "./knightCreation";
 import { NewBotDialog, type ChatKnightDraft } from "../bots/NewBotDialog";
-import { BotKnight } from "../knights/BotKnight";
+import { ComposerKnightAssignPanel } from "./ComposerKnightAssignPanel";
 import { useBotDirectory } from "../bots/BotDirectory";
 import { useBotModelChoices } from "../bots/BotModelPicker";
-import { taskModelSelection } from "../bots/botModel.logic";
-import { BotQuickModelButton } from "../bots/BotQuickModelButton";
+import { modelSelectionFromTask, taskModelSelection } from "../bots/botModel.logic";
 import { isKingsCodeDaemonActive } from "@kingscode/client/daemonBootstrap";
 import { getKingsCodeDaemonClient } from "../../client/webDaemonClient";
-import { runBotNow, runKnightOrder } from "../bots/useBots";
+import { createBotAssignment } from "../bots/useBots";
 import {
   extractPromptModelOverrides,
   extractSummonedBots,
-  inferOrderedSummon,
+  inferLeadKnight,
+  inferSummonMode,
 } from "./composerBotMentions";
 import {
   type ComposerCommandItem,
@@ -1191,11 +1193,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [manualSummonOverrides, setManualSummonOverrides] = useState<
     ReadonlyMap<string, ModelSelection | null>
   >(() => new Map());
-  /** Drafts whose agents are being summoned; the ref also stops a second send in the same tick. */
-  const [manualOrderedChoice, setManualOrderedChoice] = useState<{
-    readonly key: string;
-    readonly ordered: boolean;
+  const [manualModeChoice, setManualModeChoice] = useState<{
+    key: string;
+    mode: BotAssignmentMode;
   } | null>(null);
+  const [manualLeadChoice, setManualLeadChoice] = useState<{ key: string; botId: string } | null>(
+    null,
+  );
+  const [summonLeadSummarizes, setSummonLeadSummarizes] = useState<{
+    key: string;
+    value: boolean;
+  } | null>(null);
+  const [summonAcceptanceCriteria, setSummonAcceptanceCriteria] = useState("");
   const [manage, setManage] = useState<ManageRequest | null>(null);
   const [creation, setCreation] = useState<ChatKnightDraft | null>(null);
   const summoningDraftsRef = useRef(new Set<string>());
@@ -1208,44 +1217,72 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !isEditingQueuedMessage &&
     botEnvironmentId !== null &&
     environmentId === botEnvironmentId;
-  const { summoned: taggedKnights, cleanedPrompt: summonCleanedPrompt } = canSummonAgents
-    ? extractSummonedBots(prompt, directoryBots)
-    : { summoned: [], cleanedPrompt: "" };
-  const rawSummonedBots = recruitTeam(
-    summonCleanedPrompt,
-    taggedKnights,
-    directoryBots,
-    pullRequestProjectId,
+  const availableDirectoryBots = useMemo(
+    () => directoryBots.filter((bot) => !bot.paused),
+    [directoryBots],
   );
+  const { summoned: rawSummonedBots, cleanedPrompt: summonCleanedPrompt } = useMemo(() => {
+    if (!canSummonAgents || !prompt.includes("@")) return { summoned: [], cleanedPrompt: "" };
+    const { summoned, cleanedPrompt } = extractSummonedBots(prompt, directoryBots);
+    return {
+      summoned: recruitTeam(cleanedPrompt, summoned, directoryBots, pullRequestProjectId),
+      cleanedPrompt,
+    };
+  }, [canSummonAgents, prompt, directoryBots, pullRequestProjectId]);
   const summonKey =
     rawSummonedBots.length === 0
       ? ""
       : `${composerDraftTargetKey}:${rawSummonedBots.map((bot) => bot.id).join(",")}`;
   const summonedBots =
     summonKey.length > 0 && dismissedSummonKey !== summonKey ? rawSummonedBots : [];
-  // Dismissing, picking a model, or toggling order is about one message, so all end when its handles are gone.
-  if (canSummonAgents && summonKey.length === 0) {
+  // ChatComposer is reused across threads, including drafts that both have summons.
+  const [assignmentDraftKey, setAssignmentDraftKey] = useState(composerDraftTargetKey);
+  if (assignmentDraftKey !== composerDraftTargetKey) setAssignmentDraftKey(composerDraftTargetKey);
+  if (!summonKey || assignmentDraftKey !== composerDraftTargetKey) {
     if (dismissedSummonKey !== null) setDismissedSummonKey(null);
     if (manualSummonOverrides.size > 0) setManualSummonOverrides(new Map());
-    if (manualOrderedChoice !== null) setManualOrderedChoice(null);
+    if (manualModeChoice) setManualModeChoice(null);
+    if (manualLeadChoice) setManualLeadChoice(null);
+    if (summonLeadSummarizes) setSummonLeadSummarizes(null);
+    if (summonAcceptanceCriteria) setSummonAcceptanceCriteria("");
   }
-  const promptInferredOrdered =
-    summonedBots.length > 1 && inferOrderedSummon(prompt, summonedBots);
-  const orderedSelection: {
-    readonly ordered: boolean;
-    readonly source: "manual" | "prompt" | null;
-  } =
-    summonedBots.length <= 1
-      ? { ordered: false, source: null }
-      : manualOrderedChoice?.key === summonKey
-        ? { ordered: manualOrderedChoice.ordered, source: "manual" }
-        : promptInferredOrdered
-          ? { ordered: true, source: "prompt" }
-          : { ordered: false, source: null };
+  function resolveAssignment(text: string, team: readonly Bot[], key: string) {
+    const inferred = inferLeadKnight(text, team);
+    const manualLead =
+      manualLeadChoice?.key === key
+        ? team.find((bot) => bot.id === manualLeadChoice.botId)
+        : undefined;
+    const modeSelection =
+      manualModeChoice?.key === key && team.length > 1
+        ? { mode: manualModeChoice.mode, source: "manual" }
+        : inferSummonMode(text, team, inferred);
+    return {
+      mode: modeSelection.mode,
+      modeAuto: modeSelection.source === "prompt",
+      lead: manualLead ?? inferred?.bot ?? team[0],
+      autoReason:
+        !manualLead && (inferred?.source === "prompt" || inferred?.source === "profile")
+          ? inferred.reason
+          : undefined,
+      summarizes: summonLeadSummarizes?.key === key ? summonLeadSummarizes.value : true,
+    };
+  }
+  const assignmentPreview = summonedBots.length
+    ? resolveAssignment(prompt, summonedBots, summonKey)
+    : null;
+  const selectLead = useStableCallback((botId: string) =>
+    setManualLeadChoice({ key: summonKey, botId }),
+  );
+  const editKnight = useStableCallback((id: string) =>
+    setManage({ id, section: "profile", model: null }),
+  );
+  const overrideKnight = useStableCallback((id: string, next: ModelSelection | null) =>
+    setManualSummonOverrides((current) => new Map(current).set(id, next)),
+  );
   const promptModelOverrides =
     summonedBots.length > 0
       ? extractPromptModelOverrides(prompt, summonedBots, botModelEntries)
-      : new Map();
+      : null;
   const resolveSummonOverride = (
     botId: string,
   ): {
@@ -1256,7 +1293,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const manual = manualSummonOverrides.get(botId) ?? null;
       return { selection: manual, source: manual ? "manual" : null };
     }
-    const detected = promptModelOverrides.get(botId);
+    const detected = promptModelOverrides?.get(botId);
     if (detected) {
       return {
         selection: createModelSelection(
@@ -1307,6 +1344,48 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const backgroundThread = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
+  const lastWarmedKnightRef = useRef<string | null>(null);
+  const startingKnight =
+    assignmentPreview?.mode === "lead" ? assignmentPreview.lead : summonedBots[0];
+  const knightOverride = startingKnight && resolveSummonOverride(startingKnight.id).selection;
+  const knightAgentId = startingKnight
+    ? taskModelSelection(knightOverride ?? modelSelectionFromTask(startingKnight.modelSelection))
+        .agentId
+    : undefined;
+  useEffect(() => {
+    if (
+      !knightAgentId ||
+      backgroundThread ||
+      hiddenThread ||
+      !canOperateThread ||
+      !isKingsCodeDaemonActive() ||
+      (botEnvironmentId !== null && environmentId !== botEnvironmentId)
+    ) {
+      lastWarmedKnightRef.current = null;
+      return;
+    }
+    const key = [environmentId, activeProjectId, knightAgentId].join(":");
+    if (lastWarmedKnightRef.current === key) return;
+    const timer = window.setTimeout(() => {
+      lastWarmedKnightRef.current = key;
+      void getKingsCodeDaemonClient()
+        .request("agent.warm", {
+          agentId: knightAgentId,
+          ...(activeProjectId ? { projectId: activeProjectId } : {}),
+        })
+        .catch(() => undefined);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeProjectId,
+    backgroundThread,
+    botEnvironmentId,
+    canOperateThread,
+    environmentId,
+    hiddenThread,
+    knightAgentId,
+  ]);
+
   const lastWarmedTargetRef = useRef<string | null>(null);
   const warmSelection = taskModelSelection(selectedModelSelection);
   const warmAgentId = warmSelection.agentId;
@@ -2804,94 +2883,104 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const openWindow = prepareKnightWindow(showCompanion);
         const references = taskFiles(composerFiles.map((f) => f.file));
         const freshSummonKey = `${submittedTargetKey}:${summoned.map((bot) => bot.id).join(",")}`;
-        const ordered =
-          summoned.length > 1 &&
-          (manualOrderedChoice?.key === freshSummonKey
-            ? manualOrderedChoice.ordered
-            : inferOrderedSummon(rawPrompt, summoned));
-        const step = async (bot: (typeof summoned)[number]) => {
-          const chosen = chosenByBot.get(bot.id) ?? null;
-          return {
-            id: bot.id,
-            prompt: teamBrief(plain, taskPrompt, bot, summoned, ordered) + (await references),
-            ...(pullRequestProjectId ? { projectId: pullRequestProjectId } : {}),
-            ...(activeThreadId ? { sourceThreadId: activeThreadId } : {}),
-            ...(subject ? { subject } : {}),
-            ...(chosen ? { modelOverride: taskModelSelection(chosen) } : {}),
-          };
-        };
-        const startedRuns = ordered
-          ? Promise.allSettled([Promise.all(summoned.map(step)).then(runKnightOrder)])
-          : Promise.allSettled(
-              summoned.map(async (bot) => {
-                const { id, ...options } = await step(bot);
-                return runBotNow(id, options);
+        const {
+          mode: effectiveMode,
+          lead: resolvedLead,
+          summarizes,
+        } = resolveAssignment(rawPrompt, summoned, freshSummonKey);
+        const resume =
+          summoned.length > 1 && Boolean(resolvedLead) && (effectiveMode === "lead" || summarizes);
+        const participants = effectiveMode === "lead" && resolvedLead ? [resolvedLead] : summoned;
+        const criteria = summonAcceptanceCriteria.trim();
+        void references
+          .then((refText) =>
+            createBotAssignment({
+              ...(subject ? { title: subject } : {}),
+              brief: (summoned.length === 1 ? taskPrompt : plain) + refText,
+              ...(criteria ? { acceptanceCriteria: criteria } : {}),
+              mode: summoned.length === 1 ? "ordered" : effectiveMode,
+              ...(resume && resolvedLead ? { leadBotId: resolvedLead.id } : {}),
+              autoResumeLead: resume,
+              ...(pullRequestProjectId ? { projectId: pullRequestProjectId } : {}),
+              ...(activeThreadId ? { sourceThreadId: activeThreadId } : {}),
+              sourceScopeKey: submittedTargetKey,
+              steps: participants.map((bot) => {
+                const chosen = chosenByBot.get(bot.id);
+                return {
+                  botId: bot.id,
+                  ...(summoned.length > 1 && bot.id === resolvedLead?.id
+                    ? { roleLabel: "Lead" }
+                    : {}),
+                  instructions:
+                    (effectiveMode === "lead" && resolvedLead
+                      ? leadBrief(
+                          plain,
+                          resolvedLead,
+                          summoned.filter((b) => b.id !== resolvedLead.id),
+                        )
+                      : teamBrief(
+                          plain,
+                          taskPrompt,
+                          bot,
+                          summoned,
+                          effectiveMode === "ordered",
+                          resolvedLead?.id,
+                        )) + refText,
+                  ...(chosen ? { modelOverride: taskModelSelection(chosen) } : {}),
+                };
               }),
-            );
-        void startedRuns.then((results) => {
-          summoningDraftsRef.current.delete(submittedTargetKey);
-          setSummoningDraft((current) => (current === submittedTargetKey ? null : current));
-          const started = summoned.filter(
-            (_, index) => results[ordered ? 0 : index]?.status === "fulfilled",
-          );
-          const failed = summoned.filter(
-            (_, index) => results[ordered ? 0 : index]?.status === "rejected",
-          );
-          const firstErr = results.find((result) => result.status === "rejected");
-          void openWindow(
-            results.flatMap((r) =>
-              r.status === "fulfilled"
-                ? [[r.value.run.botId, r.value.run.id] as [string, string]]
-                : [],
-            ),
-          );
-          if (started.length > 0) {
-            recordTask(
-              submittedTargetKey,
-              results.flatMap((r) => (r.status === "fulfilled" ? [r.value.run] : [])),
-              ordered,
-            );
-
-            // The agents that did not start stay in the draft with the task, ready to send again.
-            const remaining =
-              failed.length === 0
-                ? ""
-                : `${failed.map((bot) => `@${bot.slug}`).join(" ")} ${taskPrompt}`;
-            settleSummonedDraftStable(submittedTarget, submittedTargetKey, rawPrompt, remaining);
-            if (failed.length === 0) {
-              clearFiles();
-              setManualOrderedChoice((current) =>
-                current?.key === freshSummonKey ? null : current,
+            }),
+          )
+          .then((assignment) => {
+            if (assignment.status === "failed") {
+              throw new Error(
+                assignment.steps.find((s) => s.error)?.error ?? gt("Could not start assignment"),
               );
             }
-            if (failed.length > 0) {
-              setManualSummonOverrides(
-                new Map(failed.map((bot) => [bot.id, chosenByBot.get(bot.id) ?? null])),
-              );
+            void openWindow(
+              assignment.steps.flatMap((s) =>
+                s.runId ? [[s.botId, s.runId] as [string, string]] : [],
+              ),
+            );
+            settleSummonedDraftStable(submittedTarget, submittedTargetKey, rawPrompt, "");
+            clearFiles();
+            setManualModeChoice((current) => (current?.key === freshSummonKey ? null : current));
+            setManualLeadChoice((current) => (current?.key === freshSummonKey ? null : current));
+            setSummonLeadSummarizes((current) =>
+              current?.key === freshSummonKey ? null : current,
+            );
+            if (composerDraftTargetKeyRef.current === submittedTargetKey && !promptRef.current) {
+              setSummonAcceptanceCriteria("");
+              setManualSummonOverrides(new Map());
             }
             toastManager.add({
               type: "success",
               title:
-                started.length === 1
-                  ? gt("Summoned {name}", { name: started[0]!.name })
-                  : gt("Summoned {count} knights", { count: started.length }),
-              description: gt("Work continues when you leave this chat."),
+                summoned.length === 1 && summoned[0]
+                  ? gt("Summoned {name}", { name: summoned[0].name })
+                  : gt("Summoned {count} knights", { count: summoned.length }),
+              description:
+                assignment.status === "queued" ||
+                assignment.steps.some((s) => s.status === "queued")
+                  ? gt("Queued — will start when free")
+                  : gt("Work continues when you leave this chat."),
             });
-          }
-          if (firstErr && firstErr.status === "rejected") {
+          })
+          .catch((cause: unknown) => {
+            void openWindow([]);
             toastManager.add({
               type: "error",
               title:
-                failed.length === 1
-                  ? gt("Could not summon {name}", { name: failed[0]!.name })
-                  : gt("Could not summon {count} knights", { count: failed.length }),
-              description:
-                firstErr.reason instanceof Error
-                  ? firstErr.reason.message
-                  : String(firstErr.reason),
+                summoned.length === 1 && summoned[0]
+                  ? gt("Could not summon {name}", { name: summoned[0].name })
+                  : gt("Could not summon {count} knights", { count: summoned.length }),
+              description: cause instanceof Error ? cause.message : String(cause),
             });
-          }
-        });
+          })
+          .finally(() => {
+            summoningDraftsRef.current.delete(submittedTargetKey);
+            setSummoningDraft((current) => (current === submittedTargetKey ? null : current));
+          });
         return true;
       }
     }
@@ -4249,6 +4338,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <KnightTask
           key={composerDraftTargetKey}
           scope={composerDraftTargetKey}
+          threadId={activeThreadId ?? null}
           follow={(handles) => {
             applyPromptReplacement(0, 0, handles, { expectedText: "" });
           }}
@@ -4412,107 +4502,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 isComposerCollapsedMobile && "hidden",
               )}
             >
-              {summonedBots.length > 0 && (
-                <div
-                  role="status"
-                  data-testid="composer-summon-bar"
-                  className="mb-2 space-y-2 rounded-xl border border-primary/25 bg-primary/8 px-3 py-2 text-xs text-foreground"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate font-medium">
-                      {summoningDraft === composerDraftTargetKey
-                        ? gt("Summoning…")
-                        : summonedBots.length === 1
-                          ? gt("Send to summon {name}", { name: summonedBots[0]!.name })
-                          : gt("Send to summon {count} knights", {
-                              count: summonedBots.length,
-                            })}
-                      {summonCleanedPrompt.length === 0 ? (
-                        <span className="font-normal text-muted-foreground">
-                          {` — ${gt("add a task")}`}
-                        </span>
-                      ) : null}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={gt("Send as normal message instead")}
-                      onClick={() => setDismissedSummonKey(summonKey)}
-                      className="rounded-full px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                    >
-                      {gt("Dismiss")}
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {summonedBots.length > 1 && (
-                      <label
-                        className="flex items-center gap-1"
-                        title={
-                          orderedSelection.source === "prompt"
-                            ? gt(
-                                "Auto-selected from your prompt. Pass each finished report to the next Knight, even after leaving this chat.",
-                              )
-                            : gt(
-                                "Pass each finished report to the next Knight, even after leaving this chat.",
-                              )
-                        }
-                      >
-                        <input
-                          type="checkbox"
-                          checked={orderedSelection.ordered}
-                          onChange={(e) =>
-                            setManualOrderedChoice({
-                              key: summonKey,
-                              ordered: e.target.checked,
-                            })
-                          }
-                        />
-                        {gt("In order")}
-                        {orderedSelection.source === "prompt" && (
-                          <span className="rounded bg-primary/15 px-1 py-0.5 text-[10px] leading-none text-primary">
-                            {gt("Auto")}
-                          </span>
-                        )}
-                      </label>
-                    )}
-                    {summonedBots.map((bot) => {
-                      const resolved = resolveSummonOverride(bot.id);
-                      return (
-                        <div
-                          key={bot.id}
-                          className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-background/85 py-0.5 pr-1 pl-1"
-                        >
-                          <BotKnight bot={bot} className="size-5" />
-                          <span className="max-w-32 truncate text-[11px] font-medium">
-                            {bot.name}
-                          </span>
-                          <button
-                            type="button"
-                            className="text-[11px] text-muted-foreground hover:underline"
-                            onClick={() =>
-                              setManage({ id: bot.id, section: "profile", model: null })
-                            }
-                          >
-                            {gt("Edit")}
-                          </button>
-                          <BotQuickModelButton
-                            bot={bot}
-                            mode="override"
-                            size="xs"
-                            override={resolved.selection}
-                            overrideSource={resolved.source}
-                            onOverrideChange={(next) =>
-                              setManualSummonOverrides((current) => {
-                                const updated = new Map(current);
-                                updated.set(bot.id, next);
-                                return updated;
-                              })
-                            }
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
+              {assignmentPreview?.lead && (
+                <ComposerKnightAssignPanel
+                  key={composerDraftTargetKey}
+                  {...assignmentPreview}
+                  lead={assignmentPreview.lead}
+                  team={summonedBots}
+                  available={availableDirectoryBots}
+                  hasInstructions={summonCleanedPrompt.length > 0}
+                  sending={summoningDraft === composerDraftTargetKey}
+                  criteria={summonAcceptanceCriteria}
+                  onCriteria={setSummonAcceptanceCriteria}
+                  onMode={(mode) => setManualModeChoice({ key: summonKey, mode })}
+                  onLead={selectLead}
+                  onSummarizes={(value) => setSummonLeadSummarizes({ key: summonKey, value })}
+                  onDismiss={() => setDismissedSummonKey(summonKey)}
+                  onAddKnight={(slug) =>
+                    insertComposerTextAtEndStable(`@${slug} `, { ensureLeadingBoundary: true })
+                  }
+                  onEdit={editKnight}
+                  resolveOverride={resolveSummonOverride}
+                  onOverride={overrideKnight}
+                />
               )}
               {isStashMenuOpen && !composerMenuOpen && (
                 <ComposerCommandMenuLayer anchor={composerMenuAnchor} canOverflowTop>
@@ -4827,6 +4838,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     >
                       <PenToolIcon className="size-3.5" />
                     </Button>
+                    {canSummonAgents &&
+                      availableDirectoryBots.length > 0 &&
+                      summonedBots.length === 0 && (
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          className="size-7 rounded-full"
+                          title={gt("Assign a Knight (@)")}
+                          aria-label={gt("Assign a Knight (@)")}
+                          onClick={() =>
+                            insertComposerTextAtEndStable("@", { ensureLeadingBoundary: true })
+                          }
+                        >
+                          <ShieldIcon className="size-3.5" />
+                        </Button>
+                      )}
                     {speechInput.available ? (
                       <>
                         <ComposerSpeechRecordingPill

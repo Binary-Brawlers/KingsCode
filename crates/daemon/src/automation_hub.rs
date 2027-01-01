@@ -41,6 +41,12 @@ pub enum HubEvent {
     },
     /// A bot was created, changed or deleted.
     BotsChanged,
+    BotAssignmentsChanged,
+    BotRunFinished {
+        run_id: String,
+        bot_id: String,
+        status: kingscode_protocol::BotRunStatus,
+    },
     /// An inter-agent message, handoff, reply, or status check was recorded.
     BotMessagesChanged,
     /// A scheduled message was created, changed, delivered or removed.

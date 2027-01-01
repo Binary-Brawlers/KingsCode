@@ -116,10 +116,20 @@ impl Harness {
     }
 
     async fn add_thread(&self, project_id: &str, runtime_mode: Option<RuntimeMode>) -> Thread {
+        self.add_thread_with_subagent(project_id, runtime_mode, None)
+            .await
+    }
+
+    async fn add_thread_with_subagent(
+        &self,
+        project_id: &str,
+        runtime_mode: Option<RuntimeMode>,
+        subagent: Option<kingscode_protocol::ThreadSubagentMeta>,
+    ) -> Thread {
         ok_or_panic(
             self.state()
                 .store
-                .create_thread(
+                .create_thread_with_subagent(
                     ThreadCreateParams {
                         id: None,
                         project_id: project_id.to_string(),
@@ -139,6 +149,7 @@ impl Harness {
                         group: None,
                     },
                     "opencode",
+                    subagent,
                 )
                 .await,
             "create_thread",
@@ -1538,7 +1549,7 @@ async fn open_cards(h: &Harness, thread_id: &str) -> usize {
 }
 
 #[tokio::test]
-async fn only_a_thread_the_user_allowed_can_manage_bots() {
+async fn only_normal_threads_can_manage_bots_and_plan_is_read_only() {
     let h = Harness::start().await;
     let project = h.add_project("mine").await;
     let thread = h.add_thread(&project, None).await;
@@ -1547,21 +1558,57 @@ async fn only_a_thread_the_user_allowed_can_manage_bots() {
         let h = &h;
         async move {
             let (_, tools) = h.rpc(&token, "tools/list", json!({})).await;
-            tool_names(&tools).contains(&"bots_create".to_string())
+            tool_names(&tools)
+                .into_iter()
+                .filter(|name| name.starts_with("bots_"))
+                .collect::<Vec<_>>()
         }
     };
 
     assert_eq!(thread.can_manage_bots, Some(false));
-    assert!(!offers_bots(token.clone()).await);
-    let (is_error, text) = h.call_tool(&token, "bots_list", json!({})).await;
-    assert!(is_error, "{text}");
-
-    let allowed = ok_or_panic(set_bot_manager(&h, &thread.id, true).await, "allow");
-    assert_eq!(allowed.can_manage_bots, Some(true));
-    assert!(offers_bots(token.clone()).await);
+    let offered = offers_bots(token.clone()).await;
+    for name in [
+        "bots_list",
+        "bots_status",
+        "bots_knowledge_list",
+        "bots_create",
+        "bots_update",
+        "bots_knowledge_add",
+        "bots_set_paused",
+        "bots_run_now",
+        "bots_schedule_save",
+        "bots_trigger_save",
+        "bots_item_update",
+    ] {
+        assert!(offered.iter().any(|tool| tool == name), "missing {name}");
+    }
+    let deletions = [
+        "bots_delete",
+        "bots_schedule_delete",
+        "bots_trigger_delete",
+        "bots_knowledge_delete",
+    ];
+    for name in deletions {
+        assert!(!offered.iter().any(|tool| tool == name));
+        let (error, message) = h.call_tool(&token, name, json!({})).await;
+        assert!(
+            error
+                && message
+                    .as_str()
+                    .is_some_and(|s| s.contains("cannot manage knights")),
+            "{name}: {message}"
+        );
+    }
     let (is_error, listed) = h.call_tool(&token, "bots_list", json!({})).await;
     assert!(!is_error, "{listed}");
     assert_eq!(listed, json!({ "bots": [] }));
+
+    let allowed = ok_or_panic(set_bot_manager(&h, &thread.id, true).await, "allow");
+    assert_eq!(allowed.can_manage_bots, Some(true));
+    let trusted = offers_bots(token.clone()).await;
+    for name in deletions {
+        assert!(trusted.iter().any(|tool| tool == name), "missing {name}");
+    }
 
     // A fork starts without it.
     let fork = ok_or_panic(
@@ -1581,6 +1628,7 @@ async fn only_a_thread_the_user_allowed_can_manage_bots() {
     );
     assert_eq!(fork.thread.can_manage_bots, Some(false));
 
+    ok_or_panic(set_bot_manager(&h, &thread.id, false).await, "disallow");
     // Plan mode looks but does not touch.
     let set_mode = |mode| {
         h.state()
@@ -1623,15 +1671,265 @@ async fn only_a_thread_the_user_allowed_can_manage_bots() {
     );
     let chat = some_or_panic(chats.first(), "the bot's chat");
     assert!(set_bot_manager(&h, &chat.id, true).await.is_err());
-    let chat_token = h.token_for(&chat.id).await;
-    assert!(!offers_bots(chat_token.clone()).await);
-    let (is_error, _) = h.call_tool(&chat_token, "bots_list", json!({})).await;
-    assert!(is_error);
+    let child = h
+        .add_thread_with_subagent(
+            &project,
+            None,
+            Some(kingscode_protocol::ThreadSubagentMeta {
+                parent_thread_id: thread.id.clone(),
+                task_id: "delegated".into(),
+                parent_turn_id: None,
+                prompt: "Review".into(),
+                role: None,
+                result_summary: None,
+            }),
+        )
+        .await;
+    for id in [&chat.id, &child.id] {
+        let restricted = h.token_for(id).await;
+        assert!(offers_bots(restricted.clone()).await.is_empty());
+        for name in &trusted {
+            let (error, message) = h.call_tool(&restricted, name, json!({})).await;
+            assert!(
+                error
+                    && message
+                        .as_str()
+                        .is_some_and(|s| s.contains("cannot manage knights")),
+                "{name}: {message}"
+            );
+        }
+    }
+    ok_or_panic(set_bot_manager(&h, &thread.id, true).await, "allow");
+    ok_or_panic(set_mode(InteractionMode::Plan).await, "plan mode");
+    for tool in [
+        "bots_status",
+        "bots_knowledge_list",
+        "bots_knowledge_add",
+        "bots_update",
+        "bots_delete",
+    ] {
+        let (error, message) = h
+            .call_tool(&token, tool, json!({"bot_id":bot.get("botId")}))
+            .await;
+        if matches!(tool, "bots_status" | "bots_knowledge_list") {
+            assert!(!error, "{message}");
+        } else {
+            assert!(
+                error && message.as_str().is_some_and(|s| s.contains("Plan-mode")),
+                "{message}"
+            );
+        }
+    }
+    h.handle.shutdown().await;
+}
 
-    // Turning it off stops a session that already has the tools.
-    ok_or_panic(set_bot_manager(&h, &thread.id, false).await, "disallow");
-    let (is_error, _) = h.call_tool(&token, "bots_list", json!({})).await;
-    assert!(is_error);
+#[tokio::test]
+async fn normal_threads_need_approval_for_each_bot_change() {
+    let h = Harness::start().await;
+    let project = h.add_project("mine").await;
+    let thread = h.add_thread(&project, None).await;
+    let token = h.token_for(&thread.id).await;
+    let create = json!({"name":"Reviewer","purpose":"Review"});
+    let ((error, _), _) = tokio::join!(
+        h.call_tool(&token, "bots_create", create.clone()),
+        answer_project_card(&h, &thread.id, "deny")
+    );
+    assert!(error);
+    assert_eq!(
+        h.call_tool(&token, "bots_list", json!({})).await.1,
+        json!({"bots":[]})
+    );
+    let ((error, bot), _) = tokio::join!(
+        h.call_tool(&token, "bots_create", create),
+        answer_project_card(&h, &thread.id, "allow")
+    );
+    assert!(!error, "{bot}");
+    let id = str_at(&bot, "/botId");
+    let status = || async {
+        h.call_tool(
+            &token,
+            "bots_status",
+            json!({"bot_id":id,"include_instructions":true}),
+        )
+        .await
+        .1
+    };
+    for (tool, args) in [
+        (
+            "bots_update",
+            json!({"bot_id":id,"instructions":"x".repeat(5000)}),
+        ),
+        ("bots_set_paused", json!({"bot_id":id,"paused":true})),
+        (
+            "bots_knowledge_add",
+            json!({"bot_id":id,"file_name":"new.md","content":"# Rules"}),
+        ),
+    ] {
+        let before = status().await;
+        let ((error, _), _) = tokio::join!(
+            h.call_tool(&token, tool, args.clone()),
+            answer_project_card(&h, &thread.id, "deny")
+        );
+        assert!(error, "{tool}");
+        assert_eq!(status().await, before);
+        let ((error, result), card) = tokio::join!(
+            h.call_tool(&token, tool, args),
+            answer_project_card(&h, &thread.id, "allow")
+        );
+        assert!(!error, "{tool}: {result}");
+        let after = status().await;
+        match tool {
+            "bots_update" => {
+                assert!(card.contains("first 400"));
+                assert!(str_at(&after, "/instructions").contains(&"x".repeat(5000)));
+            }
+            "bots_set_paused" => assert_eq!(after.get("paused"), Some(&json!(true))),
+            _ => assert_eq!(str_at(&after, "/knowledge/0/id"), str_at(&result, "/id")),
+        }
+    }
+    let before = status().await;
+    for tool in ["bots_delete", "bots_knowledge_delete"] {
+        let (error, message) = h
+            .call_tool(
+                &token,
+                tool,
+                json!({"bot_id":id, "entry_id":str_at(&before,"/knowledge/0/id")}),
+            )
+            .await;
+        assert!(
+            error
+                && message
+                    .as_str()
+                    .is_some_and(|s| s.contains("cannot manage knights")),
+            "{tool}: {message}"
+        );
+    }
+    assert_eq!(status().await, before);
+    h.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn bots_create_reviews_and_attaches_thread_project_and_inline_knowledge() {
+    let h = Harness::start().await;
+    let project = h.add_project("mine").await;
+    let thread = h
+        .add_thread(&project, Some(RuntimeMode::ApprovalRequired))
+        .await;
+    let token = h.token_for(&thread.id).await;
+    let blobs = h.state().store.db().blobs_dir().join(&thread.id);
+    ok_or_panic(std::fs::create_dir_all(&blobs), "blobs");
+    let rules = h.proj_dir.path().join("mine/rules.md");
+    ok_or_panic(std::fs::write(&rules, "# Rules"), "rules");
+    ok_or_panic(
+        std::fs::write(blobs.join("upload.md"), "# Upload"),
+        "upload",
+    );
+    ok_or_panic(
+        std::fs::write(h.proj_dir.path().join("outside.md"), "outside"),
+        "outside",
+    );
+    for spec in [
+        json!({"path":"../outside.md"}),
+        json!({"path":"rules.md","content":"both"}),
+        json!({"file_name":"../bad.md","content":"bad"}),
+    ] {
+        let (error, _) = h
+            .call_tool(
+                &token,
+                "bots_create",
+                json!({"name":"A","purpose":"B","knowledge_files":[spec]}),
+            )
+            .await;
+        assert!(error);
+        assert_eq!(open_cards(&h, &thread.id).await, 0);
+    }
+    let large = "x".repeat(5000);
+    let args = json!({"name":"Team Boss","purpose":"Coordinate","knowledge_files":[{"path":"rules.md"},{"path":blobs.join("upload.md")},{"file_name":"inline.md","content":large}],"knowledge_links":[{"url":"https://example.com/guide"}]});
+    let mut high = args.clone();
+    if let Some(fields) = high.as_object_mut() {
+        fields.insert("access".into(), json!("full-access"));
+    }
+    let (error, message) = h.call_tool(&token, "bots_create", high).await;
+    assert!(
+        error && message.as_str().is_some_and(|s| s.contains("4000")),
+        "{message}"
+    );
+    let approve = async {
+        wait_until("knowledge card", || async {
+            open_cards(&h, &thread.id).await > 0
+        })
+        .await;
+        ok_or_panic(std::fs::write(&rules, "changed"), "swap");
+        answer_project_card(&h, &thread.id, "allow").await
+    };
+    let ((error, bot), card) = tokio::join!(h.call_tool(&token, "bots_create", args), approve);
+    assert!(!error, "{bot}");
+    for label in [
+        "rules.md",
+        "upload.md",
+        "inline.md",
+        "https://example.com/guide",
+    ] {
+        assert!(card.contains(label), "{card}");
+    }
+    assert!(bot.get("knowledgeErrors").is_none(), "{bot}");
+    let id = str_at(&bot, "/botId");
+    assert!(!str_at(&bot, "/slug").is_empty());
+    assert_eq!(
+        str_at(&bot, "/profileLink"),
+        format!("kingscode-knight://{id}")
+    );
+    assert_eq!(
+        str_at(&bot, "/customizeLink"),
+        format!("kingscode-knight://{id}?tab=setup&section=profile")
+    );
+    let (error, list) = h
+        .call_tool(&token, "bots_knowledge_list", json!({"bot_id":id}))
+        .await;
+    assert!(!error, "{list}");
+    let mut client = Client::permitted(&h).await;
+    for (index, expected) in ["# Rules", "# Upload", "xxxx"].iter().enumerate() {
+        let entry_id = str_at(&list, &format!("/entries/{index}/id"));
+        assert_eq!(
+            entry_id,
+            str_at(&bot, &format!("/attachedKnowledge/{index}/id"))
+        );
+        let preview = client
+            .call(
+                "bots.knowledge.readPreview",
+                json!({"id":id,"entryId":entry_id}),
+            )
+            .await;
+        assert!(
+            str_at(&preview, "/textPreview").starts_with(expected),
+            "{preview}"
+        );
+        assert_eq!(str_at(&preview, "/mimeType"), "text/markdown");
+    }
+    assert_eq!(str_at(&list, "/entries/3/url"), "https://example.com/guide");
+    ok_or_panic(set_bot_manager(&h, &thread.id, true).await, "trust");
+    let (error, entry) = h
+        .call_tool(
+            &token,
+            "bots_knowledge_add",
+            json!({"bot_id":id,"url":"https://example.com/more"}),
+        )
+        .await;
+    assert!(!error, "{entry}");
+    let (error, result) = h
+        .call_tool(
+            &token,
+            "bots_knowledge_delete",
+            json!({"bot_id":id,"entry_id":str_at(&entry,"/id")}),
+        )
+        .await;
+    assert!(!error, "{result}");
+    assert_eq!(
+        h.call_tool(&token, "bots_knowledge_list", json!({"bot_id":id}))
+            .await
+            .1,
+        list
+    );
     h.handle.shutdown().await;
 }
 
@@ -1868,6 +2166,22 @@ async fn managing_bots_asks_before_creating_deleting_or_reaching_further() {
     let unchanged = status().await;
     assert_eq!(unchanged.get("instructions"), Some(&json!("Be kind.")));
     assert_eq!(unchanged.pointer("/recentRuns"), Some(&json!([])));
+
+    // Trusted managers can delete schedules and triggers, with a card for this higher-access bot.
+    for (tool, id) in [
+        ("bots_schedule_delete", &schedule_id),
+        ("bots_trigger_delete", &trigger_id),
+    ] {
+        let ((error, result), _) = tokio::join!(
+            h.call_tool(&token, tool, json!({"bot_id": bot_id, "id": id})),
+            answer_project_card(&h, &thread.id, "allow")
+        );
+        assert!(!error, "{tool}: {result}");
+    }
+    let cleaned = status().await;
+    for field in ["schedules", "triggers"] {
+        assert_eq!(cleaned.get(field), Some(&json!([])));
+    }
 
     // Taking the permission back while the card is open stops the approved change.
     let revoke = async {
@@ -3489,11 +3803,16 @@ async fn an_agent_patch_keeps_the_users_board_edits() {
     assert_eq!(edited.revision, 2);
 
     // Replacing the diagram needs proof the agent saw the edit; renaming does not adopt it.
-    let replacement = json!({ "boardId": board_id, "spec": { "nodes": [{ "id": "x", "label": "X" }] } });
+    let replacement =
+        json!({ "boardId": board_id, "spec": { "nodes": [{ "id": "x", "label": "X" }] } });
     let (is_error, refused) = h.call_tool(&token, "board_update", replacement).await;
     assert!(is_error, "{refused}");
     let (is_error, renamed) = h
-        .call_tool(&token, "board_update", json!({ "boardId": board_id, "title": "Plan B" }))
+        .call_tool(
+            &token,
+            "board_update",
+            json!({ "boardId": board_id, "title": "Plan B" }),
+        )
         .await;
     assert!(!is_error, "{renamed}");
 

@@ -37,6 +37,12 @@ pub(crate) struct Checkpoint {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct BotRunRequest {
+    #[serde(default)]
+    pub target_thread_id: Option<String>,
+    #[serde(default)]
+    pub assignment_id: Option<String>,
+    #[serde(default)]
+    pub assignment_step_id: Option<String>,
     pub bot_id: String,
     pub prompt: String,
     pub runs_in: BotRunsIn,
@@ -65,7 +71,7 @@ pub(crate) async fn start_bot_run(
     state: &Arc<DaemonState>,
     request: BotRunRequest,
 ) -> Result<BotRun, String> {
-    admit(
+    admit_with_options(
         state,
         Checkpoint {
             request,
@@ -74,6 +80,7 @@ pub(crate) async fn start_bot_run(
             reports: String::new(),
         },
         None,
+        false,
     )
     .await
 }
@@ -83,6 +90,20 @@ pub(crate) async fn admit(
     saved: Checkpoint,
     predecessor: Option<&str>,
 ) -> Result<BotRun, String> {
+    admit_with_options(state, saved, predecessor, true).await
+}
+
+const MAX_QUEUED_RUNS_PER_BOT: i64 = 16;
+pub(crate) async fn admit_with_options(
+    state: &Arc<DaemonState>,
+    saved: Checkpoint,
+    predecessor: Option<&str>,
+    queue_if_busy: bool,
+) -> Result<BotRun, String> {
+    let _guard = state
+        .request_locks
+        .lock(&format!("bot-admit:{}", saved.request.bot_id))
+        .await;
     if state
         .shutting_down
         .load(std::sync::atomic::Ordering::SeqCst)
@@ -102,13 +123,23 @@ pub(crate) async fn admit(
     if bot.paused {
         return Err(format!("{} is paused.", bot.name));
     }
+    let mut status = BotRunStatus::Running;
     if bot.limits.max_concurrent_runs > 0 {
         let running = match state.store.count_running_bot_runs(&bot.id).await {
             Ok(running) => running,
             Err(err) => return Err(err.to_string()),
         };
         if running >= bot.limits.max_concurrent_runs {
-            return Err(format!("{} is already running {running} runs.", bot.name));
+            if !queue_if_busy {
+                return Err(format!("{} is already running {running} runs.", bot.name));
+            }
+            match state.store.count_queued_bot_runs(&bot.id).await {
+                Ok(n) if n >= MAX_QUEUED_RUNS_PER_BOT => {
+                    return Err(format!("{}'s queue is full.", bot.name));
+                }
+                Err(e) => return Err(e.to_string()),
+                _ => status = BotRunStatus::Queued,
+            }
         }
     }
     if bot.limits.max_runs_per_hour > 0 {
@@ -133,7 +164,7 @@ pub(crate) async fn admit(
     });
     let run = match state
         .store
-        .begin_checkpointed_run(
+        .begin_checkpointed_run_full(
             &bot.id,
             request.automation_id.as_deref(),
             subject,
@@ -141,6 +172,9 @@ pub(crate) async fn admit(
             request.collab_depth,
             Some(&checkpoint),
             predecessor,
+            status,
+            request.assignment_id.as_deref(),
+            request.assignment_step_id.as_deref(),
         )
         .await
     {
@@ -149,12 +183,109 @@ pub(crate) async fn admit(
     };
     state.automation_hub.publish(HubEvent::BotsChanged);
 
-    let task_state = Arc::clone(state);
-    let task_run = run.clone();
-    tokio::spawn(async move {
-        drive_run(task_state, bot, request, task_run).await;
-    });
+    if run.assignment_id.is_some() {
+        state
+            .automation_hub
+            .publish(HubEvent::BotAssignmentsChanged);
+    }
+    if status == BotRunStatus::Running {
+        spawn_run(state, bot, request, run.clone());
+    }
     Ok(run)
+}
+
+fn spawn_run(state: &Arc<DaemonState>, bot: Bot, request: BotRunRequest, run: BotRun) {
+    tokio::spawn(drive_run(Arc::clone(state), bot, request, run));
+}
+
+pub(crate) fn publish_finished(state: &DaemonState, run: &BotRun, status: BotRunStatus) {
+    state.automation_hub.publish(HubEvent::BotRunFinished {
+        run_id: run.id.clone(),
+        bot_id: run.bot_id.clone(),
+        status,
+    });
+    state.automation_hub.publish(HubEvent::BotsChanged);
+}
+
+pub(crate) async fn authorized(state: &DaemonState, bot: &Bot, saved: &Checkpoint) -> bool {
+    if saved.request.bot_id != bot.id {
+        return false;
+    }
+    match (&saved.project, &saved.request.project_context) {
+        (Some(id), Some((_, root))) => {
+            crate::bot_rpc::works_in(bot, id)
+                && state
+                    .store
+                    .get_project(id)
+                    .await
+                    .is_ok_and(|p| p.root_path == *root)
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+pub(crate) async fn drain_bot_queue(state: &Arc<DaemonState>, bot_id: &str) {
+    loop {
+        let guard = state
+            .request_locks
+            .lock(&format!("bot-admit:{bot_id}"))
+            .await;
+        if state
+            .shutting_down
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        let Ok(bot) = crate::bot_rpc::get_bot(state, bot_id).await else {
+            return;
+        };
+        if bot.paused {
+            return;
+        }
+        let (run, raw) = match state
+            .store
+            .claim_next_queued_bot_run(bot_id, bot.limits.max_concurrent_runs)
+            .await
+        {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return,
+            Err(e) => {
+                tracing::warn!("Queue claim failed: {e}");
+                return;
+            }
+        };
+        drop(guard);
+        if let Ok(saved) = serde_json::from_str::<Checkpoint>(&raw)
+            && authorized(state, &bot, &saved).await
+            && saved.request.assignment_id == run.assignment_id
+            && saved.request.assignment_step_id == run.assignment_step_id
+        {
+            if run.assignment_id.is_some() {
+                state
+                    .automation_hub
+                    .publish(HubEvent::BotAssignmentsChanged);
+            }
+            spawn_run(state, bot, saved.request, run);
+            state.automation_hub.publish(HubEvent::BotsChanged);
+        } else {
+            let reason = "Unreadable checkpoint or project access changed";
+            let _ = state
+                .store
+                .finish_bot_run(&run.id, BotRunStatus::Failed, None, Some(reason))
+                .await;
+            publish_finished(state, &run, BotRunStatus::Failed);
+            crate::bot_assignments::on_run_finished(
+                state,
+                &run,
+                BotRunStatus::Failed,
+                None,
+                Some(reason),
+            )
+            .await;
+        }
+        state.automation_hub.publish(HubEvent::BotMessagesChanged);
+    }
 }
 
 /// Does the run's work and records its outcome.
@@ -164,10 +295,42 @@ pub(crate) async fn drive_run(
     mut request: BotRunRequest,
     run: BotRun,
 ) {
+    if let Some(id) = &run.assignment_id
+        && state
+            .store
+            .get_bot_assignment(id)
+            .await
+            .is_ok_and(|a| a.status == kingscode_protocol::BotAssignmentStatus::Cancelled)
+    {
+        let _ = state
+            .store
+            .finish_bot_run(&run.id, BotRunStatus::Cancelled, None, None)
+            .await;
+        publish_finished(&state, &run, BotRunStatus::Cancelled);
+        drain_bot_queue(&state, &bot.id).await;
+        return;
+    }
     let mut thread_id: Option<String> = None;
     let outcome = match open_run_chat(&state, &bot, &request, &run).await {
         Ok(mut thread) => {
             thread_id = Some(thread.id.clone());
+            if run.assignment_id.is_some() {
+                let _ = state
+                    .store
+                    .set_bot_assignment_step_thread_by_run(&run.id, &thread.id)
+                    .await;
+                state
+                    .automation_hub
+                    .publish(HubEvent::BotAssignmentsChanged);
+                if state
+                    .store
+                    .get_bot_run(&run.id)
+                    .await
+                    .is_ok_and(|r| r.status == BotRunStatus::Cancelled)
+                {
+                    return;
+                }
+            }
             // A reused home chat may still show the previous assignment if
             // shutdown happened between linking the chat and starting the turn.
             let resumed_turn = run.thread_id.is_some()
@@ -230,6 +393,17 @@ pub(crate) async fn drive_run(
         && matches!(outcome, RunOutcome::Failed(_))
     {
         return; // The agent process stopped during shutdown. Keep the checkpoint.
+    }
+    // An interrupt can resolve the turn before cancel_assignment finishes
+    // updating its run. Cancellation owns the terminal status in either order.
+    if let Some(id) = &run.assignment_id
+        && state
+            .store
+            .get_bot_assignment(id)
+            .await
+            .is_ok_and(|a| a.status == kingscode_protocol::BotAssignmentStatus::Cancelled)
+    {
+        return;
     }
     let failed = matches!(outcome, RunOutcome::Failed(_));
     let (status, summary, error) = match &outcome {
@@ -302,6 +476,7 @@ pub(crate) async fn drive_run(
         .await
     {
         tracing::warn!(error = %err, run_id = %run.id, "could not finish a bot run");
+        return;
     }
     match state.store.record_bot_run_result(&bot.id, failed).await {
         Ok(failure) if failure.paused_now => {
@@ -330,7 +505,16 @@ pub(crate) async fn drive_run(
         }
     }
 
-    state.automation_hub.publish(HubEvent::BotsChanged);
+    publish_finished(&state, &run, status);
+    crate::bot_assignments::on_run_finished(
+        &state,
+        &run,
+        status,
+        summary.as_deref(),
+        error.as_deref(),
+    )
+    .await;
+    drain_bot_queue(&state, &bot.id).await;
 }
 
 /// What is left to do about a resumed run's interrupted outside actions.
@@ -536,6 +720,20 @@ async fn ask_owner(
     bot: &Bot,
     action: &UncertainAction,
 ) -> Result<(), String> {
+    if state
+        .store
+        .get_bot_run(&action.run_id)
+        .await
+        .is_ok_and(|r| r.assignment_id.is_some())
+    {
+        let _ = state
+            .store
+            .set_bot_assignment_step_needs_you_by_run(&action.run_id, true)
+            .await;
+        state
+            .automation_hub
+            .publish(HubEvent::BotAssignmentsChanged);
+    }
     if let Some(item_id) = action.item_id.as_deref()
         && let Ok(item) = state.store.get_bot_item(item_id).await
         && item.status == BotItemStatus::NeedsYou
@@ -620,10 +818,24 @@ async fn open_run_chat(
             _ => Err("Knight chat no longer available".into()),
         };
     }
+    let target = if let Some(id) = request.target_thread_id.as_deref()
+        && let Ok(thread) = state.store.get_thread(id).await
+        && !thread.archived
+        && thread.bot_id.as_deref() == Some(bot.id.as_str())
+        && !matches!(
+            thread.status,
+            ThreadStatus::Running | ThreadStatus::WaitingApproval
+        )
+        && !state.agent_manager.is_thread_session_busy(&thread.id).await
+    {
+        Some(thread)
+    } else {
+        None
+    };
     let home = usable_home_thread(state, bot).await;
     let bot_had_home = home.is_some();
-    let thread = match (request.runs_in, home) {
-        (BotRunsIn::HomeChat, Some(thread)) => thread,
+    let thread = match (target, request.runs_in, home) {
+        (Some(thread), _, _) | (_, BotRunsIn::HomeChat, Some(thread)) => thread,
         _ => {
             let title = run_title(run);
             match crate::bot_rpc::open_bot_chat(state, bot, Some(title)).await {

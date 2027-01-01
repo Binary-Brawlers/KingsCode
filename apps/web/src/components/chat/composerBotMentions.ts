@@ -2,7 +2,7 @@
  * Matches and extracts on-demand `@<slug>` Agent summons and optional per-run
  * provider/model overrides in the chat composer.
  */
-import type { Bot } from "@kingscode/protocol";
+import type { Bot, BotAssignmentMode } from "@kingscode/protocol";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 
 type ComposerBotItem = Extract<ComposerCommandItem, { type: "bot" }>;
@@ -64,7 +64,7 @@ export function matchComposerBotItems(bots: ReadonlyArray<Bot>, query: string): 
 
 // A period only ends a handle at the end of a word, so `@ui-designer.ts` stays a file name.
 const MENTION_WITH_INLINE_RE =
-  /(^|\s)@([a-z0-9][a-z0-9-]{0,39})(?:\(([^()]{1,80})\)|\[([^\[\]]{1,80})\])?(?=\s|$|[,!?;:]|\.(?![a-z0-9_]))/gi;
+  /(^|\s)@([a-z0-9][a-z0-9-]{0,39})(?:\(([^()]{1,80})\)|\[([^[\]]{1,80})\])?(?=\s|$|[,!?;:]|\.(?![a-z0-9_]))/gi;
 
 /** Stands in for a removed handle while the space around it is tidied. */
 const REMOVED = "\uE000";
@@ -361,7 +361,7 @@ export function extractPromptModelOverrides(
     if (overrides.has(current.bot.id)) continue;
 
     // 1. Explicit inline tag (`@slug(codex:gpt-5)` or `@slug[claude opus]`) always wins.
-    if (current.inlineHint) {
+    if (current.inlineHint && !/^lead$/i.test(current.inlineHint)) {
       const resolved = resolveProviderModelHint(current.inlineHint, entries);
       if (resolved) {
         overrides.set(current.bot.id, { botId: current.bot.id, ...resolved });
@@ -387,11 +387,9 @@ export function extractPromptModelOverrides(
   );
   const shared = common?.[1] ? resolveProviderModelHint(common[1], entries) : null;
   for (const bot of summonedBots) {
-    if (matches.some((m) => m.bot.id === bot.id && m.inlineHint)) continue;
-    const names = [bot.slug, bot.name]
-      .filter(Boolean)
-      .map((n) => n.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&"))
-      .join("|");
+    if (matches.some((m) => m.bot.id === bot.id && m.inlineHint && !/^lead$/i.test(m.inlineHint)))
+      continue;
+    const names = [bot.slug, bot.name].filter(Boolean).map(escapeRegExp).join("|");
     const clause = new RegExp(
       "(?:^|[.!?;,\\n]\\s*|\\band\\s+)(?:" +
         names +
@@ -443,10 +441,7 @@ function knightNameAlternatives(bots: ReadonlyArray<Bot>): string[] {
  * Infers whether a multi-knight summon prompt requests sequential execution
  * in mention order (e.g., handoffs, staged steps, or downstream review).
  */
-export function inferOrderedSummon(
-  prompt: string,
-  summonedBots: ReadonlyArray<Bot>,
-): boolean {
+export function inferOrderedSummon(prompt: string, summonedBots: ReadonlyArray<Bot>): boolean {
   if (summonedBots.length < 2 || !prompt.trim()) return false;
   if (EXPLICIT_PARALLEL_RE.test(prompt) || EXPLICIT_UNORDERED_RE.test(prompt)) {
     return false;
@@ -544,4 +539,157 @@ export function inferOrderedSummon(
   }
 
   return false;
+}
+
+export interface InferredLeadKnight {
+  readonly bot: Bot;
+  readonly source: "prompt" | "profile" | "default";
+  readonly reason: "explicit" | "coordinates" | "summarizes" | "role" | "first";
+}
+
+export interface InferredSummonMode {
+  readonly mode: BotAssignmentMode;
+  readonly source: "prompt" | "default";
+}
+
+const NEGATED =
+  /\b(?:no|not|never|don['’]?t|shouldn['’]?t|won['’]?t|avoid|instead of|rather than|mustn['’]?t|isn['’]?t)\b/i;
+const LEAD_TITLE =
+  /^\s+(?:(?:as|to be|be)\s+)?(?:the\s+)?(?:lead(?: knight)?|team lead|coordinator|manager|owner|orchestrator|in charge)\b/i;
+const COORDINATION =
+  /\b(?:coordinat(?:e[sd]?|ing)|delegat(?:e[sd]?|ing)|orchestrat(?:e[sd]?|ing)|recruit(?:s|ing)?|assign(?:s|ing)?(?=\s+(?:work|tasks?|steps?|subtasks?)\b))\b/gi;
+
+const LEAD_ROLE =
+  /\b(?:boss|team\s+lead|lead(?:\s+knight)?|leader|manager|coordinator|orchestrator|supervisor|director|chief|commander|overseer|head\s+knight)\b/i;
+
+function leadershipScore(bot: Bot): number {
+  if (LEAD_ROLE.test(bot.name) || LEAD_ROLE.test(bot.slug)) return 2;
+  const clauses = bot.purpose.split(/[,;.!?\n]|\bbut\b/i);
+  return clauses.some((clause) => LEAD_ROLE.test(clause) && !NEGATED.test(clause)) ? 1 : 0;
+}
+
+// Scan names once. Limit loose verb matches to the current Knight's clause, so
+// a list like "@a @b summarizes results" never attributes the work to @a.
+export function inferLeadKnight(
+  prompt: string,
+  summonedBots: ReadonlyArray<Bot>,
+): InferredLeadKnight | null {
+  const first = summonedBots[0];
+  if (!first || summonedBots.length < 2) return null;
+  const aliases = new Map<string, Bot>();
+  for (const bot of summonedBots) {
+    if (bot.name.trim()) aliases.set(bot.name.trim().toLowerCase(), bot);
+  }
+  for (const bot of summonedBots) {
+    aliases.set(bot.slug.toLowerCase(), bot);
+    aliases.set("@" + bot.slug.toLowerCase(), bot);
+  }
+  const names = [...aliases.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
+  const pattern = new RegExp(
+    "(?<![\\p{L}\\p{N}_@-])(?:" + names.join("|") + ")(?![\\p{L}\\p{N}_-])",
+    "giu",
+  );
+  const mentions = Array.from(prompt.matchAll(pattern));
+  let coordinator: Bot | undefined;
+  let reporter: Bot | undefined;
+  for (const [index, match] of mentions.entries()) {
+    const bot = aliases.get(match[0].toLowerCase());
+    if (!bot) continue;
+    const before = prompt.slice(Math.max(0, match.index - 90), match.index);
+    const start = match.index + match[0].length;
+    const after = prompt.slice(start, start + 130);
+    const clause = prompt.slice(
+      start,
+      Math.min(start + 130, mentions[index + 1]?.index ?? prompt.length),
+    );
+    const prefix = before.split(/[,;.!?\n]|\b(?:but|instead(?! of)|and)\b/i).at(-1) ?? "";
+    if (NEGATED.test(prefix)) continue;
+    if (
+      (match[0].startsWith("@") && /^(?:\(lead\)|\[lead\])/i.test(after)) ||
+      (/^\s+is\b/i.test(after) && LEAD_TITLE.test(after.replace(/^\s+is/i, ""))) ||
+      (/\b(?:make|set|assign|have|let|put|use|pick|choose)\s+$/i.test(before) &&
+        LEAD_TITLE.test(after)) ||
+      /\blead(?: knight)?\s*(?::|is|=|-)\s*$/i.test(before) ||
+      /^\s+(?:leads|will lead|should lead|to lead|leading|(?:is\s+)?in charge)\b/i.test(after) ||
+      /\b(?:led|coordinated|managed|orchestrated|overseen) by\s+$/i.test(before)
+    )
+      return { bot, source: "prompt", reason: "explicit" };
+
+    const delegation =
+      /^[^.!?;\n]{0,60}?\b(?:delegate|assign|dispatch|hand out)\s+(?:work|tasks?|steps?|subtasks?)\s+to\b/i.exec(
+        clause,
+      );
+    if (
+      /^\s+(?:coordinates?|orchestrates?|manages?|oversees?|delegates?|directs?|runs?)\s+(?:(?:the team|the knights|the others|this|the work|the task|tasks|work|them)\b|@)/i.test(
+        after,
+      ) ||
+      (/\b(?:have|let|ask|get)\s+$/i.test(before) &&
+        /^\s+(?:to\s+)?(?:coordinate|orchestrate|manage|oversee|delegate|assign|direct|recruit)\b/i.test(
+          after,
+        )) ||
+      (delegation && !NEGATED.test(delegation[0]))
+    )
+      coordinator ??= bot;
+
+    const summary =
+      /^[^.!?;\n]{0,40}?\b(?:consolidates?|synthesizes?|summarizes?|combines?|reconciles?|compiles?|gathers?|collects?)\s+(?:all\s+|the\s+|their\s+)?(?:results?|reports?|findings|work|outputs?|everything)\b/i.exec(
+        clause,
+      );
+    if (
+      (summary && !NEGATED.test(summary[0])) ||
+      /\b(?:report(?:s|ing)?\s+back|send\s+(?:(?:the|your|their)\s+)?(?:results?|reports?|findings|reviews?)(?:\s+back)?)\s+to\s+$/i.test(
+        before,
+      ) ||
+      /^\s+(?:has|makes|gives)\s+(?:the\s+)?(?:final say|final decision|final sign-?off|final summary|final report)\b/i.test(
+        after,
+      )
+    )
+      reporter ??= bot;
+  }
+  if (coordinator) return { bot: coordinator, source: "prompt", reason: "coordinates" };
+  if (reporter) return { bot: reporter, source: "prompt", reason: "summarizes" };
+  let winner: Bot | undefined;
+  let best = 0;
+  for (const bot of summonedBots) {
+    const score = leadershipScore(bot);
+    if (score > best) {
+      winner = bot;
+      best = score;
+    } else if (score === best) {
+      winner = undefined;
+    }
+  }
+  if (winner) return { bot: winner, source: "profile", reason: "role" };
+  return { bot: first, source: "default", reason: "first" };
+}
+
+export function inferSummonMode(
+  prompt: string,
+  summonedBots: ReadonlyArray<Bot>,
+  inferredLead?: InferredLeadKnight | null,
+): InferredSummonMode {
+  if (summonedBots.length < 2) return { mode: "ordered", source: "default" };
+  if (EXPLICIT_PARALLEL_RE.test(prompt) || EXPLICIT_UNORDERED_RE.test(prompt))
+    return { mode: "parallel", source: "prompt" };
+  if (inferOrderedSummon(prompt, summonedBots)) return { mode: "ordered", source: "prompt" };
+  const lead = inferredLead ?? inferLeadKnight(prompt, summonedBots);
+  if (lead?.source === "prompt") {
+    if (lead.reason === "coordinates") return { mode: "lead", source: "prompt" };
+    // An explicit title alone doesn't imply delegation. Scope actions to the
+    // named Lead (or a direct request to the Lead), not another teammate.
+    const subject = new RegExp(
+      "(?:^|[^\\w-])(?:" +
+        knightNameAlternatives([lead.bot]).join("|") +
+        "|(?:the )?lead(?: knight)?)(?![\\w-])[^@.!?;\\n]{0,60}$",
+      "i",
+    );
+    for (const action of prompt.matchAll(COORDINATION)) {
+      const before = prompt.slice(Math.max(0, action.index - 140), action.index);
+      const directive = before.split(/[,;.!?\n]|\bbut\b/i).at(-1) ?? "";
+      if (NEGATED.test(directive)) continue;
+      if (subject.test(before) || /(?:^|[.!?;\n])\s*(?:please\s+)?$/i.test(before))
+        return { mode: "lead", source: "prompt" };
+    }
+  }
+  return { mode: "parallel", source: "default" };
 }

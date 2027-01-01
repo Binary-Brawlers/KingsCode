@@ -12,6 +12,7 @@ pub mod automation_hub;
 pub mod automation_rpc;
 pub mod background;
 pub mod board_rpc;
+mod bot_assignments;
 mod bot_home;
 mod bot_preamble;
 pub mod bot_rpc;

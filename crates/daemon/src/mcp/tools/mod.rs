@@ -109,15 +109,15 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
     }
     // Bot-only tools stay off the list for ordinary chats, so their agents never try them. A
     // thread that cannot be read is treated as an ordinary one.
-    let (is_bot_chat, manages_bots, peer_writes, computer_tools) =
+    let (is_bot_chat, bot_management, peer_writes, computer_tools) =
         match ctx.state.store.get_thread(&ctx.session.thread_id).await {
             Ok(thread) => (
                 thread.bot_id.is_some(),
-                bot_admin::is_manager(&thread),
+                bot_admin::can_access(&thread).then(|| bot_admin::is_trusted_manager(&thread)),
                 thread.interaction_mode != kingscode_protocol::InteractionMode::Plan,
                 thread.bot_id.is_none() && thread.subagent.is_none(),
             ),
-            Err(_) => (false, false, false, false),
+            Err(_) => (false, None, false, false),
         };
     // A bot's chat stays in its own project, so it never reaches another machine.
     if is_bot_chat {
@@ -126,8 +126,8 @@ pub async fn list(ctx: &ToolContext) -> Vec<Value> {
         specs.push(projects::spec());
         specs.extend(peers::outbound_specs(peer_writes, groups_enabled));
     }
-    if manages_bots {
-        specs.extend(bot_admin::specs());
+    if let Some(trusted_manager) = bot_management {
+        specs.extend(bot_admin::specs(trusted_manager));
     }
     // Providers can cache this list for the whole session. Turn authority and Plan mode
     // can change mid-session, so enforce them on each call, including computer_apps.
@@ -185,7 +185,9 @@ fn start<'a>(ctx: &'a ToolContext, name: &str, args: &'a Value) -> Option<ToolFu
         "preview_resize" => Box::pin(preview::preview_resize(ctx, args)),
         "preview_set_appearance" => Box::pin(preview::preview_set_appearance(ctx, args)),
         "preview_dialog" => Box::pin(preview::preview_dialog(ctx, args)),
-        "kingscode_preview_close" | "t3_preview_close" => Box::pin(preview::preview_close(ctx, args)),
+        "kingscode_preview_close" | "t3_preview_close" => {
+            Box::pin(preview::preview_close(ctx, args))
+        }
         "project_list" => Box::pin(threads::project_list(ctx)),
         "project_add" => Box::pin(projects::project_add(ctx, args)),
         "thread_list" => Box::pin(threads::thread_list(ctx, args)),
@@ -217,6 +219,9 @@ fn start<'a>(ctx: &'a ToolContext, name: &str, args: &'a Value) -> Option<ToolFu
         "bot_schedule_delete" => Box::pin(bots::bot_schedule_delete(ctx, args)),
         "bot_list" => Box::pin(bots::bot_list(ctx, args)),
         "bot_check_peer" => Box::pin(bots::bot_check_peer(ctx, args)),
+        "bot_assignment_status" => Box::pin(bots::bot_assignment_status(ctx, args)),
+        "bot_assign_step" => Box::pin(bots::bot_assign_step(ctx, args)),
+        "bot_artifact_attach" => Box::pin(bots::bot_artifact_attach(ctx, args)),
         "bot_message_peer" => Box::pin(bots::bot_message_peer(ctx, args)),
         "bot_chats" => Box::pin(bots::bot_chats(ctx, args)),
         _ => return None,

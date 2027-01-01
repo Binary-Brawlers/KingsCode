@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use kingscode_protocol::{
-    Bot, BotAvatar, BotFallback, BotItem, BotItemEvent, BotItemLink, BotItemQuestion,
-    BotItemStatus, BotLimits, BotMessage, BotMessageKind, BotNotificationPolicy,
+    Bot, BotAvatar, BotDeliveryState, BotFallback, BotItem, BotItemEvent, BotItemLink,
+    BotItemQuestion, BotItemStatus, BotLimits, BotMessage, BotMessageKind, BotNotificationPolicy,
     BotNotificationTone, BotRun, BotRunStatus, BotTools, Notification, NotificationAction,
     NotificationLevel, NotificationSourceKind, RuntimeMode, TaskModelSelection, Thread,
 };
@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::CoreError;
 use crate::automation::iso_from_ms;
+use crate::bot_assignments::{delivery_str, parse_delivery, recompute_assignment};
 use crate::store::{CoreStore, db_err, now_epoch_ms, row_i64, row_opt_i64, row_opt_str, row_str};
 
 /// Columns `row_to_bot` reads, in `SELECT` order.
@@ -32,7 +33,8 @@ const NOTIFICATION_COLUMNS: &str = "id, source_kind, source_id, level, title, bo
 
 /// Columns `row_to_bot_run` reads, in `SELECT` order.
 const BOT_RUN_COLUMNS: &str = "id, bot_id, automation_id, thread_id, subject, status, summary, \
-    error, agent_id, model, used_backup, summoned_by_bot_id, collab_depth, started_at_ms, finished_at_ms";
+    error, agent_id, model, used_backup, summoned_by_bot_id, collab_depth, started_at_ms, finished_at_ms, \
+    assignment_id, assignment_step_id";
 
 /// How many inter-agent messages are kept before the oldest are pruned.
 const BOT_MESSAGE_KEEP: i64 = 500;
@@ -44,7 +46,8 @@ const BOT_MESSAGE_RATE_WINDOW_MS: i64 = 10 * 60 * 1_000;
 /// Columns `row_to_bot_message` reads, in `SELECT` order (aliased `m` joined to `bots` as `fb`/`tb`).
 const BOT_MESSAGE_COLUMNS: &str = "m.id, m.from_bot_id, COALESCE(fb.name, 'Agent') AS from_bot_name, \
     m.to_bot_id, COALESCE(tb.name, 'Agent') AS to_bot_name, m.kind, m.subject, m.body, \
-    m.from_thread_id, m.to_thread_id, m.to_run_id, m.depth, m.created_at_ms";
+    m.from_thread_id, m.to_thread_id, m.to_run_id, m.depth, m.created_at_ms, \
+    m.assignment_id, m.step_id, m.delivery_state, m.artifact_ids_json";
 
 /// Columns `row_to_bot_item` reads, in `SELECT` order.
 const BOT_ITEM_COLUMNS: &str = "id, bot_id, number, title, done_means, status, question_json, \
@@ -483,6 +486,10 @@ pub struct NewBotMessage {
     pub to_thread_id: Option<String>,
     pub to_run_id: Option<String>,
     pub depth: i64,
+    pub assignment_id: Option<String>,
+    pub step_id: Option<String>,
+    pub delivery_state: Option<BotDeliveryState>,
+    pub artifact_ids: Vec<String>,
 }
 
 fn bot_message_kind_str(kind: BotMessageKind) -> &'static str {
@@ -557,6 +564,22 @@ fn row_to_bot_message(row: &SqliteRow) -> Result<BotMessage, CoreError> {
         Err(err) => return Err(err),
     };
     Ok(BotMessage {
+        assignment_id: match row_opt_str(row, "assignment_id") {
+            Ok(value) => value,
+            Err(err) => return Err(err),
+        },
+        step_id: match row_opt_str(row, "step_id") {
+            Ok(value) => value,
+            Err(err) => return Err(err),
+        },
+        delivery_state: match row_str(row, "delivery_state").and_then(|s| parse_delivery(&s)) {
+            Ok(value) => Some(value),
+            Err(err) => return Err(err),
+        },
+        artifact_ids: match decode_row(row, "artifact_ids_json", "message artifact IDs") {
+            Ok(value) => value,
+            Err(err) => return Err(err),
+        },
         id,
         from_bot_id,
         from_bot_name,
@@ -814,6 +837,14 @@ fn row_to_bot_run(row: &SqliteRow) -> Result<BotRun, CoreError> {
         Err(err) => return Err(err),
     };
     Ok(BotRun {
+        assignment_id: match row_opt_str(row, "assignment_id") {
+            Ok(value) => value,
+            Err(err) => return Err(err),
+        },
+        assignment_step_id: match row_opt_str(row, "assignment_step_id") {
+            Ok(value) => value,
+            Err(err) => return Err(err),
+        },
         id,
         bot_id,
         automation_id,
@@ -1529,26 +1560,88 @@ impl CoreStore {
         checkpoint: Option<&str>,
         predecessor: Option<&str>,
     ) -> Result<BotRun, CoreError> {
+        self.begin_checkpointed_run_full(
+            bot_id,
+            automation_id,
+            subject,
+            summoned_by_bot_id,
+            collab_depth,
+            checkpoint,
+            predecessor,
+            BotRunStatus::Running,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// Persist an admitted run and its recovery request in a single statement.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn begin_checkpointed_run_full(
+        &self,
+        bot_id: &str,
+        automation_id: Option<&str>,
+        subject: Option<&str>,
+        summoned_by_bot_id: Option<&str>,
+        collab_depth: i64,
+        checkpoint: Option<&str>,
+        predecessor: Option<&str>,
+        status: BotRunStatus,
+        assignment_id: Option<&str>,
+        assignment_step_id: Option<&str>,
+    ) -> Result<BotRun, CoreError> {
+        if !matches!(status, BotRunStatus::Queued | BotRunStatus::Running) {
+            return Err(CoreError::InvalidInput(
+                "new run must be queued or running".into(),
+            ));
+        }
+        let mut tx = match self.db().writer().begin().await {
+            Ok(tx) => tx,
+            Err(e) => return Err(db_err("begin run", e)),
+        };
+        let now = now_epoch_ms();
         let id = Uuid::new_v4().to_string();
         if let Err(err) = sqlx::query(
             "INSERT INTO bot_runs \
-             (id, bot_id, automation_id, subject, status, summoned_by_bot_id, collab_depth, started_at_ms, checkpoint, predecessor) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, bot_id, automation_id, subject, status, summoned_by_bot_id, collab_depth, started_at_ms, checkpoint, predecessor, \
+              assignment_id, assignment_step_id, queued_at_ms) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(bot_id)
         .bind(automation_id)
         .bind(subject)
-        .bind(bot_run_status_str(BotRunStatus::Running))
+        .bind(bot_run_status_str(status))
         .bind(summoned_by_bot_id)
         .bind(collab_depth.max(0))
-        .bind(now_epoch_ms())
+        .bind(now)
         .bind(checkpoint)
         .bind(predecessor)
-        .execute(self.db().writer())
+        .bind(assignment_id)
+        .bind(assignment_step_id)
+        .bind((status == BotRunStatus::Queued).then_some(now))
+        .execute(&mut *tx)
         .await
         {
             return Err(db_err("begin_bot_run_with_collab", err));
+        }
+
+        if let Some(step) = assignment_step_id {
+            use kingscode_protocol::{
+                BotAssignmentStepStatus as Step, BotDeliveryState as Delivery,
+            };
+            let (phase, delivery) = if status == BotRunStatus::Queued {
+                (Step::Queued, Delivery::QueuedBusy)
+            } else {
+                (Step::Running, Delivery::Delivered)
+            };
+            if let Err(e) = Self::link_assignment_run_in(&mut tx, step, &id, phase, delivery).await
+            {
+                return Err(e);
+            }
+        }
+        if let Err(e) = tx.commit().await {
+            return Err(db_err("commit run", e));
         }
         self.get_bot_run(&id).await
     }
@@ -1683,7 +1776,7 @@ impl CoreStore {
         let error = error.map(|text| truncate_chars(text, 2000));
         match sqlx::query(
             "UPDATE bot_runs SET status = ?, summary = ?, error = ?, finished_at_ms = ? \
-             WHERE id = ?",
+             WHERE id = ? AND status <> 'cancelled'",
         )
         .bind(bot_run_status_str(status))
         .bind(summary)
@@ -1744,23 +1837,149 @@ impl CoreStore {
         rows.iter().map(row_to_bot_run).collect()
     }
 
-    /// How many of a bot's runs are queued or running.
+    /// How many slots this bot is using. Queued requests do not occupy slots.
     ///
     /// # Errors
     /// `Database` when the count cannot be read.
     pub async fn count_running_bot_runs(&self, bot_id: &str) -> Result<i64, CoreError> {
         match sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM bot_runs WHERE bot_id = ? AND status IN (?, ?)",
+            "SELECT COUNT(*) FROM bot_runs WHERE bot_id = ? AND status = 'running'",
         )
         .bind(bot_id)
-        .bind(bot_run_status_str(BotRunStatus::Queued))
-        .bind(bot_run_status_str(BotRunStatus::Running))
         .fetch_one(self.db().reader())
         .await
         {
             Ok(count) => Ok(count),
             Err(err) => Err(db_err("count_running_bot_runs", err)),
         }
+    }
+
+    pub async fn count_queued_bot_runs(&self, bot_id: &str) -> Result<i64, CoreError> {
+        sqlx::query_scalar("SELECT COUNT(*) FROM bot_runs WHERE bot_id = ? AND status = 'queued'")
+            .bind(bot_id)
+            .fetch_one(self.db().reader())
+            .await
+            .map_err(|err| db_err("count_queued_bot_runs", err))
+    }
+
+    pub async fn list_bots_with_queued_runs(&self) -> Result<Vec<String>, CoreError> {
+        sqlx::query_scalar("SELECT DISTINCT bot_id FROM bot_runs WHERE status = 'queued' AND checkpoint IS NOT NULL ORDER BY bot_id")
+            .fetch_all(self.db().reader()).await
+            .map_err(|err| db_err("list_bots_with_queued_runs", err))
+    }
+
+    pub async fn update_bot_message_delivery_by_run(
+        &self,
+        run_id: &str,
+        delivery_state: BotDeliveryState,
+    ) -> Result<(), CoreError> {
+        sqlx::query("UPDATE bot_messages SET delivery_state = ? WHERE to_run_id = ?")
+            .bind(delivery_str(delivery_state))
+            .bind(run_id)
+            .execute(self.db().writer())
+            .await
+            .map(|_| ())
+            .map_err(|err| db_err("update_bot_message_delivery_by_run", err))
+    }
+
+    /// The capacity check and FIFO selection are part of the write itself. RETURNING
+    /// captures the exact run we claimed, even if another worker finishes it immediately.
+    pub async fn claim_next_queued_bot_run(
+        &self,
+        bot_id: &str,
+        max_concurrent: i64,
+    ) -> Result<Option<(BotRun, String)>, CoreError> {
+        let mut tx = match self.db().writer().begin_with("BEGIN IMMEDIATE").await {
+            Ok(tx) => tx,
+            Err(err) => return Err(db_err("begin queue claim", err)),
+        };
+        let now = now_epoch_ms();
+        let row = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE bot_runs SET status = 'running', started_at_ms = ? \
+             WHERE status = 'queued' AND id = (SELECT id FROM bot_runs \
+                 WHERE bot_id = ? AND status = 'queued' AND checkpoint IS NOT NULL \
+                 ORDER BY COALESCE(queued_at_ms, started_at_ms), rowid LIMIT 1) \
+             AND (? <= 0 OR (SELECT COUNT(*) FROM bot_runs WHERE bot_id = ? AND status = 'running') < ?) \
+             RETURNING {BOT_RUN_COLUMNS}, checkpoint"
+        ))).bind(now).bind(bot_id).bind(max_concurrent).bind(bot_id).bind(max_concurrent)
+          .fetch_optional(&mut *tx).await {
+            Ok(Some(row)) => row,
+            Ok(None) => return Ok(None),
+            Err(err) => return Err(db_err("claim queued bot run", err)),
+        };
+        let run = match row_to_bot_run(&row) {
+            Ok(run) => run,
+            Err(err) => return Err(err),
+        };
+        let checkpoint = match row_str(&row, "checkpoint") {
+            Ok(value) => value,
+            Err(err) => return Err(err),
+        };
+        let assignment = match sqlx::query_scalar::<_, String>(
+            "UPDATE bot_assignment_steps SET status = 'running', delivery_state = 'delivered', \
+             started_at_ms = COALESCE(started_at_ms, ?), updated_at_ms = ? \
+             WHERE run_id = ? RETURNING assignment_id",
+        )
+        .bind(now)
+        .bind(now)
+        .bind(&run.id)
+        .fetch_optional(&mut *tx)
+        .await
+        {
+            Ok(value) => value,
+            Err(err) => return Err(db_err("deliver queued step", err)),
+        };
+        if let Some(id) = assignment
+            && let Err(err) = recompute_assignment(&mut tx, &id, now).await
+        {
+            return Err(err);
+        }
+        if let Err(err) =
+            sqlx::query("UPDATE bot_messages SET delivery_state = 'delivered' WHERE to_run_id = ?")
+                .bind(&run.id)
+                .execute(&mut *tx)
+                .await
+        {
+            return Err(db_err("deliver queued messages", err));
+        }
+        match tx.commit().await {
+            Ok(()) => Ok(Some((run, checkpoint))),
+            Err(err) => Err(db_err("commit queue claim", err)),
+        }
+    }
+
+    pub async fn list_recent_bot_runs_all(
+        &self,
+        limit_per_bot: i64,
+    ) -> Result<Vec<BotRun>, CoreError> {
+        let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {BOT_RUN_COLUMNS} FROM (SELECT {BOT_RUN_COLUMNS}, \
+             ROW_NUMBER() OVER (PARTITION BY bot_id ORDER BY started_at_ms DESC, rowid DESC) AS rn \
+             FROM bot_runs) WHERE rn <= ? ORDER BY bot_id, rn"
+        )))
+        .bind(limit_per_bot.clamp(1, 50))
+        .fetch_all(self.db().reader())
+        .await
+        {
+            Ok(rows) => rows,
+            Err(err) => return Err(db_err("list_recent_bot_runs_all", err)),
+        };
+        rows.iter().map(row_to_bot_run).collect()
+    }
+
+    pub async fn list_open_bot_items_all(&self) -> Result<Vec<BotItem>, CoreError> {
+        let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {BOT_ITEM_COLUMNS} FROM bot_items WHERE status NOT IN ('done', 'canceled') \
+             ORDER BY CASE status WHEN 'needs_you' THEN 0 WHEN 'working' THEN 1 \
+             WHEN 'waiting' THEN 2 WHEN 'planned' THEN 3 ELSE 4 END, updated_at_ms DESC, rowid DESC"
+        )))
+        .fetch_all(self.db().reader())
+        .await
+        {
+            Ok(rows) => rows,
+            Err(err) => return Err(db_err("list_open_bot_items_all", err)),
+        };
+        rows.iter().map(row_to_bot_item).collect()
     }
 
     /// How many of a bot's runs started at or after `since_ms`.
@@ -2056,7 +2275,10 @@ impl CoreStore {
 
         // KingsCode is waiting for this choice. Moving the item would leave its run waiting for good.
         if existing.status == BotItemStatus::NeedsYou
-            && existing.question.as_ref().is_some_and(|question| question.only_options)
+            && existing
+                .question
+                .as_ref()
+                .is_some_and(|question| question.only_options)
             && (patch.status.is_some() || patch.question.is_some())
         {
             return Err(CoreError::InvalidInput(
@@ -2529,11 +2751,16 @@ impl CoreStore {
             .as_deref()
             .map(|text| truncate_chars(text, 200).to_string());
         let body = truncate_chars(&input.body, 4_000).to_string();
+        let artifacts = match encode_json(&input.artifact_ids, "message artifact IDs") {
+            Ok(value) => value,
+            Err(err) => return Err(err),
+        };
         let created_at_ms = now_epoch_ms();
         if let Err(err) = sqlx::query(
             "INSERT INTO bot_messages \
-             (id, from_bot_id, to_bot_id, kind, subject, body, from_thread_id, to_thread_id, to_run_id, depth, created_at_ms) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, from_bot_id, to_bot_id, kind, subject, body, from_thread_id, to_thread_id, to_run_id, depth, created_at_ms, \
+              assignment_id, step_id, delivery_state, artifact_ids_json) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&input.from_bot_id)
@@ -2546,6 +2773,10 @@ impl CoreStore {
         .bind(&input.to_run_id)
         .bind(input.depth.max(0))
         .bind(created_at_ms)
+        .bind(input.assignment_id)
+        .bind(input.step_id)
+        .bind(input.delivery_state.map_or("delivered", delivery_str))
+        .bind(artifacts)
         .execute(self.db().writer())
         .await
         {
@@ -2710,11 +2941,15 @@ impl CoreStore {
         to_thread_id: Option<&str>,
     ) -> Result<(), CoreError> {
         if let Err(err) = sqlx::query(
-            "UPDATE bot_messages SET to_run_id = ?, \
-                 to_thread_id = COALESCE(?, (SELECT thread_id FROM bot_runs WHERE id = ?)) \
-                 WHERE id = ?",
+            "UPDATE bot_messages AS m SET to_run_id = r.id, \
+                 to_thread_id = COALESCE(?, r.thread_id), \
+                 assignment_id = COALESCE(r.assignment_id, m.assignment_id), \
+                 step_id = COALESCE(r.assignment_step_id, m.step_id), \
+                 delivery_state = CASE r.status WHEN 'queued' THEN 'queued_busy' \
+                     WHEN 'running' THEN 'delivered' WHEN 'cancelled' THEN 'cancelled' \
+                     WHEN 'failed' THEN 'failed' ELSE 'completed' END \
+             FROM bot_runs AS r WHERE r.id = ? AND m.id = ?",
         )
-        .bind(to_run_id)
         .bind(to_thread_id)
         .bind(to_run_id)
         .bind(message_id)

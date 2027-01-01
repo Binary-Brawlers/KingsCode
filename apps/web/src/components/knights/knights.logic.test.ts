@@ -13,6 +13,7 @@ import {
   attendedKnightState,
   chatKnightState,
   deriveKnightState,
+  sameKnightState,
   type KnightState,
 } from "./knightState.logic";
 
@@ -75,6 +76,25 @@ function state(
     nowMs,
   });
 }
+
+it("compares every field shown by a live knight", () => {
+  const base: KnightState = { ...state(), activity: "Idle", temperament: 0, identity: 1 };
+  expect(sameKnightState(base, { ...base })).toBe(true);
+  for (const change of [
+    { temperament: 2 },
+    { identity: 2 },
+    { activity: "Writing" },
+    { needsYou: 3 },
+    { onBackup: !base.onBackup },
+    { contextUsage: 0.7 },
+    { gesture: "wave" },
+    { cueId: "cue" },
+    { worksFor: "lead" },
+    { messageId: "next" },
+  ] as const) {
+    expect(sameKnightState(base, { ...base, ...change })).toBe(false);
+  }
+});
 
 describe("deriveKnightState", () => {
   it("tells the kinds of work apart", () => {

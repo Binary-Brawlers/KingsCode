@@ -4,6 +4,23 @@
  */
 import type {
   Bot,
+  BotAssignment,
+  BotAssignmentArtifact,
+  BotAssignmentArtifactMutationResult,
+  BotAssignmentAttachArtifactInput,
+  BotAssignmentCancelInput,
+  BotAssignmentRetryStepInput,
+  BotAssignmentCreateInput,
+  BotAssignmentGetInput,
+  BotAssignmentMutationResult,
+  BotAssignmentReadArtifactInput,
+  BotAssignmentReadArtifactResult,
+  BotAssignmentSteerInput,
+  BotAssignmentsListInput,
+  BotAssignmentsListResult,
+  BotSummariesListInput,
+  BotSummariesListResult,
+  BotSummarySnapshot,
   BotChatsListInput,
   BotChatsListResult,
   BotChatsNewInput,
@@ -84,7 +101,8 @@ import type {
   BotWriteHomeResult,
   TaskModelSelection,
 } from "@kingscode/protocol";
-import { useCallback, useEffect, useState } from "react";
+import type { BotSummary } from "./botStatus.logic";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isKingsCodeDaemonActive } from "@kingscode/client/daemonBootstrap";
 import { getKingsCodeDaemonClient } from "../../client/webDaemonClient";
@@ -162,7 +180,10 @@ export function useBots(): BotsState {
     };
   }, [daemonActive, applySnapshot]);
 
-  return { bots, loaded, error, offline: loaded && offline };
+  return useMemo(
+    () => ({ bots, loaded, error, offline: loaded && offline }),
+    [bots, loaded, error, offline],
+  );
 }
 
 function request<TResult>(method: string, params: unknown): Promise<TResult> {
@@ -376,31 +397,101 @@ export function listBotMessages(botId?: string, limit = 40): Promise<BotMessages
   return request<BotMessagesListResult>("bots.messages.list", input);
 }
 
-/** Live subscription to inter-agent messages on the `"bot_messages"` topic. */
-export function useBotMessages(limit = 40): ReadonlyArray<BotMessage> {
-  const daemonActive = isKingsCodeDaemonActive();
-  const [messages, setMessages] = useState<ReadonlyArray<BotMessage>>([]);
+export function listBotSummaries(runsLimit = 3): Promise<BotSummariesListResult> {
+  return request("bots.summaries.list", { runsLimit } satisfies BotSummariesListInput);
+}
 
-  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- daemon topic subscription: initial snapshot plus live collaboration events
+export function listBotAssignments(
+  input: BotAssignmentsListInput = {},
+): Promise<BotAssignmentsListResult> {
+  return request("bots.assignments.list", input);
+}
+
+export async function getBotAssignment(id: string): Promise<BotAssignment> {
+  return (
+    await request<BotAssignmentMutationResult>("bots.assignments.get", {
+      id,
+    } satisfies BotAssignmentGetInput)
+  ).assignment;
+}
+
+export async function createBotAssignment(input: BotAssignmentCreateInput): Promise<BotAssignment> {
+  return (await request<BotAssignmentMutationResult>("bots.assignments.create", input)).assignment;
+}
+
+export async function steerBotAssignment(input: BotAssignmentSteerInput): Promise<BotAssignment> {
+  return (await request<BotAssignmentMutationResult>("bots.assignments.steer", input)).assignment;
+}
+
+export async function retryBotAssignmentStep(
+  input: BotAssignmentRetryStepInput,
+): Promise<BotAssignment> {
+  return (await request<BotAssignmentMutationResult>("bots.assignments.retryStep", input))
+    .assignment;
+}
+
+export async function cancelBotAssignment(input: BotAssignmentCancelInput): Promise<BotAssignment> {
+  return (await request<BotAssignmentMutationResult>("bots.assignments.cancel", input)).assignment;
+}
+
+export async function attachBotAssignmentArtifact(
+  input: BotAssignmentAttachArtifactInput,
+): Promise<BotAssignmentArtifact> {
+  return (
+    await request<BotAssignmentArtifactMutationResult>("bots.assignments.attachArtifact", input)
+  ).artifact;
+}
+
+export function readBotAssignmentArtifact(
+  assignmentId: string,
+  artifactId: string,
+): Promise<BotAssignmentReadArtifactResult> {
+  return request("bots.assignments.readArtifact", {
+    assignmentId,
+    artifactId,
+  } satisfies BotAssignmentReadArtifactInput);
+}
+
+interface BotTopics {
+  messages: BotMessagesListResult;
+  summaries: BotSummariesListResult;
+  assignments: BotAssignmentsListResult;
+}
+
+function useBotTopic<K extends keyof BotTopics>(key: K, limit: number): BotTopics[K] | undefined {
+  const daemonActive = isKingsCodeDaemonActive();
+  const [snapshot, setSnapshot] = useState<BotTopics[K]>();
+
+  // oxlint-disable-next-line kingscode/no-unreasoned-state-sync -- subscribe to daemon snapshots and restore the subscription after reconnect
   useEffect(() => {
     if (!KINGSCODE_SUPPORTS.bots || !daemonActive) {
-      setMessages([]);
+      setSnapshot(undefined);
       return;
     }
     const client = getKingsCodeDaemonClient();
+    const params =
+      key === "summaries"
+        ? { runsLimit: limit }
+        : key === "assignments"
+          ? { includeClosed: true, limit }
+          : { limit };
     let active = true;
+    let revision = 0;
+    const publish = (payload: unknown) => {
+      if (!active || !Array.isArray((payload as Record<string, unknown>)?.[key])) return;
+      revision++;
+      setSnapshot(payload as BotTopics[K]);
+    };
     const load = () => {
+      const current = ++revision;
       client
-        .request<BotMessagesListResult>("bots.messages.subscribe", { limit })
-        .then((snapshot) => {
-          if (active) setMessages(snapshot.messages);
+        .request<BotTopics[K]>(`bots.${key}.subscribe`, params)
+        .then((result) => {
+          if (revision === current) publish(result);
         })
         .catch(() => undefined);
     };
-    const unlisten = client.subscribeTopic("bot_messages", (payload) => {
-      const snapshot = payload as BotMessagesListResult;
-      if (active && Array.isArray(snapshot?.messages)) setMessages(snapshot.messages);
-    });
+    const unlisten = client.subscribeTopic(`bot_${key}`, publish);
     load();
     let dropped = false;
     const unlistenConnection =
@@ -420,9 +511,82 @@ export function useBotMessages(limit = 40): ReadonlyArray<BotMessage> {
       unlisten();
       unlistenConnection();
     };
-  }, [daemonActive, limit]);
+  }, [daemonActive, key, limit]);
 
-  return messages;
+  return snapshot;
+}
+
+const EMPTY_MESSAGES: readonly BotMessage[] = [];
+const EMPTY_ASSIGNMENTS: readonly BotAssignment[] = [];
+
+export function useBotMessages(limit = 40): ReadonlyArray<BotMessage> {
+  return useBotTopic("messages", limit)?.messages ?? EMPTY_MESSAGES;
+}
+
+export function useBotAssignments(limit = 30): ReadonlyArray<BotAssignment> {
+  return useBotTopic("assignments", limit)?.assignments ?? EMPTY_ASSIGNMENTS;
+}
+
+// The daemon sends plain JSON, including nested question options, task schedules and automation actions.
+function sameSummaryValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a)) {
+    return (
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((entry, i) => sameSummaryValue(entry, b[i]))
+    );
+  }
+  if (Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) => Object.hasOwn(right, key) && sameSummaryValue(left[key], right[key]))
+  );
+}
+
+export function sameBotSummary(a: BotSummary, b: BotSummary): boolean {
+  return (
+    a === b ||
+    (a.awaitingApproval === b.awaitingApproval &&
+      a.awaitingAnswer === b.awaitingAnswer &&
+      sameSummaryValue(a.runs, b.runs) &&
+      sameSummaryValue(a.items, b.items) &&
+      sameSummaryValue(a.schedules, b.schedules) &&
+      sameSummaryValue(a.triggers, b.triggers))
+  );
+}
+
+export function reconcileBotSummaries(
+  prev: ReadonlyMap<string, BotSummary>,
+  nextList: ReadonlyArray<BotSummarySnapshot> | undefined,
+): ReadonlyMap<string, BotSummary> {
+  let next: Map<string, BotSummary> | undefined;
+  for (const summary of nextList ?? []) {
+    const before = prev.get(summary.botId);
+    if (before && sameBotSummary(before, summary)) continue;
+    next ??= new Map(prev);
+    next.set(summary.botId, summary);
+  }
+  if ((next ?? prev).size !== (nextList?.length ?? 0)) {
+    const ids = new Set(nextList?.map((s) => s.botId));
+    next ??= new Map(prev);
+    for (const id of prev.keys()) if (!ids.has(id)) next.delete(id);
+  }
+  return next ?? prev;
+}
+
+export function useBatchedBotSummaries(runsLimit = 3): ReadonlyMap<string, BotSummary> {
+  const summaries = useBotTopic("summaries", runsLimit)?.summaries;
+  const prevRef = useRef<ReadonlyMap<string, BotSummary>>(new Map());
+  return useMemo(() => {
+    const next = reconcileBotSummaries(prevRef.current, summaries);
+    prevRef.current = next;
+    return next;
+  }, [summaries]);
 }
 
 /** Start another chat with a bot. */

@@ -161,6 +161,8 @@ export function KnightsTable({
           bot={bot}
           onChange={(next) =>
             setLive((current) => {
+              if (next === null ? !current.has(bot.id) : current.get(bot.id) === next)
+                return current;
               const updated = new Map(current);
               if (next) updated.set(bot.id, next);
               else updated.delete(bot.id);
