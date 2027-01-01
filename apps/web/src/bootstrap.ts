@@ -11,9 +11,10 @@ handleChunkLoadErrors();
 async function loadWorkspace() {
   // Fetch and parse the modules while discovering the daemon. Evaluating
   // them early would let the connection runtime read an incomplete bridge.
-  const modules = window.document?.querySelector<HTMLMetaElement>(
-    'meta[name="kingscode-workspace-modules"]',
-  );
+  // Only production builds publish the list.
+  const modules = import.meta.env.PROD
+    ? document.querySelector<HTMLMetaElement>('meta[name="kingscode-workspace-modules"]')
+    : null;
   for (const file of modules?.content.split(" ") ?? []) {
     const link = document.createElement("link");
     link.rel = "modulepreload";
