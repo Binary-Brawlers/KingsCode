@@ -1521,6 +1521,22 @@ async fn codex_live_mcp_tool_approval() {
     assert!(server_dir.path().join("marker").exists(), "{events:#?}");
 }
 
+/// The pid of the one agent process running, once there is one.
+async fn only_agent_pid(store: &CoreStore) -> i64 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let processes = ok_or_panic(store.list_processes().await, "processes");
+        if let [only] = processes.as_slice() {
+            return only.leader_pid;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "expected one agent process: {processes:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 #[tokio::test]
 async fn codex_warm_agent_and_warm_thread_complete_without_spurious_exits() {
     let fx = setup().await;
@@ -1530,7 +1546,7 @@ async fn codex_warm_agent_and_warm_thread_complete_without_spurious_exits() {
     );
 
     fx.manager.warm_agent(AGENT_ID, None).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let standby = only_agent_pid(&fx.store).await;
     fx.manager.warm_thread(&fx.thread_id, None, None).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
 
@@ -1550,7 +1566,15 @@ async fn codex_warm_agent_and_warm_thread_complete_without_spurious_exits() {
             .any(|event| matches!(event, DurableEvent::SessionExited { .. })),
         "unexpected SessionExited during warmed codex turn: {events:#?}"
     );
-    assert!(matches!(events.last(), Some(DurableEvent::TurnCompleted { .. })));
+    assert!(matches!(
+        events.last(),
+        Some(DurableEvent::TurnCompleted { .. })
+    ));
+    assert_eq!(
+        only_agent_pid(&fx.store).await,
+        standby,
+        "the thread takes the standby"
+    );
 
     fx.manager.shutdown_all().await;
 }

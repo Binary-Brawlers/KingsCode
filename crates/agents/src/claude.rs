@@ -964,6 +964,7 @@ pub fn spawn_claude_session_actor(
             mcp_provider,
             process: None,
             launched_settings: None,
+            settings_before_queued_model: None,
             current_permission_mode: "default".to_string(),
             initialized: false,
             pending_frames: Vec::new(),
@@ -1006,6 +1007,8 @@ struct ClaudeActor {
     fast_mode: bool,
     /// Model, effort and Fast mode the running process was started with.
     launched_settings: Option<(Option<String>, Option<String>, bool)>,
+    /// What the CLI really runs with while a `set_model` frame is still in `pending_frames`.
+    settings_before_queued_model: Option<(Option<String>, Option<String>, bool)>,
     /// Last permission mode applied to the running CLI subprocess (`"default"` or `"plan"`).
     current_permission_mode: String,
     /// True once the CLI answered `initialize`; user frames wait until then.
@@ -1165,6 +1168,7 @@ impl ClaudeActor {
                 self.current_permission_mode = mode.to_string();
             }
         }
+        self.settings_before_queued_model = None;
     }
 
     async fn send_control_request(&mut self, prefix: &str, request: Value) -> Result<(), String> {
@@ -1241,8 +1245,7 @@ impl ClaudeActor {
             self.effort.as_deref(),
             &self.config.default_efforts,
         );
-        let Some((launched_model, launched_effort, launched_fast)) =
-            self.launched_settings.clone()
+        let Some((launched_model, launched_effort, launched_fast)) = self.launched_settings.clone()
         else {
             return Ok(());
         };
@@ -1274,6 +1277,10 @@ impl ClaudeActor {
                     });
                     if !self.can_send_frames() {
                         self.pending_frames.push(frame);
+                        if self.settings_before_queued_model.is_none() {
+                            self.settings_before_queued_model =
+                                Some((launched_model, launched_effort, launched_fast));
+                        }
                     } else if let Err(err) = self.send_json(&frame).await {
                         return Err(err);
                     }
@@ -1412,6 +1419,7 @@ impl ClaudeActor {
         // `pending_pre_checkpoint` stays: it belongs to the turn, which a restart for another
         // model carries on. `end_turn` clears it.
         self.launched_settings = None;
+        self.settings_before_queued_model = None;
         self.current_permission_mode = "default".to_string();
         // The CLI's background tasks end with it; a new process reports its own from scratch.
         self.background_task_calls.clear();
@@ -2425,6 +2433,10 @@ impl ClaudeActor {
         turn.is_interrupting = true;
         if was_waiting_checkpoint {
             self.pending_frames.clear();
+            // The CLI never got the queued model change, so the next prompt must send it again.
+            if let Some(settings) = self.settings_before_queued_model.take() {
+                self.launched_settings = Some(settings);
+            }
             self.end_turn(TurnEnd::Interrupted {
                 reason: "cancelled".to_string(),
             })
