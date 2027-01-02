@@ -316,7 +316,10 @@ fn spawn_drain(state: &Arc<DaemonState>, bot_id: String) {
 }
 
 fn spawn_run(state: &Arc<DaemonState>, bot: Bot, request: BotRunRequest, run: BotRun) {
-    tokio::spawn(drive_run(Arc::clone(state), bot, request, run));
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        Box::pin(drive_run(state, bot, request, run)).await;
+    });
 }
 
 pub(crate) fn publish_finished(state: &DaemonState, run: &BotRun, status: BotRunStatus) {

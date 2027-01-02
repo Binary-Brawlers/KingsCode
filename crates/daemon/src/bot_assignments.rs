@@ -483,7 +483,7 @@ async fn admit_step(
     };
     // The store links the step in the same transaction that inserts the checkpoint.
     let run = attempt!(
-        bot_runner::admit_with_options(
+        Box::pin(bot_runner::admit_with_options(
             state,
             Checkpoint {
                 request,
@@ -493,7 +493,7 @@ async fn admit_step(
             },
             None,
             true,
-        )
+        ))
         .await
     );
     warm_next(state, &a, s);
@@ -672,7 +672,7 @@ pub(crate) async fn create_and_start_assignment(
         if a.mode == Mode::Parallel && !effective_deps(s).is_empty() {
             continue;
         }
-        if let Err(e) = start_step(state, &a.id, &s.id, None, 0).await {
+        if let Err(e) = Box::pin(start_step(state, &a.id, &s.id, None, 0)).await {
             tracing::warn!("Assignment {} could not start step {}: {e}", a.id, s.id);
         }
         if a.mode != Mode::Parallel {
@@ -828,7 +828,7 @@ pub(crate) async fn resume_step_after_answer(
         model_override: step_override,
     };
     let _ = attempt!(
-        bot_runner::admit_with_options(
+        Box::pin(bot_runner::admit_with_options(
             state,
             Checkpoint {
                 request,
@@ -838,7 +838,7 @@ pub(crate) async fn resume_step_after_answer(
             },
             None,
             true,
-        )
+        ))
         .await
     );
     changed(state);
@@ -909,7 +909,9 @@ async fn deliver(
     kind: BotMessageKind,
     sources: &[&Step],
 ) -> Result<(), String> {
-    let run = attempt!(start_step(state, &a.id, &to.id, Some(from.bot_id.clone()), 0).await);
+    let run = attempt!(
+        Box::pin(start_step(state, &a.id, &to.id, Some(from.bot_id.clone()), 0)).await
+    );
     // Wake the recipient once. Attribute each report and file to its actual sender.
     let mut senders: BTreeMap<&str, Vec<&Step>> = BTreeMap::new();
     for source in sources {

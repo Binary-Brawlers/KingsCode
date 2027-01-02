@@ -195,22 +195,28 @@ async fn assignment_rpc(
             )
         }
         "bots.assignments.create" => rpc_value!(
-            engine::create_and_start_assignment(state, rpc_value!(parse(params)))
-                .await
-                .map_err(invalid_params)
+            Box::pin(engine::create_and_start_assignment(
+                state,
+                rpc_value!(parse(params))
+            ))
+            .await
+            .map_err(invalid_params)
         ),
         "bots.assignments.steer" => rpc_value!(
-            engine::steer_assignment(state, rpc_value!(parse(params)))
+            Box::pin(engine::steer_assignment(state, rpc_value!(parse(params))))
                 .await
                 .map_err(invalid_params)
         ),
         "bots.assignments.retryStep" => rpc_value!(
-            engine::retry_assignment_step(state, rpc_value!(parse(params)))
-                .await
-                .map_err(invalid_params)
+            Box::pin(engine::retry_assignment_step(
+                state,
+                rpc_value!(parse(params))
+            ))
+            .await
+            .map_err(invalid_params)
         ),
         "bots.assignments.cancel" => rpc_value!(
-            engine::cancel_assignment(state, rpc_value!(parse(params)))
+            Box::pin(engine::cancel_assignment(state, rpc_value!(parse(params))))
                 .await
                 .map_err(invalid_params)
         ),
@@ -410,7 +416,7 @@ pub(crate) async fn open_bot_chat(
         worktree_submodules: None,
         group: None,
     };
-    let thread = match crate::ws::create_thread_internal(state, params, None).await {
+    let thread = match Box::pin(crate::ws::create_thread_internal(state, params, None)).await {
         Ok(thread) => thread,
         Err(err) => return Err(err),
     };
