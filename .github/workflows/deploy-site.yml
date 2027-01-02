@@ -1,0 +1,105 @@
+# Builds kingscode.dev, including the docs, and publishes it to KingsCode Cloud.
+#
+# It runs when the website changes on `main` and at the end of every stable release. Docs for a
+# version that isn't released yet wait for that release. See docs/releasing.md.
+
+name: Deploy website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/marketing/**"
+      - "apps/web/src/assets/kingscode-bot.*"
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-site
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the website
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      deploy: ${{ steps.plan.outputs.deploy }}
+    steps:
+      # The newest main, not the commit that started this: an older run never undoes a newer one.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Hold docs for a version that isn't released
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh release view --json tagName --jq .tagName)
+          node scripts/site/site.mjs should-deploy --latest "$latest"
+
+      - uses: pnpm/action-setup@v4
+        if: steps.plan.outputs.deploy == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.plan.outputs.deploy == 'true'
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: apps/marketing/pnpm-lock.yaml
+
+      - name: Build and test
+        if: steps.plan.outputs.deploy == 'true'
+        run: |
+          pnpm --dir apps/marketing install --frozen-lockfile
+          pnpm --dir apps/marketing build
+          node --test apps/marketing/e2e/docs.test.mjs
+          cd apps/marketing/out && zip --quiet --recurse-paths "$RUNNER_TEMP/site.zip" .
+
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.deploy == 'true'
+        with:
+          name: site
+          path: ${{ runner.temp }}/site.zip
+          compression-level: 0
+          retention-days: 14
+
+  # Separate from the build, so the packages that run there never see the token.
+  deploy:
+    name: Deploy the website
+    needs: build
+    if: needs.build.outputs.deploy == 'true'
+    environment:
+      name: site
+      url: https://kingscode.dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: ${{ runner.temp }}
+
+      - name: Deploy to KingsCode Cloud
+        env:
+          KINGSCODE_CLOUD_TOKEN: ${{ secrets.KINGSCODE_CLOUD_TOKEN }}
+        run: node scripts/site/site.mjs deploy --app 6b2c06e61bf126adff2afc10 --zip "$RUNNER_TEMP/site.zip"
+
+      - name: Check the live pages
+        run: |
+          unzip -q "$RUNNER_TEMP/site.zip" -d "$RUNNER_TEMP/site"
+          node scripts/site/site.mjs verify --dir "$RUNNER_TEMP/site"

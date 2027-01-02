@@ -23,6 +23,10 @@ on:
         description: "Optional X.Y.Z. Stable defaults to the latest beta's version; beta continues the current beta series (or the next patch after the latest stable)."
         required: false
         default: ""
+      skip_docs_check:
+        description: "Release even if kingscode.dev/docs doesn't cover this version (urgent fixes only)."
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -82,6 +86,13 @@ jobs:
       - name: Plan version
         id: plan
         run: node scripts/release/release.mjs plan --channel "${{ inputs.channel }}" --version "${{ inputs.version }}"
+
+      # The website's docs are part of a stable release. The "Draft docs" workflow writes them.
+      - name: Check that the docs cover this version
+        if: inputs.channel == 'stable' && !inputs.skip_docs_check
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: node scripts/site/site.mjs check-docs --version "$VERSION"
 
       - name: Write release notes
         env:
@@ -671,3 +682,13 @@ jobs:
                   --endpoint-url "$endpoint" --only-show-errors
               fi
             done
+
+  # Puts the docs for this version online, now that people can install it.
+  website:
+    name: Website
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.prerelease == 'false'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy-site.yml
+    secrets: inherit

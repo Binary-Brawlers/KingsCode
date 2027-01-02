@@ -1,0 +1,168 @@
+# Drafts the website's docs for a new release and opens a pull request with them.
+#
+# It starts when release notes for a version the docs don't cover yet reach `main`. You can also run
+# it by hand with a version. Nothing is published until you merge the pull request, and the Release
+# workflow refuses a stable release that the docs don't cover. See docs/releasing.md.
+
+name: Draft docs
+
+on:
+  push:
+    branches: [main]
+    paths: ["release-notes/*.md"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to document, such as 1.2.3. Empty: the newest one in release-notes/."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: draft-docs
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Find what to document
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      needed: ${{ steps.plan.outputs.needed }}
+      version: ${{ steps.plan.outputs.version }}
+      since: ${{ steps.plan.outputs.since }}
+      branch: ${{ steps.branch.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare the release notes with the docs
+        id: plan
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node scripts/site/site.mjs plan-draft --version "$VERSION"
+
+      # Someone may have edited an earlier draft, so it's never overwritten.
+      - name: Keep an earlier draft
+        id: branch
+        if: steps.plan.outputs.needed == 'true'
+        env:
+          BRANCH: docs/site-${{ steps.plan.outputs.version }}
+        run: |
+          if [ -n "$(git ls-remote --heads origin "refs/heads/$BRANCH")" ]; then
+            echo "::error::The branch $BRANCH already has a draft. Delete it to start again."
+            exit 1
+          fi
+          echo "name=$BRANCH" >> "$GITHUB_OUTPUT"
+
+  # The agent can only read this repository. Another job, without the agent, opens the pull request.
+  draft:
+    name: Draft the docs
+    needs: plan
+    if: needs.plan.outputs.needed == 'true'
+    environment: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      SINCE: ${{ needs.plan.outputs.since }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Claude Code
+        run: npm install --global @anthropic-ai/claude-code@2.1.358
+
+      - name: Write the draft
+        env:
+          SUBSCRIPTION_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: bash scripts/site/draft-docs.sh "$RUNNER_TEMP/summary.md"
+
+      - name: Check the draft
+        run: |
+          node scripts/site/site.mjs check-docs --version "$VERSION"
+          git add --all apps/marketing/content/docs
+          node scripts/site/site.mjs check-draft
+          git diff --cached --binary > "$RUNNER_TEMP/docs.patch"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docs-draft
+          path: |
+            ${{ runner.temp }}/docs.patch
+            ${{ runner.temp }}/summary.md
+
+  open:
+    name: Open the pull request
+    needs: [plan, draft]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      BRANCH: ${{ needs.plan.outputs.branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: docs-draft
+          path: ${{ runner.temp }}/draft
+
+      - name: Apply the draft
+        run: |
+          git apply --index "$RUNNER_TEMP/draft/docs.patch"
+          node scripts/site/site.mjs check-draft
+
+      - name: Push the draft
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --create "$BRANCH"
+          git commit --quiet --message "docs(marketing): cover $VERSION"
+          git push origin "HEAD:refs/heads/$BRANCH"
+          {
+            echo "Updates kingscode.dev/docs for $VERSION. This draft was made automatically from the code and release notes, so read it against the app before you merge it."
+            echo
+            echo "The docs go live after you merge them and $VERSION is released."
+            echo
+            # An @ in the summary names a knight or a package. An invisible space after it keeps
+            # GitHub from notifying a person with that name.
+            sed "s/@/@$(printf '\u200b')/g" "$RUNNER_TEMP/draft/summary.md"
+          } > "$RUNNER_TEMP/body.md"
+
+      # GitHub doesn't start checks for a pull request that a workflow opened, so start them here.
+      # The draft is one commit on top of main: its changes are the difference with its parent.
+      # An organization can forbid workflows to open pull requests. An issue then links to the
+      # page that opens it, and the checks start by themselves.
+      - name: Open the pull request
+        run: |
+          title="docs(marketing): cover $VERSION"
+          if gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"; then
+            gh workflow run ci.yml --ref "$BRANCH" --field base="HEAD^1"
+            exit 0
+          fi
+          link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH?quick_pull=1&title=docs(marketing)%3A%20cover%20$VERSION"
+          {
+            echo "**[Open the pull request]($link)**, then close this issue."
+            echo
+            cat "$RUNNER_TEMP/body.md"
+          } > "$RUNNER_TEMP/issue.md"
+          gh issue create --title "Review the docs for $VERSION" --body-file "$RUNNER_TEMP/issue.md"

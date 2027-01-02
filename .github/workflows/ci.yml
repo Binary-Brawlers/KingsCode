@@ -6,6 +6,11 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      base:
+        description: "Only run the checks for what changed since this commit. Empty: run everything."
+        required: false
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -30,6 +35,7 @@ jobs:
     outputs:
       rust: ${{ steps.plan.outputs.rust }}
       e2e: ${{ steps.plan.outputs.e2e }}
+      site: ${{ steps.plan.outputs.site }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,7 +57,7 @@ jobs:
         env:
           # A pull request checks out its merge commit, whose first parent is the base it was
           # merged into. The event's own base SHA can be older, outside the shallow clone.
-          BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || steps.baseline.outputs.sha }}
+          BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || inputs.base || steps.baseline.outputs.sha }}
         run: node scripts/ci-jobs.mjs | tee -a "$GITHUB_OUTPUT"
         shell: bash
 
@@ -96,6 +102,9 @@ jobs:
 
       - name: Run release script tests
         run: node --test scripts/release/lib.test.mjs
+
+      - name: Run website script tests
+        run: node --test scripts/site/site.test.mjs
 
       - name: Check the retired provider name stays out
         run: node --test scripts/branding.test.mjs
@@ -142,6 +151,35 @@ jobs:
 
       - name: Run web unit tests
         run: pnpm --filter @kingscode/web exec vp test run --project unit --shard=${{ matrix.shard }}/2
+
+  website:
+    name: Website and docs (Linux)
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: apps/marketing/pnpm-lock.yaml
+
+      - name: Install website dependencies
+        run: pnpm --dir apps/marketing install --frozen-lockfile
+
+      - name: Build the website
+        run: pnpm --dir apps/marketing build
+
+      - name: Type-check the website
+        run: pnpm --dir apps/marketing typecheck
+
+      - name: Check links, headings, images and the sitemap
+        run: node --test apps/marketing/e2e/docs.test.mjs
 
   web-typecheck:
     name: Web Type Check (Linux)
@@ -388,7 +426,7 @@ jobs:
   # Accept skips only when the path selection explicitly requested them.
   verify:
     name: Verify (macOS)
-    needs: [changes, js-ts, web-unit, web-typecheck, e2e, rust-macos, rust-linux, rust-windows]
+    needs: [changes, js-ts, web-unit, web-typecheck, website, e2e, rust-macos, rust-linux, rust-windows]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -398,6 +436,7 @@ jobs:
           test "${{ needs.js-ts.result }}" = success
           test "${{ needs.web-unit.result }}" = success
           test "${{ needs.web-typecheck.result }}" = success
+          test "${{ needs.website.result }}" = "${{ needs.changes.outputs.site == 'false' && 'skipped' || 'success' }}"
           test "${{ needs.e2e.result }}" = "${{ needs.changes.outputs.e2e == '[]' && 'skipped' || 'success' }}"
           rust="${{ needs.changes.outputs.rust == 'false' && 'skipped' || 'success' }}"
           test "${{ needs.rust-macos.result }}" = "$rust"
