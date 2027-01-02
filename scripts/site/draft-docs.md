@@ -35,6 +35,8 @@ Leave out internal changes, tests and refactoring. Leave pages alone that are st
 
 - Use plain words and short sentences. Address the reader as "you". Say what to do and what happens.
 - Put interface labels in bold, exactly as the app shows them, with paths as **Settings → General**.
+  On every page you change, also look up the labels that were already there: some are out of date.
+- Leave out details that don't help anyone do something, such as file name patterns and hashes.
 - Say when something only works on some systems, in the desktop app, in one view of a page, or after
   turning it on. Check the code for exceptions before you write "any", "every" or "always".
 - Link with absolute paths such as `/docs/threads/composer#some-heading`, and check that the page
