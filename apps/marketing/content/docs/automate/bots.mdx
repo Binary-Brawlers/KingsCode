@@ -44,6 +44,8 @@ Choose **Create knight**.
 
 There are nine helmets, and each has its own parts to color, such as a plume, horns or a crown. To use a color that isn't shown, choose the plus at the end of a row. The room follows the knight's job unless you choose one yourself.
 
+Knights you already have keep their names, jobs, memory and chats. They wear the classic armour until you change their look.
+
 A narrow job works best. "Review new UI changes against our design tokens and flag contrast or spacing issues" is easier to get right than "help with frontend".
 
 <Callout type="warn" title="Check Limits before you send it">
@@ -68,7 +70,9 @@ There are three places to start:
 - **In a thread you already have,** mention it the same way. What it's doing and its whole report appear in that thread, and the thread's agent can read the report from your next message on.
 - **On the Knights page,** choose one or more knights and a project, write the task and choose **Give work**. Without a project, the work shows on the knight's page only.
 
-Before you send, you can say how you'll know the work is finished under **Done means**, or pick another model for this task only. On the Knights page, both are under **Task options**. In a chat, **Done means** is under **Options**.
+Before you send, you can say how you'll know the work is finished under **Done means**, and pick a model for each knight. On the Knights page, both are under **Task options**. In a chat, **Done means** is under **Options**. When a lead runs the team, you pick the lead's model and it chooses the models for the rest.
+
+In a chat, whatever you attach goes with the knight's task: images, text and source files, terminal output, notes you add to a page in Browser preview, review comments from Changes, and other threads. An image can be up to 4 MiB, and the text up to 64 KB.
 
 If a knight is busy, new work waits in line and starts by itself.
 
@@ -82,11 +86,23 @@ Mention several knights, or choose several on the Knights page, then pick how th
 | **Together** | Everyone starts at the same time |
 | **Lead** | Only the lead starts. It hands out the work to the others |
 
-KingsCode suggests a mode and a lead from what you wrote, such as "one after another" or "@rowan leads", and marks its guess **Auto**. Choose another mode, or the crown beside another knight, to change it. If your message doesn't say, they work together. With **Lead summarizes** on, the lead pulls the results into one answer at the end.
+In **Lead**, the lead can bring in other knights, split the work into steps that wait for one or several teammates, and put their results together. When several knights edit code at once, a step can work in its own copy of the project, marked **Separate copy**.
+
+KingsCode suggests a mode and a lead from what you wrote, such as "one after another" or "@rowan leads", and marks its guess **Auto**. Choose another mode, or the crown beside another knight, to change it. If your message doesn't say, they work together. With **Lead summarizes** on, the lead pulls the results into one answer at the end. In **Lead** mode it is always on.
+
+In a chat, you can also mention one knight and ask it to "recruit more knights". The panel shows the team before you send. Choose **Add** to put another knight on it.
+
+Or ask the agent in any ordinary chat, and name the knights:
+
+```text
+Have Rowan lead the new settings page, with Wren and Piers on the team.
+```
+
+A card asks you to approve each knight before the work starts, unless you [let the thread manage your knights](#let-a-thread-manage-your-knights).
 
 ### Follow and correct the work
 
-Each assignment has a card on the Knights page with every step, who has it and how long it took.
+Each assignment has a card on the Knights page with every step, who has it and how long it took. A step that waits for teammates says **Waiting for the team** or the names it waits for.
 
 - **Steer** sends new instructions to one of the knights.
 - **Retry** runs a failed step again, along with the later steps that were cancelled because of it.
@@ -100,6 +116,10 @@ Knights at work stand in a castle at the top of the page, each in the room of it
 
 When a knight needs you, the view moves to it and its question opens below the picture. Choose an answer or write your own. If you're answering another knight, the view waits until you're done.
 
+When a knight asks something during a task, it waits for your answer and then carries on in the same chat. You don't have to start it again. A paused knight's question also stays below the castle until you answer it.
+
+A lead can ask you to create a missing knight or resume a paused one. The castle shows **May I create a new knight?** or **May I resume a paused knight?** Choose **Open chat** and approve it there. Nothing happens until you do.
+
 | Sign | What it means |
 | --- | --- |
 | Question mark | It has a question |
@@ -108,7 +128,7 @@ When a knight needs you, the view moves to it and its question opens below the p
 
 With more knights than fit in the picture, the others wait as icons at its edge. Choose one to go there.
 
-A bell rings when a knight needs you. To hear it, turn on sound under [**Settings → General → Notifications**](/docs/reference/settings).
+A bell rings when a knight needs you. To hear it, choose **Sound only** or **Notifications with sound** under **Thread notifications** in [**Settings → General → Notifications**](/docs/reference/settings).
 
 Below the castle, every knight stands in its own room. You see what it finished last and can choose its next step, such as **Watch** or **Read**. The **…** menu has the rest: talk to it, run its usual job now, pause it, or change its schedule or model.
 
