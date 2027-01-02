@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{oneshot, watch};
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::acp::{RunningProcess, eager_auth_method, initialize_params, spawn_acp_process};
 
@@ -49,12 +49,7 @@ impl WarmKey {
         Self::new(WarmKind::Acp, command, args, env)
     }
 
-    fn new(
-        kind: WarmKind,
-        command: &str,
-        args: &[String],
-        env: &BTreeMap<String, String>,
-    ) -> Self {
+    fn new(kind: WarmKind, command: &str, args: &[String], env: &BTreeMap<String, String>) -> Self {
         let mut hasher = Sha256::new();
         for (key, value) in env {
             hasher.update(key.as_bytes());
@@ -140,6 +135,23 @@ pub(crate) struct WarmProcessPool {
     shutting_down: AtomicBool,
     next_id: AtomicU64,
     slots: Mutex<HashMap<WarmKey, PoolSlot>>,
+    /// Every process still being primed, including those a thread already claimed (which are no
+    /// longer in `slots`), so shutdown can stop them all. Changed under the `slots` lock.
+    priming: watch::Sender<HashMap<u64, watch::Sender<bool>>>,
+}
+
+/// Ends a priming entry when its task is over, whatever became of the process.
+struct Priming {
+    pool: Arc<WarmProcessPool>,
+    id: u64,
+}
+
+impl Drop for Priming {
+    fn drop(&mut self) {
+        self.pool.priming.send_modify(|priming| {
+            priming.remove(&self.id);
+        });
+    }
 }
 
 impl WarmProcessPool {
@@ -149,6 +161,7 @@ impl WarmProcessPool {
             shutting_down: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
             slots: Mutex::new(HashMap::new()),
+            priming: watch::Sender::new(HashMap::new()),
         }
     }
 
@@ -243,6 +256,9 @@ impl WarmProcessPool {
             let slot_id = self.next_id.fetch_add(1, Ordering::SeqCst);
             let (cancel_tx, cancel_rx) = watch::channel(false);
             let claimer = Arc::new(Mutex::new(None));
+            self.priming.send_modify(|priming| {
+                priming.insert(slot_id, cancel_tx.clone());
+            });
             slots.insert(
                 key.clone(),
                 PoolSlot::Warming(WarmingSlot {
@@ -265,7 +281,12 @@ impl WarmProcessPool {
         }
 
         let pool = Arc::clone(self);
+        let priming = Priming {
+            pool: Arc::clone(self),
+            id: slot_id,
+        };
         tokio::spawn(async move {
+            let _priming = priming;
             let mut result = match key.kind {
                 WarmKind::Codex => {
                     prime_codex_process(&pool.store, &command, &args, &env, cancel_rx).await
@@ -391,13 +412,18 @@ impl WarmProcessPool {
     }
 
     pub(crate) async fn evict_expired(&self) {
+        self.evict_older_than(STANDBY_TTL).await;
+    }
+
+    /// Stops ready standby processes older than `age`, and any that exited.
+    pub(crate) async fn evict_older_than(&self, age: Duration) {
         let expired: Vec<ReadyProcess> = {
             let mut slots = self.slots.lock();
             let keys: Vec<WarmKey> = slots
                 .iter_mut()
                 .filter_map(|(key, slot)| match slot {
                     PoolSlot::Ready(ready) => {
-                        if ready.created_at.elapsed() > STANDBY_TTL || !ready.process.is_alive() {
+                        if ready.created_at.elapsed() > age || !ready.process.is_alive() {
                             Some(key.clone())
                         } else {
                             None
@@ -419,24 +445,32 @@ impl WarmProcessPool {
         }
     }
 
-    pub(crate) async fn shutdown_all(&self) {
+    /// Stops every standby process, and waits up to `limit` for those still being primed.
+    pub(crate) async fn shutdown_all(&self, limit: Duration) {
         self.shutting_down.store(true, Ordering::SeqCst);
         let ready = {
             let mut slots = self.slots.lock();
+            for cancel in self.priming.borrow().values() {
+                let _ = cancel.send(true);
+            }
             let drained = std::mem::take(&mut *slots);
             let mut out = Vec::new();
             for (_, slot) in drained {
-                match slot {
-                    PoolSlot::Warming(warming) => {
-                        let _ = warming.cancel.send(true);
-                    }
-                    PoolSlot::Ready(ready) => out.push(ready.process),
+                if let PoolSlot::Ready(ready) = slot {
+                    out.push(ready.process);
                 }
             }
             out
         };
-        for mut process in ready {
-            process.terminate(&self.store).await;
+        let mut priming = self.priming.subscribe();
+        let stop = async {
+            for mut process in ready {
+                process.terminate(&self.store).await;
+            }
+            let _ = priming.wait_for(HashMap::is_empty).await;
+        };
+        if tokio::time::timeout(limit, stop).await.is_err() {
+            warn!("timed out waiting for standby agent processes to stop");
         }
     }
 }
@@ -852,8 +886,9 @@ for line in sys.stdin:
         }
         assert!(pool.slots.lock().len() <= MAX_STANDBY_PROCESSES);
 
-        pool.shutdown_all().await;
+        pool.shutdown_all(Duration::from_secs(5)).await;
         assert!(pool.slots.lock().is_empty());
+        assert!(pool.priming.borrow().is_empty());
         db.close().await;
     }
 }

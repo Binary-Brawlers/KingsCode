@@ -13,10 +13,13 @@ The desktop app has two tracks, **Stable** (`stable`) and **Beta** (`beta`).
   unreadable one), a build follows its own track: a beta build reads the Beta feed.
 - In the desktop app, switching tracks in Settings saves the track and checks its feed. It needs
   no npm lookup, so it works whether or not any release has been published on that track yet.
-- The app checks the saved track's feed by itself 20 seconds after launch and every 4 hours, so a
-  new release shows as "Update available". These checks never install anything, and a failed one
-  only logs; it never shows an error. A check while a download is in progress or waiting for
-  restart is skipped.
+- The app checks the saved track's feed by itself 20 seconds after launch, and again when the
+  main window regains focus once at least 4 hours have passed since the last check (30 minutes
+  after a transient check failure), so an idle app never polls in the background. When a new
+  release is found, it shows an in-app update modal with the version, release highlights, and an
+  Update button (as well as the sidebar indicator). Automatic checks never install anything, and a
+  failed one only logs; it never shows an error. A check while a download is in progress or waiting
+  for restart is skipped.
 - A track whose feed holds no release yet (for example Stable before its first release) reports
   "No Stable release has been published yet" on a manual check.
 - `setUpdateChannel(channel, minimumVersion?)` calls the `set_desktop_update_channel` command. It

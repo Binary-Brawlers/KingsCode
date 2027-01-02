@@ -1320,7 +1320,7 @@ impl CodexActor {
                 error = %message,
                 "Codex warm-up handshake failed"
             );
-            self.warming = false;
+            // Clears `warming`, once it has used it to keep the exit quiet.
             self.stop_process(false).await;
             return;
         }
@@ -1331,9 +1331,11 @@ impl CodexActor {
     async fn spawn_process(&mut self) {
         let args = session_args(&self.config.args);
         if let Some(pool) = self.warm_pool.clone() {
-            let key = crate::warm_pool::WarmKey::codex(&self.config.command, &args, &self.config.env);
+            let key =
+                crate::warm_pool::WarmKey::codex(&self.config.command, &args, &self.config.env);
             if let Some(mut warm) = pool.take_codex(&key).await {
-                warm.process.bind_thread(&self.store, &self.config.thread_id);
+                warm.process
+                    .bind_thread(&self.store, &self.config.thread_id);
                 self.process = Some(warm.process);
                 self.thread_ready = false;
                 self.open_thread().await;
@@ -2834,6 +2836,7 @@ impl CodexActor {
                 .await;
         }
         let Some(mut process) = self.process.take() else {
+            self.warming = false;
             self.close_open_tool_calls().await;
             return;
         };

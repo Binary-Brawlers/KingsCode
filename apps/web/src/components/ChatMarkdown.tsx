@@ -1,3 +1,8 @@
+import {
+  getPerformancePolicy,
+  subscribePerformancePolicy,
+  subscribeMemoryRelease,
+} from "../lib/performancePolicy";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@kingscode/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -92,8 +97,9 @@ import React, {
 import { parseAssistantCitationHref } from "@kingscode/shared/assistantCitations";
 import { parseComposerContextHref } from "@kingscode/shared/composerContextReferences";
 import { useNavigate } from "@tanstack/react-router";
-import { parseKnightLinkHref, type ParsedKnightLink } from "./bots/knightLinks";
+import { parseKnightLinkHref, type ParsedKnightLink } from "@kingscode/shared/knightLinks";
 import { parseThreadLinkHref } from "@kingscode/shared/threadLinks";
+import { usePrimaryEnvironmentId } from "../state/environments";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
 import { artifactTemplateFromHastProperties } from "@kingscode/shared/codexArtifactTemplates";
@@ -111,10 +117,6 @@ import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
 import {
-  revealInFileExplorerLabelForKind,
-  revealInFileExplorerLabelForOs,
-} from "./preview/fileExplorerLabel";
-import {
   resolveExternalWebLinkHost,
   showExternalLinkContextMenu,
 } from "./chat/externalLinkContextMenu";
@@ -123,11 +125,7 @@ import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { recordVisitForThread } from "../browserHistoryStore";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
-import {
-  PreferredEditorEnvironmentRequiredError,
-  useOpenInPreferredEditor,
-  usePreferredEditor,
-} from "../editorPreferences";
+import { useOpenInPreferredEditor, usePreferredEditor } from "../editorPreferences";
 import { openInEditorMenuLabel } from "../editorLabels";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
@@ -151,14 +149,13 @@ import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
-import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
+import { resolveRemoteOpenState } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
 import { readThreadShell, useProjects } from "../state/entities";
 import { serverEnvironment } from "../state/server";
-import { shellEnvironment } from "../state/shell";
 import { assetEnvironment } from "../state/assets";
 import {
   readEnvironmentScope,
@@ -225,7 +222,7 @@ import {
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
-import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
+import { useThreadFileActions } from "./chat/useThreadFileActions";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
 import {
@@ -455,8 +452,22 @@ function markdownUrlTransform(href: string) {
   return safeUrl(href);
 }
 
-function MarkdownKnightLink({ link, label }: { link: ParsedKnightLink; label: string }) {
+function MarkdownKnightLink({
+  link,
+  label,
+  environmentId,
+}: {
+  link: ParsedKnightLink;
+  label: string;
+  environmentId: EnvironmentId | null;
+}) {
+  const gt = useGT();
   const navigate = useNavigate();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  // The Knights page only shows this machine's Knights.
+  if (environmentId !== null && environmentId !== primaryEnvironmentId) {
+    return <span title={gt("This Knight is on another machine")}>{label}</span>;
+  }
   return (
     <button
       type="button"
@@ -488,10 +499,6 @@ function markdownServerConfigFields(config: ServerConfig | null) {
     issuesEnabled: config?.environment.capabilities.issues === true,
     isMacOS: config?.environment.platform.os === "darwin",
     availableEditors: config?.availableEditors ?? NO_MARKDOWN_EDITORS,
-    revealInFileManager:
-      config?.shellRevealInFileManager === true && config.availableEditors.includes("file-manager")
-        ? (config.shellRevealInFileManagerKind ?? config.environment.platform.os)
-        : undefined,
   };
 }
 
@@ -503,7 +510,6 @@ function markdownServerConfigFieldsEqual(
     previous.pullRequestsEnabled === next.pullRequestsEnabled &&
     previous.issuesEnabled === next.issuesEnabled &&
     previous.isMacOS === next.isMacOS &&
-    previous.revealInFileManager === next.revealInFileManager &&
     previous.availableEditors.length === next.availableEditors.length &&
     previous.availableEditors.every((editor, index) => editor === next.availableEditors[index])
   );
@@ -543,6 +549,14 @@ function blockFileLinkSources(
 const MAX_CACHED_BLOCK_CHARS = 2_000_000;
 const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
 let cachedBlockChars = 0;
+function releaseBlockSources() {
+  finishedBlockFileLinkSources.clear();
+  cachedBlockChars = 0;
+}
+subscribePerformancePolicy(() => {
+  if (getPerformancePolicy().memoryConstrained) releaseBlockSources();
+});
+subscribeMemoryRelease(releaseBlockSources);
 
 function fileLinkSourcesKey(
   text: string,
@@ -557,6 +571,9 @@ function fileLinkSourcesKey(
   const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000`;
   const hrefs = new Set<string>();
   const spans = new Set<string>();
+  const limit = getPerformancePolicy().memoryConstrained
+    ? MAX_CACHED_BLOCK_CHARS / 4
+    : MAX_CACHED_BLOCK_CHARS;
   const last = streamingBlocks.length - 1;
   for (const [index, block] of streamingBlocks.entries()) {
     // The last block still grows; caching each of its prefixes would only fill the cache.
@@ -564,11 +581,8 @@ function fileLinkSourcesKey(
     let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
     if (!sources) {
       sources = blockFileLinkSources(block, cwd, imageBaseDir);
-      if (index !== last) {
-        if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
-          finishedBlockFileLinkSources.clear();
-          cachedBlockChars = 0;
-        }
+      if (index !== last && key.length <= limit) {
+        if (cachedBlockChars + key.length > limit) releaseBlockSources();
         finishedBlockFileLinkSources.set(key, sources);
         cachedBlockChars += key.length;
       }
@@ -678,13 +692,10 @@ function useChatMarkdownState(
   });
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
-  const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { canOperateHost, canUseShellActions, openInEditor, reveal } =
+    useThreadFileActions(environmentId);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
-  const remoteOpen = useRemoteOpenResolution(environmentId);
-  const canUseShellActions =
-    canOperateHost &&
-    canUseMarkdownFileShellActions(environmentId, remoteOpen.state.mode, remoteOpen.isResolved);
   const openMarkdownMedia = (
     source: string,
     resolvedFilePath?: string,
@@ -753,16 +764,9 @@ function useChatMarkdownState(
       },
     );
   };
-  const { pullRequestsEnabled, issuesEnabled, availableEditors, revealInFileManager, isMacOS } =
-    useAtomValue(markdownServerConfigFieldsAtom(environmentId));
-  const revealInFileManagerLabel =
-    revealInFileManager === undefined
-      ? undefined
-      : revealInFileManager === "finder" ||
-          revealInFileManager === "file-explorer" ||
-          revealInFileManager === "files"
-        ? revealInFileExplorerLabelForKind(revealInFileManager, messages)
-        : revealInFileExplorerLabelForOs(revealInFileManager, messages);
+  const { pullRequestsEnabled, issuesEnabled, availableEditors, isMacOS } = useAtomValue(
+    markdownServerConfigFieldsAtom(environmentId),
+  );
   const projects = useProjects();
   const issueProjects = projects.filter((project) => project.environmentId === environmentId);
   // Only text naming a standalone tracker asks for its bindings, whose read probes the tracker.
@@ -775,29 +779,6 @@ function useChatMarkdownState(
   const [preferredEditor] = usePreferredEditor(availableEditors);
   const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
-  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
-    reportFailure: false,
-  });
-  const revealFileInFileManager = (filePath: string) => {
-    if (environmentId === null) {
-      return Promise.resolve(
-        AsyncResult.failure<void, PreferredEditorEnvironmentRequiredError>(
-          Cause.fail(new PreferredEditorEnvironmentRequiredError({ targetPath: filePath })),
-        ),
-      );
-    }
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-      return Promise.resolve(
-        AsyncResult.failure<void, Error>(
-          Cause.fail(new Error(gt("This connection cannot reveal files on this environment."))),
-        ),
-      );
-    }
-    return openInEditor({
-      environmentId,
-      input: { cwd: filePath, editor: "file-manager", reveal: true },
-    });
-  };
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
   const handleCopy = (event: ReactClipboardEvent<HTMLElement>) => {
     const selection = window.getSelection();
@@ -1095,11 +1076,9 @@ function useChatMarkdownState(
         }
         openInEditorMenuLabel={canOpenApp ? gt("Open app") : preferredEditorMenuLabel}
         onReveal={
-          canUseShellActions && revealInFileManagerLabel !== undefined
-            ? async () => revealFileInFileManager((await resolveHostPath()).absolutePath)
-            : undefined
+          reveal ? async () => reveal.run((await resolveHostPath()).absolutePath) : undefined
         }
-        revealLabel={revealInFileManagerLabel}
+        revealLabel={reveal?.label}
         onOpenInBrowser={
           threadRef &&
           canOperatePreview &&
@@ -1337,6 +1316,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const written = hastPlainTextDeep(node).trim();
       return (
         <MarkdownKnightLink
+          environmentId={environmentId}
           link={knightLink}
           label={written && written !== href ? written : gt("Open Knight")}
         />

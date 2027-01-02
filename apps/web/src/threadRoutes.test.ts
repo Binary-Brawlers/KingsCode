@@ -10,6 +10,7 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@kingscode/client-runtime/state/
 import { ThreadId } from "@kingscode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import { canResumeThread, takeDesktopWorkspace, trackDesktopWorkspace } from "./desktopWorkspace";
 import { linkedThreadRouteParams } from "./linkedThreadSurface";
 import { makeThreadProjectionFixture } from "./test-fixtures";
 import { nodeRouterOptions } from "../test/nodeRouterOptions";
@@ -23,6 +24,56 @@ import {
 } from "./threadRoutes";
 
 describe("threadRoutes", () => {
+  it("resumes the last thread only on a bare desktop launch and only once", async () => {
+    const open = (url: string) => {
+      const root = createRootRoute();
+      const thread = createRoute({ getParentRoute: () => root, path: "$environmentId/$threadId" });
+      return createRouter({
+        routeTree: root.addChildren([thread]),
+        history: createMemoryHistory({ initialEntries: [url] }),
+        ...nodeRouterOptions,
+      });
+    };
+    const original = open("/local/mcp%3Aexample#old-citation");
+    const stop = trackDesktopWorkspace(original);
+    await original.load();
+    original.emit({
+      type: "onResolved",
+      toLocation: original.state.location,
+      pathChanged: true,
+      hrefChanged: true,
+      hashChanged: true,
+    });
+    stop();
+
+    const stopLink = trackDesktopWorkspace(open("/local/explicit"));
+    expect(takeDesktopWorkspace()).toBeNull();
+    stopLink();
+
+    const stopHome = trackDesktopWorkspace(open("/"));
+    expect(takeDesktopWorkspace()).toEqual({
+      kind: "server",
+      threadRef: { environmentId: "local", threadId: "mcp:example" },
+    });
+    expect(takeDesktopWorkspace()).toBeNull();
+    stopHome();
+  });
+
+  it("only resumes a visible active desktop thread in its original environment", () => {
+    const ref = scopeThreadRef("local" as never, ThreadId.make("last-thread"));
+    const row = { environmentId: "local", id: "last-thread", archivedAt: null, deletedAt: null };
+    expect(canResumeThread(ref, [])).toBe(false);
+    expect(
+      canResumeThread(ref, [
+        { ...row, environmentId: "other" },
+        { ...row, id: "other" },
+        { ...row, archivedAt: "2026-12-01" },
+        { ...row, deletedAt: "2026-12-02" },
+      ]),
+    ).toBe(false);
+    expect(canResumeThread(ref, [row])).toBe(true);
+  });
+
   it("matches only the thread's own route pathname", () => {
     const ref = scopeThreadRef("env-1" as never, ThreadId.make("thread-1"));
 

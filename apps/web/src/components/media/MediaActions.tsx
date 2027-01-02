@@ -9,7 +9,11 @@ import {
   type MediaReference,
 } from "@kingscode/client-runtime/media-reference";
 import { resolveAssetUrl } from "@kingscode/client-runtime/state/assets";
-import { settlePromise, squashAtomCommandFailure } from "@kingscode/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@kingscode/client-runtime/state/runtime";
 import {
   AuthFilesystemReadScope,
   type AssetResource,
@@ -31,6 +35,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession, readPreparedConnection } from "../../state/session";
 import { m } from "../../i18n/messages";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import { useThreadFileActions } from "../chat/useThreadFileActions";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { downloadMedia, readMediaPng } from "./mediaContent";
@@ -121,7 +126,7 @@ export function useMediaActions(source: MediaActionSource) {
       new ClipboardItem({ "image/png": actionUrl().then(readMediaPng) }),
     ]);
   };
-  return { save, copyImage, actionUrl, canReadMedia, assertCanReadMedia };
+  return { save, copyImage, actionUrl, canReadMedia, assertCanReadMedia, hostEnvironmentId };
 }
 
 export function MediaActions({
@@ -133,11 +138,15 @@ export function MediaActions({
   children: ReactElement;
   showTooltip?: boolean;
 }) {
-  const { save, copyImage, actionUrl, canReadMedia, assertCanReadMedia } = useMediaActions(source);
+  const { save, copyImage, actionUrl, canReadMedia, assertCanReadMedia, hostEnvironmentId } =
+    useMediaActions(source);
   const attachSketch = useContext(SketchAttachContext);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
   const reference = source.reference;
+  const { reveal } = useThreadFileActions(
+    canReadMedia && reference?.kind === "file" ? hostEnvironmentId : null,
+  );
   const tooltip = reference?.kind === "file" ? reference.path : (reference?.url ?? source.name);
 
   const showMenu = async (position: { x: number; y: number }, menuSource: ContextMenuSource) => {
@@ -156,6 +165,7 @@ export function MediaActions({
         typeof ClipboardItem !== "undefined";
       const items: ContextMenuItem<MediaActionId>[] = [];
       if (reference?.kind === "file") {
+        if (reveal) items.push({ id: "reveal", label: reveal.label });
         items.push({ id: "copy-full-path", label: m(msg("Copy full path")) });
         if (reference.relativePath)
           items.push({ id: "copy-relative-path", label: m(msg("Copy relative path")) });
@@ -188,6 +198,14 @@ export function MediaActions({
 
       const action = await api.contextMenu.show(items, position, menuSource);
       if (!action) return;
+      if (action === "reveal" && reveal && reference?.kind === "file") {
+        failureTitle = m(msg("Unable to reveal file"));
+        assertCanReadMedia();
+        const result = await reveal.run(reference.path);
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result))
+          throw squashAtomCommandFailure(result);
+        return;
+      }
       failureTitle =
         action === "copy-full-path"
           ? m(msg("Could not copy full path"))

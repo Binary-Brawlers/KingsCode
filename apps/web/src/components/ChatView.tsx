@@ -61,7 +61,6 @@ import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
-import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@kingscode/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@kingscode/client-runtime/state/thread-repositories";
@@ -146,8 +145,11 @@ import { resolveTerminalSessionLabel } from "@kingscode/shared/terminalLabelsCop
 import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
+  type ComponentProps,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
+  lazy,
+  Suspense,
   use,
   useEffect,
   useLayoutEffect,
@@ -229,6 +231,7 @@ import { useDeviceState } from "~/state/device";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
+import { downloadUrl } from "../lib/downloadUrl";
 import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@kingscode/shared/keybindings";
 import { shortcutLabelForCommand } from "../keybindings";
@@ -432,7 +435,6 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
-import { ChatRightPanel } from "./chat/ChatRightPanel";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow } from "./chat/ThreadNow";
@@ -452,6 +454,23 @@ import {
   makeThreadErrorSetter,
   resolveThreadFallbackOffer,
 } from "./ChatView.logic";
+
+// Both components live in one async module so opening a panel does not
+// create a second network waterfall for its content.
+const LazyChatRightPanel = lazy(() =>
+  import("./chat/ChatRightPanel").then((module) => ({ default: module.ChatRightPanel })),
+);
+const RightPanelSurfaceContent = lazy(() =>
+  import("./chat/ChatRightPanel").then((module) => ({ default: module.RightPanelSurfaceContent })),
+);
+
+function ChatRightPanel(props: ComponentProps<typeof LazyChatRightPanel>) {
+  return (
+    <Suspense fallback={null}>
+      <LazyChatRightPanel {...props} />
+    </Suspense>
+  );
+}
 
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 /** How long a provider may stay silent after a send before the starting label explains why. */
@@ -659,15 +678,18 @@ export default function ChatView(props: ChatViewProps) {
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
-  // Selects primitives: an object here is new on every router store update, which
-  // re-renders ChatView on unrelated navigation state changes.
-  const citationHref = useLocation({ select: (location) => location.href });
-  const citationKey = useLocation({
-    select: (location) => location.state.assistantCitationActivation ?? location.state.__TSR_key,
+  // Ordinary navigation already arrives through the route props. Only subscribe
+  // to location changes independently for a citation, including repeated reveals.
+  const citationHref = useLocation({
+    select: (location) => (location.hash ? location.href : ""),
   });
-  const citationLocation = { href: citationHref, key: citationKey };
-  const locationCitation = assistantCitationFromLocation(citationLocation.href);
-  const citationActivation = citationLocation.key ?? citationLocation.href;
+  const citationActivation = useLocation({
+    select: (location) =>
+      location.hash
+        ? (location.state.assistantCitationActivation ?? location.state.__TSR_key ?? location.href)
+        : "",
+  });
+  const locationCitation = assistantCitationFromLocation(citationHref);
   const citationRequest = (
     locationCitation &&
     locationCitation.environmentId === environmentId &&
@@ -1678,10 +1700,7 @@ export default function ChatView(props: ChatViewProps) {
         httpBaseUrl: connection.httpBaseUrl,
         createAssetUrl: createAttachmentAssetUrl,
       });
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = attachment.name;
-      anchor.click();
+      await downloadUrl(url, attachment.name);
     } catch (error) {
       toastManager.add({
         type: "error",
@@ -4745,7 +4764,9 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      <SketchAttachContext value={handleAttachSketchToComposerStable}>{content}</SketchAttachContext>
+      <SketchAttachContext value={handleAttachSketchToComposerStable}>
+        {content}
+      </SketchAttachContext>
     </FileMetadataThreadProvider>
   );
 }

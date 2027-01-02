@@ -7,7 +7,7 @@ import * as Equal from "effect/Equal";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { subscribeDocumentReturn } from "../lib/documentActivity";
+import { subscribeBackgroundRefresh } from "../lib/backgroundRefresh";
 
 export const vcsEnvironment = createVcsEnvironmentAtoms(connectionAtomRuntime);
 export const vcsActionManager = createVcsActionManager(connectionAtomRuntime);
@@ -23,18 +23,18 @@ export const chatGitStatusAtom = Atom.family((status: ReturnType<typeof vcsEnvir
 );
 export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Atom.make(null);
 
+const subscribeWake = (wake: () => void) => subscribeBackgroundRefresh(wake, null);
+
 /**
  * Refreshes a checkout's status when the user comes back to the window, where
  * edits made in another app or terminal may be waiting.
  */
 export const vcsStatusRevalidation = createVcsStatusRevalidationAtomFamily({
   refreshStatus: vcsEnvironment.refreshStatus,
-  subscribeWake: subscribeDocumentReturn,
-  wakeDebounceMs: 250,
+  subscribeWake,
 });
 
 export const vcsBranchRevalidation = createVcsStatusRevalidationAtomFamily({
   refreshStatus: vcsEnvironment.refreshBranch,
-  subscribeWake: subscribeDocumentReturn,
-  wakeDebounceMs: 250,
+  subscribeWake,
 });

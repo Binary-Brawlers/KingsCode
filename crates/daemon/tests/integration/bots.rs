@@ -3664,6 +3664,10 @@ async fn assignment_retry_restarts_ordered_work_and_synthesizes() {
     )
     .await;
     assert!(result.pointer("/assignment/steps/0/runId").is_some());
+    assert!(
+        result.pointer("/assignment/finalSummary").is_none(),
+        "the old answer does not stand for the retried work"
+    );
     let done = wait_assignment(&mut ws, &a.id, |a| {
         a.pointer("/steps/3/status") == Some(&json!("done")) && a.get("finalSummary").is_some()
     })
@@ -3810,6 +3814,14 @@ async fn assignment_preview_rechecks_workspace_and_cancellation_withdraws_queue(
     let read = json!({"assignmentId":id,"artifactId":file.pointer("/artifact/id")});
     let result = call_ok(&mut ws, "bots.assignments.readArtifact", read.clone()).await;
     assert_eq!(result.get("textPreview"), Some(&json!("verified")));
+    // Only the version that was attached is shown as such.
+    ok_or_panic(std::fs::write(root.join("inside.md"), "redrafted"), "edit");
+    let changed = call(&mut ws, "bots.assignments.readArtifact", read.clone()).await;
+    assert!(
+        changed.is_err_and(|(_, message)| message.contains("changed since")),
+        "a changed file is refused"
+    );
+    ok_or_panic(std::fs::write(root.join("inside.md"), "verified"), "undo");
     ok_or_panic(
         std::fs::rename(root.join("inside.md"), root.join("moved.md")),
         "move",
@@ -3828,6 +3840,12 @@ async fn assignment_preview_rechecks_workspace_and_cancellation_withdraws_queue(
     assert!(rows.iter().any(|r| r.get("botId") == Some(&json!(other))));
     assert!(rows.iter().any(|r| r.get("botId") == Some(&json!(bot))
         && r.pointer("/runs/0/status") == Some(&json!("queued"))));
+    assert!(
+        call(&mut ws, "bots.delete", json!({"id":bot}))
+            .await
+            .is_err(),
+        "a knight with open work stays"
+    );
     let cancelled = call_ok(&mut ws, "bots.assignments.cancel", json!({"id":id})).await;
     assert_eq!(
         cancelled.pointer("/assignment/steps/0/deliveryState"),
@@ -3900,5 +3918,136 @@ async fn assignment_mcp_queues_busy_peer_and_sends_one_parent_review() {
     assert_eq!(
         done.get("steps").and_then(Value::as_array).map(Vec::len),
         Some(2)
+    );
+}
+
+#[tokio::test]
+async fn assignment_work_that_waited_longest_starts_first() {
+    let (_data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let bot = assignment_knight(&mut ws, "Busy").await;
+    let other = assignment_knight(&mut ws, "Other").await;
+    let store = &handle.state().store;
+    let blocker = ok_or_panic(store.begin_bot_run(&bot, None, None).await, "occupy");
+    let work = |brief: &str| json!({"brief":brief,"mode":"parallel","steps":[{"botId":bot}]});
+    let id_of = |created: &Value| {
+        some_or_panic(
+            created.pointer("/assignment/id").and_then(Value::as_str),
+            "assignment id",
+        )
+        .to_string()
+    };
+    let first = id_of(&call_ok(&mut ws, "bots.assignments.create", work("First")).await);
+    // The slot frees up, and new work arrives before the queue is looked at.
+    ok_or_panic(
+        store
+            .finish_bot_run(
+                &blocker.id,
+                kingscode_protocol::BotRunStatus::Done,
+                None,
+                None,
+            )
+            .await,
+        "release",
+    );
+    let second = id_of(&call_ok(&mut ws, "bots.assignments.create", work("Second")).await);
+    let done = |a: &Value| a.get("status") == Some(&json!("done"));
+    let first = wait_assignment(&mut ws, &first, done).await;
+    let second = wait_assignment(&mut ws, &second, done).await;
+    let time = |a: &Value, field: &str| {
+        let at = some_or_panic(a.pointer(field).and_then(Value::as_str), field);
+        ok_or_panic(at.parse::<jiff::Timestamp>(), field)
+    };
+    assert!(
+        time(&first, "/steps/0/finishedAt") <= time(&second, "/steps/0/startedAt"),
+        "{first} {second}"
+    );
+
+    // In lead mode the lead hands out the work, so nothing would start another Knight's step.
+    let lead = |steps: Value| json!({"brief":"Plan","mode":"lead","leadBotId":bot,"steps":steps});
+    for steps in [
+        json!([{"botId":bot},{"botId":other}]),
+        json!([{"botId":other}]),
+    ] {
+        assert!(
+            call(&mut ws, "bots.assignments.create", lead(steps))
+                .await
+                .is_err(),
+            "only the lead starts"
+        );
+    }
+}
+
+#[tokio::test]
+async fn steering_a_knight_whose_agent_must_be_interrupted_keeps_its_step() {
+    let (_data, handle) = start_daemon().await;
+    let fake = ok_or_panic(
+        kingscode_test_fixtures::fake_acp_agent_bin_path(),
+        "fixture",
+    );
+    handle.state().agent_manager.set_agent_override(
+        "opencode",
+        fake.to_string_lossy().into_owned(),
+        vec![],
+    );
+    let mut ws = connect(&handle).await;
+    let created = call_ok(
+        &mut ws,
+        "bots.create",
+        json!({"name":"Writer","modelSelection":{"agentId":"opencode"}}),
+    )
+    .await;
+    let bot = some_or_panic(created.pointer("/bot/id").and_then(Value::as_str), "Knight");
+    let created = call_ok(
+        &mut ws,
+        "bots.assignments.create",
+        json!({"brief":"trigger_slow","mode":"parallel","steps":[{"botId":bot}]}),
+    )
+    .await;
+    let id = some_or_panic(
+        created.pointer("/assignment/id").and_then(Value::as_str),
+        "assignment id",
+    );
+    let started = wait_assignment(&mut ws, id, |a| {
+        a.pointer("/steps/0/status") == Some(&json!("running"))
+            && a.pointer("/steps/0/threadId").is_some()
+    })
+    .await;
+    let thread = str_field(
+        some_or_panic(started.pointer("/steps/0"), "step"),
+        "threadId",
+        "step",
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while thread_by_id(&handle, thread).await.status != kingscode_protocol::ThreadStatus::Running {
+        assert!(tokio::time::Instant::now() < deadline, "the turn starts");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    call_ok(
+        &mut ws,
+        "bots.assignments.steer",
+        json!({"id":id,"message":"Use the short form"}),
+    )
+    .await;
+    let done = wait_assignment(&mut ws, id, |a| {
+        !matches!(
+            a.get("status").and_then(Value::as_str),
+            Some("running" | "queued")
+        )
+    })
+    .await;
+    assert_eq!(
+        done.pointer("/steps/0/status"),
+        Some(&json!("done")),
+        "{done}"
+    );
+    let report = str_field(
+        some_or_panic(done.pointer("/steps/0"), "step"),
+        "reportSummary",
+        "step",
+    );
+    assert!(
+        !report.contains("chunk-"),
+        "the steered turn reports: {report}"
     );
 }

@@ -208,6 +208,9 @@ struct PreviewTabRecord {
     bounds: PreviewBounds,
     favicon_data_url: Option<String>,
     favicon_page_url: Option<String>,
+    /// Sticky even after going back to about:blank. History can hold unsaved page state.
+    has_content: bool,
+    mounted: bool,
     /// The tab has a child webview. False once an idle hidden tab's webview was destroyed to
     /// save memory; it is rebuilt from this record when the tab is shown or used again.
     live: bool,
@@ -278,6 +281,7 @@ pub struct PreviewManager {
     #[cfg(not(target_os = "macos"))]
     clear_lock: tokio::sync::Mutex<()>,
     tabs: Mutex<HashMap<String, PreviewTabRecord>>,
+    idle_limits: Mutex<Option<(Duration, usize)>>,
     /// The idle sweep thread was started (on the first tab).
     sweeper_started: AtomicBool,
     sweeper_wake: std::sync::Arc<(std::sync::Mutex<SweeperWakeState>, std::sync::Condvar)>,
@@ -367,7 +371,24 @@ struct PreviewLiveness<'a> {
     tab_id: &'a str,
     live: bool,
     visible: bool,
+    expendable: bool,
     hidden_since: Instant,
+}
+
+impl PreviewLiveness<'_> {
+    /// The idle time and live count that apply to this tab. The host cannot see unsaved edits
+    /// or background work in a loaded page, so tighter limits only ever reach pristine blank
+    /// tabs. Loaded pages keep at least the default allowance.
+    fn limits(&self, idle_ttl: Duration, max_live: usize) -> (Duration, usize) {
+        if self.expendable {
+            (idle_ttl, max_live)
+        } else {
+            (
+                idle_ttl.max(PREVIEW_IDLE_TTL),
+                max_live.max(MAX_LIVE_PREVIEW_WEBVIEWS),
+            )
+        }
+    }
 }
 
 /// The hidden tabs whose webviews to destroy at `now`: every live one hidden for `idle_ttl`,
@@ -385,7 +406,9 @@ fn select_preview_evictions(
     for tab in tabs.iter().filter(|tab| tab.live) {
         if tab.visible {
             live_count += 1;
-        } else if now.saturating_duration_since(tab.hidden_since) >= idle_ttl {
+        } else if now.saturating_duration_since(tab.hidden_since)
+            >= tab.limits(idle_ttl, max_live).0
+        {
             evicted.push(tab.tab_id.to_string());
         } else {
             live_count += 1;
@@ -394,8 +417,8 @@ fn select_preview_evictions(
     }
     kept_hidden.sort_by_key(|tab| tab.hidden_since);
     for tab in kept_hidden {
-        if live_count <= max_live {
-            break;
+        if live_count <= tab.limits(idle_ttl, max_live).1 {
+            continue;
         }
         evicted.push(tab.tab_id.to_string());
         live_count -= 1;
@@ -412,7 +435,11 @@ fn next_preview_eviction_delay(
 ) -> Option<Duration> {
     tabs.iter()
         .filter(|tab| tab.live && !tab.visible)
-        .map(|tab| idle_ttl.saturating_sub(now.saturating_duration_since(tab.hidden_since)))
+        .map(|tab| {
+            tab.limits(idle_ttl, 0)
+                .0
+                .saturating_sub(now.saturating_duration_since(tab.hidden_since))
+        })
         .min()
 }
 
@@ -613,6 +640,12 @@ fn lookup_webview(
     let label = spec.label.clone();
     match spawn_child_webview(app, tab_id, spec) {
         Ok(webview) => {
+            if let Some(record) = manager.tabs.lock().get_mut(tab_id)
+                && record.label == label
+            {
+                record.mounted = true;
+            }
+            notify_sweeper(manager);
             debug!(tab_id, label = %label, "rebuilt evicted preview webview");
             emit_tab_state(app, tab_id, payload);
             Ok((label, webview))
@@ -649,6 +682,7 @@ fn prepare_rebuild(
     record.generation = record.generation.wrapping_add(1);
     record.label = format!("{}-r{}", webview_label_for_tab(tab_id), record.generation);
     record.live = true;
+    record.mounted = false;
     // Being used again counts as being shown, so the sweep does not evict it right away.
     record.hidden_since = Instant::now();
     record.committed_current_load = false;
@@ -920,6 +954,7 @@ fn spawn_child_webview(
                     Some(record)
                         if should_apply_tab_update(record.live, &record.label, webview.label()) =>
                     {
+                        record.has_content |= loaded_url != "about:blank";
                         match event_kind {
                             PageLoadEvent::Started => {
                                 cancel_pending_pick(record);
@@ -1178,6 +1213,8 @@ pub fn preview_create_tab(
         bounds,
         favicon_data_url: None,
         favicon_page_url: None,
+        has_content: is_loading_initial,
+        mounted: false,
         live: true,
         hidden_since: Instant::now(),
         devtools: false,
@@ -1203,6 +1240,9 @@ pub fn preview_create_tab(
     if let Err(err) = spawn_child_webview(&app, &tab_id, spec) {
         manager.tabs.lock().remove(&tab_id);
         return Err(err);
+    }
+    if let Some(record) = manager.tabs.lock().get_mut(&tab_id) {
+        record.mounted = true;
     }
     start_idle_sweeper(&app, &manager);
     let _ = enforce_preview_limits(&app, &manager);
@@ -1244,7 +1284,7 @@ struct DetachedWebview {
 
 impl DetachedWebview {
     /// Detaches the native observers and closes the webview, if it still exists.
-    fn close(self, app: &tauri::AppHandle) {
+    fn close(self, app: &tauri::AppHandle) -> bool {
         #[cfg(target_os = "macos")]
         {
             if let Some(observer) = self.observer {
@@ -1253,10 +1293,15 @@ impl DetachedWebview {
                 });
             }
         }
-        if let Some(webview) = app.get_webview(&self.label)
-            && let Err(err) = webview.close()
-        {
-            warn!(label = %self.label, error = %err, "failed to close preview webview");
+        let Some(webview) = app.get_webview(&self.label) else {
+            return false;
+        };
+        match webview.close() {
+            Ok(()) => true,
+            Err(err) => {
+                warn!(label = %self.label, error = %err, "failed to close preview webview");
+                false
+            }
         }
     }
 }
@@ -1272,54 +1317,79 @@ fn detach_webview(record: &mut PreviewTabRecord) -> DetachedWebview {
     }
 }
 
-/// Destroys the webviews of hidden tabs idle past [`PREVIEW_IDLE_TTL`] and of the least
-/// recently shown hidden tabs beyond [`MAX_LIVE_PREVIEW_WEBVIEWS`]. Their records stay, so
-/// the next show (or any command on the tab) rebuilds the webview at the same page.
-///
-/// Returns the shortest remaining TTL across any remaining live hidden tabs, or `None` if
-/// none are hidden and live.
+pub(super) fn set_idle_limits(manager: &PreviewManager, max_live: usize, ttl: Duration) {
+    *manager.idle_limits.lock() = Some((ttl, max_live));
+    notify_sweeper(manager);
+}
+
+/// Closes pristine blank tabs now. Loaded pages only go once they exceed the default limits.
+pub(super) fn release_idle_resources(app: &tauri::AppHandle, manager: &PreviewManager) -> usize {
+    sweep_previews(app, manager, Duration::ZERO, 0).1
+}
+
 fn enforce_preview_limits(app: &tauri::AppHandle, manager: &PreviewManager) -> Option<Duration> {
+    let (ttl, max_live) = match *manager.idle_limits.lock() {
+        Some(limits) => limits,
+        None => (PREVIEW_IDLE_TTL, MAX_LIVE_PREVIEW_WEBVIEWS),
+    };
+    sweep_previews(app, manager, ttl, max_live).0
+}
+
+/// Destroys the webviews of hidden tabs idle past `ttl` and of the least recently shown hidden
+/// tabs beyond `max_live`. Their records stay, so the next show (or any command on the tab)
+/// rebuilds the webview at the same page.
+///
+/// Returns the shortest remaining TTL across the live hidden tabs, or `None` without any, and
+/// how many webviews closed.
+fn sweep_previews(
+    app: &tauri::AppHandle,
+    manager: &PreviewManager,
+    ttl: Duration,
+    max_live: usize,
+) -> (Option<Duration>, usize) {
     let now = Instant::now();
     let mut released = Vec::new();
     let next_delay = {
         let mut guard = manager.tabs.lock();
-        let selected = {
-            let tabs: Vec<PreviewLiveness<'_>> = guard
-                .iter()
-                .map(|(tab_id, record)| PreviewLiveness {
-                    tab_id: tab_id.as_str(),
-                    live: record.live,
-                    visible: record.visible,
-                    hidden_since: record.hidden_since,
-                })
-                .collect();
-            select_preview_evictions(&tabs, now, PREVIEW_IDLE_TTL, MAX_LIVE_PREVIEW_WEBVIEWS)
-        };
+        let mut tabs: Vec<_> = guard
+            .iter()
+            .map(|(id, record)| PreviewLiveness {
+                tab_id: id,
+                live: record.live,
+                visible: record.visible,
+                expendable: record.mounted
+                    && !record.has_content
+                    && !record.loading
+                    && record.pending_url.is_none()
+                    && record.pending_pick.is_none()
+                    && !record.devtools
+                    && !record.can_go_back
+                    && !record.can_go_forward
+                    && (record.url.is_empty() || record.url == "about:blank"),
+                hidden_since: record.hidden_since,
+            })
+            .collect();
+        let selected = select_preview_evictions(&tabs, now, ttl, max_live);
+        tabs.retain(|tab| !selected.iter().any(|id| id == tab.tab_id));
+        let delay = next_preview_eviction_delay(&tabs, now, ttl);
         for tab_id in selected {
             if let Some(record) = guard.get_mut(&tab_id) {
                 debug!(tab_id = %tab_id, label = %record.label, "evicting idle hidden preview webview");
                 released.push(detach_webview(record));
             }
         }
-        let remaining_tabs: Vec<PreviewLiveness<'_>> = guard
-            .iter()
-            .map(|(tab_id, record)| PreviewLiveness {
-                tab_id: tab_id.as_str(),
-                live: record.live,
-                visible: record.visible,
-                hidden_since: record.hidden_since,
-            })
-            .collect();
-        next_preview_eviction_delay(&remaining_tabs, now, PREVIEW_IDLE_TTL)
+        delay
     };
-    let evicted_any = !released.is_empty();
+    let mut count = 0;
     for webview in released {
-        webview.close(app);
+        if webview.close(app) {
+            count += 1;
+        }
     }
-    if evicted_any {
+    if count > 0 {
         notify_sweeper(manager);
     }
-    next_delay
+    (next_delay, count)
 }
 
 /// Starts the thread that applies [`enforce_preview_limits`] when hidden live tabs approach
@@ -1524,6 +1594,11 @@ pub fn preview_navigate(
         Ok(valid) => valid,
         Err(err) => return Err(err),
     };
+    if parsed.as_str() != "about:blank"
+        && let Some(record) = manager.tabs.lock().get_mut(&tab_id)
+    {
+        record.has_content = true;
+    }
     let (_, webview) = match lookup_webview(&app, &manager, &tab_id) {
         Ok(found) => found,
         Err(err) => return Err(err),
@@ -3472,6 +3547,7 @@ mod tests {
             tab_id,
             live,
             visible,
+            expendable: true,
             hidden_since,
         }
     }
@@ -3516,6 +3592,44 @@ mod tests {
             let _ = sender.send(());
         }));
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn tighter_limits_only_reach_blank_previews_and_loaded_pages_keep_the_defaults() {
+        let now = Instant::now() + Duration::from_secs(3600);
+        let loaded = |tab_id, hidden_for_secs| PreviewLiveness {
+            expendable: false,
+            ..tab(tab_id, true, false, hidden_for_secs, now)
+        };
+        let blank = tab("blank", true, false, 1, now);
+        let visible = tab("visible", true, true, 0, now);
+
+        // A manual release closes the blank tab and leaves recent pages alone.
+        assert_eq!(
+            select_preview_evictions(&[loaded("a", 200), visible, blank], now, Duration::ZERO, 0),
+            ["blank"]
+        );
+        // The sweeper sleeps until the page reaches the default limit instead of spinning.
+        assert_eq!(
+            next_preview_eviction_delay(&[loaded("a", 200), visible], now, Duration::ZERO),
+            Some(TTL - Duration::from_secs(200))
+        );
+        // Loaded pages still go at the default idle time and default count.
+        assert_eq!(
+            select_preview_evictions(
+                &[
+                    loaded("expired", 301),
+                    loaded("a", 40),
+                    loaded("b", 30),
+                    loaded("c", 20),
+                    loaded("d", 10),
+                ],
+                now,
+                Duration::from_secs(60),
+                1
+            ),
+            ["expired", "a"]
+        );
     }
 
     #[test]

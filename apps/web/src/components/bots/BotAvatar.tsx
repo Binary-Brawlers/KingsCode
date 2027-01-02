@@ -3,7 +3,7 @@ import type { BotAvatar as BotAvatarValue } from "@kingscode/protocol";
 import type { CSSProperties } from "react";
 
 import type { KingsBotEvent } from "./kingsBotEvents";
-import { useKingsBotMotion } from "./kingsBotSettings";
+import { useEffectiveBotMotion } from "./kingsBotSettings";
 import { desktopDrawsInSoftware } from "./softwareGraphics";
 import { KingsBotAvatar, type KingsBotPreview } from "./KingsBotAvatar";
 import type { KingsBotActivity } from "./kingsBot.logic";
@@ -70,7 +70,7 @@ export function BotAvatar({
 }) {
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const resolved = resolveBotAvatar(avatar, avatarKey ?? "bot");
-  const [motion] = useKingsBotMotion();
+  const motion = useEffectiveBotMotion();
   const reduce = motion !== "system" ? motion === "reduced" : reducedMotion;
   const animate = !still && !reduce && !desktopDrawsInSoftware();
   const phase = ambientPhaseOffsetSeconds(resolved.seed);

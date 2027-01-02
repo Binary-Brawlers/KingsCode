@@ -154,11 +154,16 @@ export async function downloadLocalUpdate(
   {
     notifyDownloaded,
     reportError = toastUpdateError,
-  }: { readonly notifyDownloaded: boolean; readonly reportError?: ReportLocalUpdateError },
+  }: {
+    readonly notifyDownloaded: boolean | (() => boolean);
+    readonly reportError?: ReportLocalUpdateError;
+  },
 ): Promise<boolean> {
   try {
     const result = await bridge.downloadUpdate();
-    if (result.completed && notifyDownloaded) {
+    const shouldNotify =
+      typeof notifyDownloaded === "function" ? notifyDownloaded() : notifyDownloaded;
+    if (result.completed && shouldNotify) {
       showDesktopUpdateDownloadedToast(bridge, result.state);
     }
     const actionError = shouldToastDesktopUpdateActionResult(result)

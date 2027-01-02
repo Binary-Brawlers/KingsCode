@@ -24,6 +24,18 @@ const SAFE_WORDS_OPTIONS: WordsHastOptions = {
 };
 
 describe("Markdown security hardening", () => {
+  it("keeps only well-formed Knight links", () => {
+    const hrefs = (markdown: string) =>
+      collectElements(renderSafeMarkdownHast(markdown) as Root)
+        .filter((el) => el.tagName === "a")
+        .map((el) => el.properties?.href);
+    expect(hrefs("[Iris](kingscode-knight://iris-1?tab=setup&section=profile)")).toEqual([
+      "kingscode-knight://iris-1?tab=setup&section=profile",
+    ]);
+    expect(hrefs("[Iris](kingscode-knight://iris-1/../other)")).toEqual([undefined]);
+    expect(hrefs("[Iris](kingscode-knight://iris-1?next=evil)")).toEqual([undefined]);
+  });
+
   it("neutralizes raw HTML and disallowed URI schemes in shared pipeline", () => {
     const markdown = [
       "Hello <script>alert(1)</script> world",

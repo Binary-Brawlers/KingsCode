@@ -16,6 +16,7 @@ const Summaries = createContext<ReadonlyMap<string, BotSummary>>(new Map());
 vi.mock("./useBots", () => ({
   useBots: () => ({ bots: [], loaded: true, offline: false, error: null }),
   useBotMessages: () => [],
+  useBotAssignments: () => [],
 }));
 vi.mock("./useBotSummary", () => ({ useBotSummaries: () => use(Summaries) }));
 vi.mock("./botVoice", () => ({ useBotVoice: () => ({ settings: new Map() }) }));

@@ -3498,6 +3498,22 @@ async fn agent_handoff_and_session_eviction_settle_open_background_tool_calls() 
     manager.shutdown_all().await;
 }
 
+/// The pid of the one agent process running, once there is one.
+async fn only_agent_pid(store: &CoreStore) -> i64 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let processes = ok_or_panic(store.list_processes().await, "processes");
+        if let [only] = processes.as_slice() {
+            return only.leader_pid;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "expected one agent process: {processes:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 #[tokio::test]
 async fn acp_warm_agent_and_warm_thread_complete_without_spurious_exits() {
     let (_data_dir, proj_dir, store, manager) = setup_manager().await;
@@ -3541,7 +3557,7 @@ async fn acp_warm_agent_and_warm_thread_complete_without_spurious_exits() {
     let mut sub = ok_or_panic(store.subscribe_thread(&thread.id, 0).await, "subscribe");
 
     manager.warm_agent("opencode", Some(&project.id)).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let standby = only_agent_pid(&store).await;
     manager.warm_thread(&thread.id, None, None).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
 
@@ -3574,7 +3590,10 @@ async fn acp_warm_agent_and_warm_thread_complete_without_spurious_exits() {
         )
     })
     .await;
-    assert!(matches!(completed, DurableEvent::TurnCompleted { .. }), "{completed:?}");
+    assert!(
+        matches!(completed, DurableEvent::TurnCompleted { .. }),
+        "{completed:?}"
+    );
     let after = ok_or_panic(store.subscribe_thread(&thread.id, 0).await, "after");
     assert!(
         !after
@@ -3584,6 +3603,11 @@ async fn acp_warm_agent_and_warm_thread_complete_without_spurious_exits() {
             .any(|rec| matches!(rec.event, DurableEvent::SessionExited { .. })),
         "unexpected SessionExited during warmed ACP turn: {:?}",
         after.initial.events
+    );
+    assert_eq!(
+        only_agent_pid(&store).await,
+        standby,
+        "the thread takes the standby"
     );
 
     manager.shutdown_all().await;

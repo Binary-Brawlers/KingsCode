@@ -13,9 +13,9 @@ use kingscode_core::CoreStore;
 use kingscode_core::rules::{RuleVerdict, permission_subject, rule_candidate};
 use kingscode_env::shell::resolved_tokio_command;
 use kingscode_protocol::{
-    AgentConfigOption, AgentConfigValue, ApprovalDecision, ApprovalStatus, AttachmentRef,
-    DurableEvent, EphemeralDelta, InteractionMode, PlanEntry, ProviderRetryStatus, ThreadStatus,
-    TurnFailureClass, TurnStatus, UserInputAction, UserInputStatus,
+    AgentConfigOption, AgentConfigValue, AgentSlashCommand, ApprovalDecision, ApprovalStatus,
+    AttachmentRef, DurableEvent, EphemeralDelta, InteractionMode, PlanEntry, ProviderRetryStatus,
+    ThreadStatus, TurnFailureClass, TurnStatus, UserInputAction, UserInputStatus,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -681,14 +681,7 @@ impl RunningProcess {
     pub(crate) async fn force_kill(&mut self, store: &CoreStore) -> Option<i32> {
         self.stdin_tx = None;
         let row_id = self.resolve_process_row_id().await;
-        escalate_and_reap(
-            &mut self.child,
-            self.pgid,
-            self.leader_pid,
-            store,
-            &row_id,
-        )
-        .await
+        escalate_and_reap(&mut self.child, self.pgid, self.leader_pid, store, &row_id).await
     }
 }
 
@@ -1096,6 +1089,8 @@ pub(crate) fn spawn_acp_session_actor(
             warm_pool,
             process: None,
             warming: false,
+            warm_commands: None,
+            model_unsent: false,
             acp_session_id: None,
             supports_load: false,
             supports_resume: false,
@@ -1153,6 +1148,12 @@ struct AcpActor {
     process: Option<RunningProcess>,
     /// True while a speculative `SessionCommand::Warm` spawn is active with no turn yet.
     warming: bool,
+    /// Commands the agent listed while warming. They are logged with the first turn, so a
+    /// warm-up alone leaves no trace in the thread.
+    warm_commands: Option<Vec<AgentSlashCommand>>,
+    /// A warmed session opens on the agent's own default model, so its first prompt has to
+    /// choose `desired_model`.
+    model_unsent: bool,
     acp_session_id: Option<String>,
     supports_load: bool,
     supports_resume: bool,
@@ -1602,7 +1603,7 @@ impl AcpActor {
                 error = %message,
                 "ACP warm-up failed"
             );
-            self.warming = false;
+            // `shutdown_process` clears `warming`, once it has used it to keep the exit quiet.
             return;
         }
         if let Some(mut turn) = self.active_turn.take() {
@@ -1752,13 +1753,11 @@ impl AcpActor {
         let spawn_env =
             env_with_codex_acp_model(&self.config.command, &self.config.env, launch_model);
         if let Some(pool) = self.warm_pool.clone() {
-            let key = crate::warm_pool::WarmKey::acp(
-                &self.config.command,
-                &self.config.args,
-                &spawn_env,
-            );
+            let key =
+                crate::warm_pool::WarmKey::acp(&self.config.command, &self.config.args, &spawn_env);
             if let Some(mut warm) = pool.take_acp(&key).await {
-                warm.process.bind_thread(&self.store, &self.config.thread_id);
+                warm.process
+                    .bind_thread(&self.store, &self.config.thread_id);
                 self.process = Some(warm.process);
                 self.supports_load = warm.supports_load;
                 self.supports_resume = warm.supports_resume;
@@ -1804,7 +1803,18 @@ impl AcpActor {
             prompt.requested_config_values.clone(),
             prompt.interaction_mode,
         ));
+        let turn_id = prompt.turn_id.clone();
         self.queued_prompt = Some(prompt);
+        if let Some(commands) = self.warm_commands.take() {
+            self.append_event(
+                Some(&turn_id),
+                DurableEvent::AvailableCommandsUpdated {
+                    thread_id: self.config.thread_id.clone(),
+                    commands,
+                },
+            )
+            .await;
+        }
 
         if self.process.is_some() {
             self.send_queued_prompt().await;
@@ -2075,6 +2085,9 @@ impl AcpActor {
             self.queued_prompt = Some(prompt);
             return;
         }
+
+        // Every setting this prompt needed has been applied.
+        self.model_unsent = false;
 
         let mut path_only_attachments = Vec::with_capacity(prompt.attachments.len());
         let mut image_blocks = Vec::new();
@@ -2593,6 +2606,10 @@ impl AcpActor {
 
         if kind == "available_commands_update" {
             let commands = parse_available_commands(update);
+            if self.warming && self.active_turn.is_none() {
+                self.warm_commands = Some(commands);
+                return;
+            }
             let turn_id = self.active_turn.as_ref().map(|t| t.turn_id.as_str());
             self.append_event(
                 turn_id,
@@ -2927,12 +2944,7 @@ impl AcpActor {
             let call_meta = turn.tool_meta.get(&call_id);
             let already_has_images = turn.calls_with_images.contains(&call_id);
             let (event, stored_any) = self
-                .tool_update_event(
-                    &turn.turn_id,
-                    pending,
-                    call_meta,
-                    already_has_images,
-                )
+                .tool_update_event(&turn.turn_id, pending, call_meta, already_has_images)
                 .await;
             if stored_any {
                 turn.calls_with_images.insert(call_id);
@@ -2976,13 +2988,9 @@ impl AcpActor {
             && !matches!(status.as_str(), "failed" | "cancelled" | "error")
             && !already_has_images
             && let Some(path) = read_path
-            && let Some(img_ref) = store_tool_image_file(
-                &self.store,
-                &self.config.thread_id,
-                &path,
-                &self.config.cwd,
-            )
-            .await
+            && let Some(img_ref) =
+                store_tool_image_file(&self.store, &self.config.thread_id, &path, &self.config.cwd)
+                    .await
         {
             stored.refs.push(img_ref);
         }
@@ -3542,7 +3550,9 @@ impl AcpActor {
                 }
                 let model = match model {
                     Some(requested) => Some(requested),
-                    None if self.process.is_none() => self.desired_model.clone(),
+                    None if self.process.is_none() || self.model_unsent => {
+                        self.desired_model.clone()
+                    }
                     None => None,
                 };
                 let pending_settings = model
@@ -3728,6 +3738,7 @@ impl AcpActor {
             SessionCommand::Warm => {
                 if self.process.is_none() && self.active_turn.is_none() {
                     self.warming = true;
+                    self.model_unsent = true;
                     let launch_model = self.desired_model.clone();
                     if let Err(err) = self.launch_or_claim_process(launch_model.as_deref()).await {
                         debug!(
@@ -3735,7 +3746,6 @@ impl AcpActor {
                             error = %err,
                             "ACP warm-up failed"
                         );
-                        self.warming = false;
                         self.shutdown_process(false).await;
                     }
                 }
@@ -3793,6 +3803,8 @@ impl AcpActor {
             if cancel_running && self.active_turn.is_some() {
                 self.interrupt_active_turn("shutdown").await;
             }
+            self.warming = false;
+            self.warm_commands = None;
             self.close_open_tool_calls().await;
             return;
         };
@@ -3800,6 +3812,7 @@ impl AcpActor {
         let exit_code = proc_state.terminate(&self.store).await;
         let emit_exit = !(self.warming && self.active_turn.is_none());
         self.warming = false;
+        self.warm_commands = None;
 
         self.acp_session_id = None;
         self.outgoing_requests.clear();

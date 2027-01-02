@@ -20,6 +20,7 @@ mod bot_runner;
 mod bot_templates;
 pub mod cloud;
 pub mod computer_use;
+mod confined_file;
 pub mod connect;
 pub mod database_space;
 pub mod diagnostics;
@@ -188,6 +189,8 @@ impl DaemonConfig {
     }
 }
 
+type SteeredMessage = tokio::sync::oneshot::Receiver<kingscode_protocol::TurnFollowUpResult>;
+
 /// Shared runtime state held by the daemon and Tauri IPC handlers.
 pub struct DaemonState {
     pub port: u16,
@@ -257,6 +260,11 @@ pub struct DaemonState {
     /// The turn each summoned bot chat is working on and how many hops deep it is, by thread id.
     /// A run that times out ends while its turn carries on, and that turn must keep its depth.
     pub(crate) bot_turn_depths: Mutex<HashMap<String, (String, i64)>>,
+    /// Bot runs a task is working on, so restart recovery never starts a second one.
+    pub(crate) driven_bot_runs: Mutex<HashSet<String>>,
+    /// Messages steered into a bot run's chat, by thread id. Each receives what became of its
+    /// message, or closes when steering failed.
+    pub(crate) steered_bot_turns: Mutex<HashMap<String, Vec<SteeredMessage>>>,
     /// Delegated subagent child thread IDs whose parent is currently blocked inside
     /// `delegate_task(mode = "wait")`. While present, `subagent_completion` defers automatic wake
     /// delivery because the blocking tool call returns the child's result directly.
@@ -834,6 +842,8 @@ impl DaemonHandle {
             board_events,
             bot_agent_limits: Mutex::new(HashMap::new()),
             bot_turn_depths: Mutex::new(HashMap::new()),
+            driven_bot_runs: Mutex::new(HashSet::new()),
+            steered_bot_turns: Mutex::new(HashMap::new()),
             waited_subagents: Mutex::new(HashSet::new()),
             spawn_groups: spawn_group::SpawnGroupRegistry::new(),
             services: ServiceHooks::default(),

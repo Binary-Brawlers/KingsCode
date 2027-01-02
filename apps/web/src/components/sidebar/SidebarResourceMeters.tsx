@@ -24,7 +24,8 @@ import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextM
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
-import { getDocumentActivity, subscribeDocumentReturn } from "../../lib/documentActivity";
+import { subscribeBackgroundRefresh } from "../../lib/backgroundRefresh";
+import { getDocumentActivity } from "../../lib/documentActivity";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import {
@@ -196,12 +197,7 @@ function useHostResources(environmentId: EnvironmentId | null, poll: boolean) {
       wasCollapsed.current = false;
       refreshIfVisible();
     }
-    const timer = window.setInterval(refreshIfVisible, RESOURCE_METER_POLL_MS);
-    const stopWatchingReturn = subscribeDocumentReturn(refreshIfVisible);
-    return () => {
-      window.clearInterval(timer);
-      stopWatchingReturn();
-    };
+    return subscribeBackgroundRefresh(refreshIfVisible, RESOURCE_METER_POLL_MS);
   }, [isSidebarVisible, poll]);
   return query;
 }
@@ -567,10 +563,9 @@ function DetailedMeterRow({
         className="h-1 overflow-hidden rounded-full bg-muted-foreground/15"
       >
         <div
-          className={cn(
-            "h-full rounded-full transition-[width,background-color] duration-500 ease-out motion-reduce:transition-none",
-            BAR_CLASS[meter.level],
-          )}
+          // No transition: a reading arrives every few seconds, and animating the width
+          // would keep the whole window redrawing for as long as the sidebar is open.
+          className={cn("h-full rounded-full", BAR_CLASS[meter.level])}
           style={{ width: `${meter.fraction === null ? 0 : meter.fraction * 100}%` }}
         />
       </div>

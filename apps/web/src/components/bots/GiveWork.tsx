@@ -325,7 +325,8 @@ export function GiveWork({
             />
           </label>
           {gt("Model for this task")}
-          {team.map((bot) => (
+          {/* In lead mode only the lead's run starts here. The lead picks the others' models. */}
+          {(effectiveMode === "lead" && lead ? [lead] : team).map((bot) => (
             <span key={bot.id} className="flex items-center gap-1.5">
               {team.length > 1 ? bot.name : null}
               <BotQuickModelButton

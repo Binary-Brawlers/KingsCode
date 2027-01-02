@@ -360,6 +360,18 @@ describe("inferOrderedSummon", () => {
     ).toBe(false);
   });
 
+  it("rules out long runs of spaces quickly", () => {
+    const gap = "\n ".repeat(20_000);
+    const started = performance.now();
+    expect(
+      inferOrderedSummon(`@ui-designer then${gap}x${gap}@senior-product-designer build it`, [
+        designer,
+        lead,
+      ]),
+    ).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it("keeps neutral parallel prompts, traps, and backwards mentions unordered", () => {
     expect(
       inferOrderedSummon("@ui-designer fix login and @senior-product-designer fix signup", [
@@ -629,6 +641,8 @@ describe("summon mode precedence", () => {
     ["@ui-designer leads. Please recruit @senior-product-designer", "lead", "prompt"],
     ["@ui-designer leads, @senior-product-designer coordinates the team", "parallel", "default"],
     ["@ui-designer leads, run together", "parallel", "prompt"],
+    ["@ui-designer and @senior-product-designer, do not work in parallel", "ordered", "prompt"],
+    ["Don't wait, work in parallel", "parallel", "prompt"],
     ["@ui-designer leads, do not delegate", "parallel", "default"],
     ["report back to @senior-product-designer", "parallel", "default"],
     ["review this", "parallel", "default"],

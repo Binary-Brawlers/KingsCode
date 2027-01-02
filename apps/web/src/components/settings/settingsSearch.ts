@@ -948,6 +948,25 @@ export const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "workspace-profile",
+    title: msg("Performance profile"),
+    to: "/settings/general",
+    searchTerms: [msg("lightweight battery saver custom memory limits idle agents animations")],
+  },
+  {
+    id: "workspace-battery",
+    title: msg("Save power on battery"),
+    to: "/settings/general",
+    searchTerms: [msg("laptop unplugged charger power saver energy")],
+    desktopOnly: true,
+  },
+  {
+    id: "workspace-task-manager",
+    title: msg("Task manager"),
+    to: "/settings/general",
+    searchTerms: [msg("CPU RAM processes memory slow requests startup FPS recording diagnostics")],
+  },
+  {
     id: "language",
     title: msg("Language"),
     to: "/settings/general",

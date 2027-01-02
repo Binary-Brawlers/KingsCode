@@ -262,6 +262,18 @@ pub async fn read_power_state() -> PowerState {
     .await
 }
 
+/// Whether the host runs on battery, without probing the other power signals.
+pub async fn read_on_battery() -> bool {
+    read_power_state_for_policy(&BackgroundPolicy {
+        pause_when_host_locked: false,
+        pause_when_host_low_power: false,
+        pause_when_on_battery: true,
+        ..BackgroundPolicy::preset("balanced")
+    })
+    .await
+    .on_battery
+}
+
 /// Polls only the host power signals enabled in `policy`, avoiding unnecessary `pmset` / `ioreg`
 /// subprocesses when the corresponding pause flags are off.
 pub async fn read_power_state_for_policy(policy: &BackgroundPolicy) -> PowerState {

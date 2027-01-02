@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
+import { subscribeBackgroundRefresh } from "../lib/backgroundRefresh";
 import { isGuestPage } from "../guestPage";
 import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -144,6 +145,32 @@ const PENDING_RETRY_MS = 3_500;
 let pendingRetryTimer: number | null = null;
 let pendingRetryAttempts = 0;
 
+let polling: "off" | "recovery" | "background" = "off";
+let stopPolling: (() => void) | undefined;
+
+function syncPolling(state: ConnectState, pending: boolean) {
+  const mode =
+    state.status !== "on"
+      ? "off"
+      : pending || !state.synced || state.error !== null
+        ? "recovery"
+        : "background";
+  if (mode === polling) return;
+  stopPolling?.();
+  polling = mode;
+  const refresh = () => void controller.refresh();
+  if (mode === "recovery") {
+    // Pending approvals still need the normal fallback after the fast retries.
+    const timer = window.setInterval(refresh, SYNC_INTERVAL_MS);
+    stopPolling = () => window.clearInterval(timer);
+  } else {
+    stopPolling =
+      mode === "background"
+        ? subscribeBackgroundRefresh(refresh, SYNC_INTERVAL_MS, { onReturn: false })
+        : undefined;
+  }
+}
+
 function schedulePendingRetry(state: ConnectState): void {
   if (pendingRetryTimer !== null) {
     window.clearTimeout(pendingRetryTimer);
@@ -156,6 +183,7 @@ function schedulePendingRetry(state: ConnectState): void {
     state.machines.some(
       (machine) => machine.environmentId !== localId && machine.route === "pending",
     );
+  syncPolling(state, hasPendingRemote);
   if (!hasPendingRemote) {
     pendingRetryAttempts = 0;
     return;
@@ -217,7 +245,6 @@ export function startConnectSync(): void {
     { immediate: true },
   );
   void controller.start();
-  window.setInterval(() => void controller.refresh(), SYNC_INTERVAL_MS);
 }
 
 export const refreshConnect = (): Promise<void> => controller.refresh();

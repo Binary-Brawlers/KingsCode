@@ -9,6 +9,10 @@ import { settleListScroll, startTimelinePositionRestore } from "./useTimelinePos
 import {
   isTimelineMinimapTurnVisible,
   resolveTimelineMinimapCurrentIndex,
+  resolveTimelineMinimapStripCount,
+  resolveTimelineMinimapStripIndex,
+  shouldAnimateTimelineMinimapJump,
+  TIMELINE_MINIMAP_MAX_STRIPS,
 } from "./MessagesTimeline.logic";
 import {
   areSelectedTimelineRowIdsEqual,
@@ -395,6 +399,35 @@ describe("resolveVisibleMinimapItemRange", () => {
         expect(actual).toEqual(expected);
       }
     }
+  });
+});
+
+describe("minimap strips in long threads", () => {
+  it("gives every turn its own strip until the limit", () => {
+    const count = TIMELINE_MINIMAP_MAX_STRIPS;
+    expect(resolveTimelineMinimapStripCount(count)).toBe(count);
+    for (let index = 0; index < count; index += 1) {
+      expect(resolveTimelineMinimapStripIndex(index, count)).toBe(index);
+    }
+  });
+
+  it.each([TIMELINE_MINIMAP_MAX_STRIPS + 1, 5_000])(
+    "covers every strip in order when %i turns share them",
+    (count) => {
+      const strips = Array.from({ length: count }, (_, index) =>
+        resolveTimelineMinimapStripIndex(index, count),
+      );
+      expect(resolveTimelineMinimapStripCount(count)).toBe(TIMELINE_MINIMAP_MAX_STRIPS);
+      expect([...new Set(strips)]).toEqual(
+        Array.from({ length: TIMELINE_MINIMAP_MAX_STRIPS }, (_, index) => index),
+      );
+    },
+  );
+
+  it("animates nearby jumps only", () => {
+    expect(shouldAnimateTimelineMinimapJump(500, 520)).toBe(true);
+    expect(shouldAnimateTimelineMinimapJump(undefined, 5_000)).toBe(true);
+    expect(shouldAnimateTimelineMinimapJump(5_000, 0)).toBe(false);
   });
 });
 

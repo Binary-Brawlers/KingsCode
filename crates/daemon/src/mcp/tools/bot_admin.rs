@@ -1101,7 +1101,7 @@ async fn read_knowledge_file(roots: &[PathBuf], path: &Path) -> Result<(String, 
         let Some(name) = resolved.file_name().and_then(|s| s.to_str()) else {
             return Err("Invalid knowledge file name.".into());
         };
-        let file = match tokio::fs::File::open(&resolved).await {
+        let file = match crate::confined_file::open(root, &resolved).await {
             Ok(file) => file,
             Err(err) => return Err(format!("Could not open {name}: {err}")),
         };

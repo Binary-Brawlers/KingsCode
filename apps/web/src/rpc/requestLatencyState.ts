@@ -60,7 +60,7 @@ function setSlowRpcAckRequests(requests: ReadonlyArray<SlowRpcAckRequest>) {
   appAtomRegistry.set(slowRpcAckRequestsAtom, [...requests]);
 }
 
-function getSlowRpcAckRequestsValue(): ReadonlyArray<SlowRpcAckRequest> {
+export function getSlowRpcAckRequestsValue(): ReadonlyArray<SlowRpcAckRequest> {
   return appAtomRegistry.get(slowRpcAckRequestsAtom);
 }
 

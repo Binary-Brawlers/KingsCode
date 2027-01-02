@@ -36,7 +36,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarTrigger,
-  useSidebar,
+  useMobileSidebar,
 } from "../ui/sidebar";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
@@ -198,7 +198,11 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium tracking-tight">
-      <KingsCodeWordmark aria-hidden className="h-3.5 w-5 shrink-0" tone={onBackdrop ? "mono" : "brand"} />
+      <KingsCodeWordmark
+        aria-hidden
+        className="h-3.5 w-5 shrink-0"
+        tone={onBackdrop ? "mono" : "brand"}
+      />
       <span
         className={cn(
           "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
@@ -239,7 +243,7 @@ function SidebarUtilityItem({
 function SidebarScheduledRow() {
   const gt = useGT();
   const navigate = useNavigate();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useMobileSidebar();
   const active = useLocation({ select: (location) => location.pathname === "/scheduled" });
   const { upcoming, attention } = useScheduledMessageCounts();
   if (upcoming + attention === 0) return null;
@@ -279,7 +283,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useMobileSidebar();
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });

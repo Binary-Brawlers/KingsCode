@@ -267,7 +267,11 @@ async fn insert_step(
 
 // Use a stable lexical key even for files that do not exist on this machine.
 fn normalized_path(path: &str) -> Option<String> {
+    // Elsewhere a backslash is an ordinary character of a file name.
+    #[cfg(windows)]
     let path = path.trim().replace('\\', "/");
+    #[cfg(not(windows))]
+    let path = path.trim();
     if path.is_empty() {
         return None;
     }
@@ -336,7 +340,8 @@ pub(crate) async fn recompute_assignment(
            WHEN MAX(status = 'cancelled') THEN 'cancelled' ELSE 'done' END AS state \
          FROM bot_assignment_steps WHERE assignment_id = ?) \
          UPDATE bot_assignments SET status = state, updated_at_ms = ?, \
-         finished_at_ms = CASE WHEN state IN ('done','failed','cancelled') THEN COALESCE(finished_at_ms, ?) END \
+         finished_at_ms = CASE WHEN state IN ('done','failed','cancelled') THEN COALESCE(finished_at_ms, ?) END, \
+         final_summary = CASE WHEN state IN ('done','failed','cancelled') THEN final_summary END \
          FROM rollup WHERE id = ? AND status <> 'cancelled'"
     ).bind(id).bind(now).bind(now).bind(id).execute(conn));
     Ok(())
@@ -447,9 +452,20 @@ impl CoreStore {
         } else if !filter.include_closed {
             query.push(" AND a.status IN ('queued','running','needs_you')");
         }
-        query
-            .push(" ORDER BY a.updated_at_ms DESC, a.rowid DESC LIMIT ")
-            .push_bind(limit);
+        if id.is_none() && limit != -1 && filter.include_closed {
+            // The limit bounds the history. Open work always stays in the list, however old.
+            query
+                .push(
+                    " ORDER BY a.status IN ('queued','running','needs_you') DESC, \
+                     a.updated_at_ms DESC, a.rowid DESC LIMIT (SELECT COUNT(*) FROM bot_assignments \
+                     WHERE status IN ('queued','running','needs_you')) + ",
+                )
+                .push_bind(limit);
+        } else {
+            query
+                .push(" ORDER BY a.updated_at_ms DESC, a.rowid DESC LIMIT ")
+                .push_bind(limit);
+        }
         let rows = db!("read assignments", query.build().fetch_all(&mut *tx));
         let mut assignments = value!(
             rows.iter()
