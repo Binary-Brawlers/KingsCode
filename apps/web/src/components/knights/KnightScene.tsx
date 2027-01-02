@@ -25,10 +25,12 @@ export function KnightScene({
         draggable={false}
         className="absolute inset-0 size-full object-cover object-bottom"
       />
-      <div className="absolute bottom-[5%] left-1/2 aspect-square h-[min(88%,37.5rem)] -translate-x-1/2">
+      {/* His soles are 13.6% above the edge of his picture. They stand on the stone in front of the stripes. */}
+      <div className="absolute bottom-[5%] left-[54%] aspect-square h-[min(88%,37.5rem)] -translate-x-1/2 translate-y-[13.6%]">
         <KnightFigure
           look={look}
           reaction={reaction}
+          onStage
           className="absolute inset-0 size-full"
           {...(state === undefined ? {} : { state })}
         />

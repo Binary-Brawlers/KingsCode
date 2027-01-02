@@ -21,16 +21,25 @@ import {
   setNumber,
 } from "./knightModel";
 
-export type KnightFraming = "Body" | "Bust";
+export type KnightFraming = "Body" | "Bust" | "Stage";
 
-const PIXELS = 256;
 /** Long enough for the cape to come to rest in its new shape. */
 const SETTLE_MS = 300;
-/** How close the picture is, and which height of the knight is in its middle. */
-const VIEWS = {
-  Body: { zoom: 1.16, center: 0.665 },
-  Bust: { zoom: 2.05, center: 0.93 },
-} as const satisfies Record<KnightFraming, { readonly zoom: number; readonly center: number }>;
+interface View {
+  readonly pixels: number;
+  /** How close he is, and which height of him is in the middle. */
+  readonly zoom: number;
+  readonly center: number;
+  /** In degrees: how far he is turned, and from how far above he is seen. */
+  readonly angle: number;
+  readonly height: number;
+}
+/** On the stage he stands on a painted floor, so he is seen from as high as that floor is. */
+export const KNIGHT_VIEWS = {
+  Body: { pixels: 256, zoom: 1.16, center: 0.665, angle: 29, height: 3 },
+  Bust: { pixels: 256, zoom: 2.05, center: 0.93, angle: 29, height: 3 },
+  Stage: { pixels: 640, zoom: 1, center: 0.635, angle: -12, height: 16 },
+} as const satisfies Record<KnightFraming, View>;
 /** The hidden knight goes when nobody has asked for a picture for this long. */
 const IDLE_MS = 4_000;
 /** After this many looks that could not be drawn, no more are tried until KingsCode starts again. */
@@ -151,7 +160,7 @@ async function readPicture(store: Cache | null, key: string): Promise<Blob | nul
 async function openStudio(helmet: KnightHelmet, retry = true): Promise<Studio> {
   const [{ runtime, backend }, buffer] = await Promise.all([loadRiveRenderer(), loadKnightsFile()]);
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = PIXELS;
+  canvas.width = canvas.height = KNIGHT_VIEWS.Body.pixels;
   // The player draws only what is on the page and in view, so the hidden knight stands in a corner, one pixel large.
   canvas.setAttribute("aria-hidden", "true");
   canvas.style.cssText =
@@ -189,7 +198,6 @@ async function openStudio(helmet: KnightHelmet, retry = true): Promise<Studio> {
           player.volume = 0;
           // Calm and standing: he does not blink, and his cape hangs still.
           setChoice(model, "helmet", helmet);
-          setNumber(model, "resolution", PIXELS * 1.5);
           setFlag(model, "calm", true);
           setChoice(model, "activity", "Idle");
           opened = { player, model, canvas, helmet, afterFrame: null };
@@ -213,9 +221,17 @@ async function openStudio(helmet: KnightHelmet, retry = true): Promise<Studio> {
 }
 
 async function photograph(from: Studio, { look, framing }: Order): Promise<Blob> {
+  const { pixels, zoom, center, angle, height } = KNIGHT_VIEWS[framing];
   applyLook(from.model, look);
-  setNumber(from.model, "viewZoom", VIEWS[framing].zoom);
-  setNumber(from.model, "viewCenter", VIEWS[framing].center);
+  if (from.canvas.width !== pixels) {
+    from.canvas.width = from.canvas.height = pixels;
+    from.player.resizeToCanvas();
+  }
+  setNumber(from.model, "resolution", pixels * 1.5);
+  setNumber(from.model, "viewZoom", zoom);
+  setNumber(from.model, "viewCenter", center);
+  setNumber(from.model, "viewAngle", angle);
+  setNumber(from.model, "viewHeight", height);
   await pause(SETTLE_MS);
   const canvas = await nextFrame(from);
   if (empty(canvas)) throw new Error("The picture is empty");
@@ -234,7 +250,7 @@ function nextFrame(from: Studio): Promise<HTMLCanvasElement> {
     from.afterFrame = () => {
       window.clearTimeout(late);
       const copy = document.createElement("canvas");
-      copy.width = copy.height = PIXELS;
+      copy.width = copy.height = from.canvas.width;
       copy.getContext("2d")!.drawImage(from.canvas, 0, 0);
       resolve(copy);
     };
@@ -242,7 +258,7 @@ function nextFrame(from: Studio): Promise<HTMLCanvasElement> {
 }
 
 function empty(canvas: HTMLCanvasElement): boolean {
-  const { data } = canvas.getContext("2d")!.getImageData(0, 0, PIXELS, PIXELS);
+  const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
   return !data.some((value, index) => index % 4 === 3 && value > 0);
 }
 

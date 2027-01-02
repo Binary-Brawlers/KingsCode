@@ -16,9 +16,12 @@ import { desktopDrawsInSoftware } from "../bots/softwareGraphics";
 import type { KnightLook, KnightRoom } from "./knightLook.logic";
 import { applyLook, applyState, loadKnightsFile, setChoice, setNumber } from "./knightModel";
 import { KnightPicture } from "./KnightPicture";
+import { KNIGHT_VIEWS } from "./knightPictures";
 import type { KnightState } from "./knightState.logic";
 
 const MAX_PIXELS = 1_000;
+/** Enough to keep his cape alive without blowing it aside. */
+const STAGE_WIND = 0.1;
 const WAITING = { activity: "NeedsYou" } as const;
 
 const FACES = {
@@ -47,6 +50,7 @@ export function KnightFigure({
   room = "Other",
   gaze = null,
   interactive = true,
+  onStage = false,
   className,
 }: {
   readonly look: KnightLook;
@@ -60,6 +64,8 @@ export function KnightFigure({
   readonly gaze?: KnightGaze | null;
   /** Follows and answers the pointer. */
   readonly interactive?: boolean;
+  /** Stands on a painted floor, turned a little to your right, with hardly any wind. */
+  readonly onStage?: boolean;
   readonly className?: string;
 }) {
   const still = useKnightsStill();
@@ -68,7 +74,9 @@ export function KnightFigure({
   const alive = !still && !failed && !desktopDrawsInSoftware();
   return (
     <span aria-hidden="true" className={cn("relative block shrink-0", className)}>
-      {alive && ready ? null : <KnightPicture look={look} className="size-full" />}
+      {alive && ready ? null : (
+        <KnightPicture look={look} framing={onStage ? "Stage" : "Body"} className="size-full" />
+      )}
       {alive ? (
         <LivingKnight
           look={look}
@@ -76,6 +84,7 @@ export function KnightFigure({
           room={room}
           gaze={gaze}
           interactive={interactive}
+          onStage={onStage}
           onReady={setReady}
           onFail={() => setFailed(true)}
           {...(state === undefined ? {} : { state })}
@@ -92,6 +101,7 @@ function LivingKnight({
   room,
   gaze,
   interactive,
+  onStage,
   onReady,
   onFail,
 }: {
@@ -101,6 +111,7 @@ function LivingKnight({
   readonly room: KnightRoom;
   readonly gaze: KnightGaze | null;
   readonly interactive: boolean;
+  readonly onStage: boolean;
   readonly onReady: (ready: boolean) => void;
   readonly onFail: () => void;
 }) {
@@ -109,6 +120,15 @@ function LivingKnight({
   const [attempt, setAttempt] = useState(0);
   const dress = useEffectEvent((knight: ViewModelInstance) => {
     applyLook(knight, look);
+    if (onStage) {
+      const { zoom, center, angle, height } = KNIGHT_VIEWS.Stage;
+      setNumber(knight, "viewZoom", zoom);
+      setNumber(knight, "viewCenter", center);
+      setNumber(knight, "viewAngle", angle);
+      setNumber(knight, "viewHeight", height);
+      setNumber(knight, "wind", STAGE_WIND);
+      setNumber(knight, "plumeWind", STAGE_WIND);
+    }
     if (state) applyState(knight, state, room);
     else setChoice(knight, "activity", "Idle");
   });
