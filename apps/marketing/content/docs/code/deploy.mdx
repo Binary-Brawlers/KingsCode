@@ -45,6 +45,10 @@ Ask the agent to deploy again. The folder remembers its app, so the same address
 
 When an app needs a key, KingsCode shows a secure card. The value goes straight to Cloud, and the agent sees only its name. An agent can still read anything that your app prints to its logs, so don't log secrets.
 
+## Store uploaded files
+
+If people upload photos or documents to your app, give it a store. See [Store uploaded files](/docs/code/storage).
+
 ## Use your own domain
 
 Ask the agent to connect the domain. It tells you which DNS records to add at your domain provider. Turn off any DNS proxy for those records, then ask the agent to verify the domain.
@@ -53,4 +57,4 @@ Ask the agent to connect the domain. It tells you which DNS records to add at yo
 
 **Settings → Deployments** shows each app's status, address, logs and earlier deployments. You can restart an app or roll back to an earlier version. You see the price first if there is one.
 
-Agents ask before they stop an app, restore its storage, run a command on it, upgrade its database or remove a custom domain, even when that's free.
+Agents ask before they stop an app, restore its storage, run a command on it, upgrade its database, connect file storage, delete a stored file or remove a custom domain, even when that's free.

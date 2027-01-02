@@ -1,8 +1,8 @@
 # @kingscode/storage
 
-KingsCode Cloud Storage has **not launched yet**. This is a preview for Node.js 22+ apps. React 18+ is optional.
+KingsCode Cloud Storage is available. This package is **not on npm yet**; until then, use the [REST API](#rest-from-python). It is for Node.js 22+ apps, and React 18+ is optional.
 
-After launch, create a store on KingsCode Cloud and connect it to your server app. The connection sets `KINGSCODE_STORAGE_KEY`. Keep it on the server. Never paste it in chat, expose it in a public environment variable, or send it to the browser. A static site needs a separate server to accept visitor uploads.
+Create a store on KingsCode Cloud and connect it to your server app. The connection sets `KINGSCODE_STORAGE_KEY`. Keep it on the server. Never paste it in chat, expose it in a public environment variable, or send it to the browser. A static site needs a separate server to accept visitor uploads.
 
 ## Next.js
 
