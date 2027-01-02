@@ -96,3 +96,30 @@ it.each([
   expect(openChat).toHaveBeenCalledWith("a", "knight-chat");
   expect(actions.answer).not.toHaveBeenCalled();
 });
+
+it("shows plain failure copy in CastleSheet for a failed agent turn", async () => {
+  const actions = { open: vi.fn(), openChat: vi.fn(), answer: vi.fn(), retry: vi.fn() };
+  const knight = {
+    id: "a",
+    name: "Ada",
+    look: { helmet: "Classic" as const, colors: {} },
+    room: "Build" as const,
+    doing: "failed" as const,
+    task: "Polish",
+    need: { kind: "failed" as const, error: "the agent's turn failed", retry: null, threadId: "t" },
+    needKey: "failed:r",
+    byItself: false,
+  };
+  await using screen = await render(
+    <CastleSheet
+      knight={knight}
+      need={knight.need}
+      actions={actions}
+      small={false}
+      onWriting={() => {}}
+    />,
+    { router: false },
+  );
+  expect(screen.container.textContent).toContain("Its model could not finish");
+  expect(screen.container.textContent).not.toContain("the agent's turn failed");
+});

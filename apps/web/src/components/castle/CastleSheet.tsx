@@ -1,11 +1,12 @@
 /** What one knight needs from you, along the bottom of the castle, with the answer right there. */
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ArrowUpIcon, XIcon } from "@phosphor-icons/react";
 import { type FormEvent, type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import needsIcon from "../../assets/castle/needs.png";
 import stoppedIcon from "../../assets/castle/stopped.png";
 import { cn } from "../../lib/utils";
+import { problemText } from "../bots/knightDesk.logic";
 import type { CastleKnight, CastleNeed } from "./castle.logic";
 
 export interface CastleActions {
@@ -131,6 +132,7 @@ function Icon({ need }: { readonly need: CastleNeed }) {
 
 function NeedText({ need }: { readonly need: CastleNeed }) {
   const gt = useGT();
+  const messages = useMessages();
   switch (need.kind) {
     case "question":
       return need.ask;
@@ -141,7 +143,7 @@ function NeedText({ need }: { readonly need: CastleNeed }) {
     case "permission":
       return gt("Your permission is needed. Open the chat to see what for.");
     case "failed":
-      return need.error ?? gt("Something went wrong.");
+      return need.error ? problemText(need.error, messages) : gt("Something went wrong.");
   }
 }
 

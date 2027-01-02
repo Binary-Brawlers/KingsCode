@@ -562,7 +562,7 @@ export function CastleStage({
                     <span
                       className={cn(
                         "truncate text-[#42424c]",
-                        scale === "large" ? "max-w-56 text-[15px]" : "max-w-44 text-[14.5px]",
+                        scale === "large" ? "max-w-72 text-[15px]" : "max-w-60 text-[14.5px]",
                       )}
                     >
                       {status}

@@ -35,6 +35,7 @@ import {
   stepDependencies,
   stepHandoffSource,
 } from "./knightAssignments.logic";
+import { problemText } from "./knightDesk.logic";
 import { prepareKnightWindow } from "./openKnightWindow";
 import {
   cancelBotAssignment,
@@ -380,7 +381,7 @@ export function KnightAssignmentCard({
                 ]
               : [];
           const from = waiting.length ? null : stepHandoffSource(a, s);
-          const report = s.error || s.reportSummary;
+          const report = s.error ? problemText(s.error, messages) : s.reportSummary;
           const duration = formatStepDuration(s.startedAt, s.finishedAt, nowMs);
           const threadId = s.threadId;
           return (
@@ -447,7 +448,11 @@ export function KnightAssignmentCard({
           );
         })}
       </ol>
-      {!compact && <p className="whitespace-pre-wrap wrap-anywhere">{a.finalSummary || a.brief}</p>}
+      {!compact && (
+        <p className="whitespace-pre-wrap wrap-anywhere">
+          {a.finalSummary ? problemText(a.finalSummary, messages) : a.brief}
+        </p>
+      )}
       {a.artifacts.length > 0 && <Artifacts assignment={a} />}
     </article>
   );

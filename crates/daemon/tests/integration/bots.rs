@@ -4390,6 +4390,12 @@ async fn check_answer_resumes_step(in_project: bool) {
         "thread",
     )
     .to_string();
+    let run_id = str_field(
+        some_or_panic(started.pointer("/steps/0"), "step 0"),
+        "runId",
+        "runId",
+    )
+    .to_string();
     let token = mcp_token(&handle, &thread).await;
     let app = build_router(handle.state().clone());
     let (err, added) = mcp_call_tool(
@@ -4412,7 +4418,20 @@ async fn check_answer_resumes_step(in_project: bool) {
     })
     .await;
     assert_eq!(paused.get("status"), Some(&json!("needs_you")));
-    tokio::time::sleep(Duration::from_millis(3200)).await;
+    let _ = wait_for_run_end(&mut ws, &worker, &run_id).await;
+    let release_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while handle
+        .state()
+        .agent_manager
+        .is_thread_session_busy(&thread)
+        .await
+    {
+        assert!(
+            tokio::time::Instant::now() < release_deadline,
+            "thread session stayed busy after run {run_id} ended"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let still_paused = wait_assignment(&mut ws, &id, |a| {
         a.pointer("/steps/0/status") == Some(&json!("needs_you"))
     })
