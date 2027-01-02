@@ -1,0 +1,88 @@
+---
+title: Store uploaded files
+description: Give an app on KingsCode Cloud a place to keep photos, documents and other uploads.
+icon: HardDrive
+---
+
+KingsCode Cloud Storage keeps the files that people upload to your app, such as avatars, product photos and PDFs. Files live in a **store**, and each store can serve one or more apps.
+
+## Add uploads to an app
+
+Your app needs a server, because the key that opens a store must stay secret. Open the project and ask any agent:
+
+```text
+Add photo uploads to this app with KingsCode Cloud Storage.
+```
+
+The agent can create a store, connect it to your app and write the upload code. It asks before it connects a store, because the app restarts to receive its key, and before it deletes a file.
+
+If the agent says it has no storage tools, restart KingsCode so it loads the latest ones.
+
+## Use the dashboard
+
+You can do the same without an agent in **Storage** on [KingsCode Cloud](https://cloud.kingscode.dev/storage):
+
+- **Create store** makes a place for the files of one app or purpose.
+- **Connect app** gives a running app its own key, in the variable `KINGSCODE_STORAGE_KEY`. An app uses one store at a time.
+- **New key** is for apps hosted elsewhere or on your own computer. It's shown once, so copy it right away.
+- **Choose files** or **Upload folder** adds files yourself. You can sort them into folders, search them and delete them.
+
+<Callout type="warn" title="Keep the key on your server">
+  Anyone who has a key can use its store. Never put it in a web page, a phone app or a public repository. A static site can't accept uploads from visitors without a separate server.
+</Callout>
+
+## Public and private files
+
+| Access | Who can open it |
+| --- | --- |
+| **Public** | Anyone with the link |
+| **Private** | Only people you give a temporary link. It works for an hour unless you choose another time, up to 7 days |
+
+A file is never overwritten. Upload a new version as a new file, which gets its own address.
+
+## Upload from your own code
+
+Any language can use the storage API from your server. This Python example saves one public image:
+
+```python
+import os, pathlib, requests
+
+base = "https://cloud.kingscode.dev/v1/storage"
+auth = {"Authorization": "Bearer " + os.environ["KINGSCODE_STORAGE_KEY"]}
+data = pathlib.Path("avatar.png").read_bytes()
+
+# 1. Ask for an upload address. It works once, for 15 minutes.
+start = requests.post(base + "/uploads", headers=auth, json={
+    "name": "avatar.png", "content_type": "image/png",
+    "size_bytes": len(data), "visibility": "public",
+})
+start.raise_for_status()
+ticket = start.json()
+
+# 2. Send the file.
+put = ticket["upload"]
+requests.put(put["url"], headers=put["headers"], data=data).raise_for_status()
+
+# 3. Check that it arrived, then use its address.
+file = requests.get(base + "/files/" + ticket["file"]["id"], headers=auth)
+file.raise_for_status()
+if file.json()["status"] == "ready":
+    print(file.json()["url"])
+```
+
+To let a visitor's browser send the file itself, do steps 1 and 3 on your server and step 2 in the browser. Check who the visitor is before step 1.
+
+## Price and limits
+
+| | Free | Each extra 10 GB |
+| --- | --- | --- |
+| **Price** | $0 | $0.50 every 30 days |
+| **Space** | 500 MB | 10 GB |
+| **Uploads** in 30 days | 1,000 | 10,000 |
+| **Downloads** in 30 days | 25,000 | 250,000 |
+
+- All stores in an account share its space. One file can be up to 90 MB.
+- When your space is full, uploads stop. You're never charged for going over.
+- Extra space is paid from your KingsCode Cloud wallet and renews until you change it. Buy it in the dashboard under **Change space**; agents can't buy it for you.
+
+If a renewal can't be paid and your files don't fit in the free space, uploads stop right away. The files go offline after 7 days and can be deleted after 30. Add space or delete files before then to keep the rest.
