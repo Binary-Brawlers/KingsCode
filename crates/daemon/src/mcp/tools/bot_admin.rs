@@ -235,6 +235,23 @@ pub(super) fn specs(trusted_manager: bool) -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "bots_assign",
+            description: "Start a tracked Knight assignment (single or team) in the current project from a normal chat. Use this when the user asks knights by name to collaborate, delegate, or review.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "brief": { "type": "string", "maxLength": MAX_INSTRUCTIONS_CHARS, "description": "The full task brief." },
+                    "lead_bot": { "type": "string", "maxLength": MAX_ID_CHARS, "description": "Lead knight id, slug, or name (required for lead mode)." },
+                    "teammates": { "type": "array", "maxItems": 24, "items": { "type": "string", "maxLength": MAX_ID_CHARS }, "description": "Optional teammate knight ids, slugs, or names." },
+                    "mode": { "type": "string", "enum": ["lead", "ordered", "parallel"], "description": "Assignment mode; defaults to lead." },
+                    "title": { "type": "string", "maxLength": MAX_SCHEDULE_TITLE_CHARS },
+                    "acceptance_criteria": { "type": "string", "maxLength": MAX_INSTRUCTIONS_CHARS },
+                    "project_id": { "type": "string", "maxLength": MAX_ID_CHARS, "description": "Optional project id; defaults to this thread's project when non-scratch." }
+                },
+                "required": ["brief"],
+            }),
+        },
+        ToolSpec {
             name: "bots_schedule_save",
             description: "Add a schedule that wakes a bot, or change one by id. When changing, fields you leave out stay as they are.",
             input_schema: json!({
@@ -377,6 +394,7 @@ fn start<'a>(ctx: &'a ToolContext, name: &str, args: &'a Value) -> Option<ToolFu
         "bots_delete" => Box::pin(delete(ctx, args)),
         "bots_set_paused" => Box::pin(set_paused(ctx, args)),
         "bots_run_now" => Box::pin(run_now(ctx, args)),
+        "bots_assign" => Box::pin(assign(ctx, args)),
         "bots_schedule_save" => Box::pin(schedule_save(ctx, args)),
         "bots_schedule_delete" => Box::pin(schedule_delete(ctx, args)),
         "bots_trigger_save" => Box::pin(trigger_save(ctx, args)),
@@ -1697,6 +1715,197 @@ async fn set_paused(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
         Ok(result) => bot_result(result),
         Err(message) => Err(format!("Could not change the bot ({message})")),
     }
+}
+
+async fn resolve_bot_ref(ctx: &ToolContext, wanted: &str) -> Result<Bot, String> {
+    let trimmed = wanted.trim();
+    if trimmed.is_empty() {
+        return Err("Knight reference cannot be empty.".to_string());
+    }
+    let bots = match ctx
+        .state
+        .store
+        .list_bots(&bot_home::bots_root(ctx.state.store.data_dir()))
+        .await
+    {
+        Ok(bots) => bots,
+        Err(err) => return Err(format!("Could not list knights: {err}")),
+    };
+    let slug = trimmed.trim_start_matches('@');
+    let lowered = trimmed.to_lowercase();
+    bots.into_iter()
+        .find(|b| b.id == trimmed || b.slug.eq_ignore_ascii_case(slug) || b.name.to_lowercase() == lowered)
+        .ok_or_else(|| format!("No knight found matching '{trimmed}'. Use bots_list to see available knights."))
+}
+
+async fn assign(ctx: &ToolContext, args: &Value) -> Result<Value, String> {
+    let caller = match writer(ctx).await {
+        Ok(caller) => caller,
+        Err(message) => return Err(message),
+    };
+    let brief = match required_text(args, "brief", MAX_INSTRUCTIONS_CHARS) {
+        Ok(brief) => brief,
+        Err(message) => return Err(message),
+    };
+    let mode_raw = match optional_text(args, "mode", 32) {
+        Ok(mode) => mode,
+        Err(message) => return Err(message),
+    };
+    let mode = match mode_raw.as_deref() {
+        None | Some("lead") => kingscode_protocol::BotAssignmentMode::Lead,
+        Some("ordered") => kingscode_protocol::BotAssignmentMode::Ordered,
+        Some("parallel") => kingscode_protocol::BotAssignmentMode::Parallel,
+        Some(other) => return Err(format!("Unknown mode '{other}': use lead, ordered, or parallel")),
+    };
+    let title = match optional_text(args, "title", MAX_SCHEDULE_TITLE_CHARS) {
+        Ok(t) => t,
+        Err(message) => return Err(message),
+    };
+    let acceptance_criteria = match optional_text(args, "acceptance_criteria", MAX_INSTRUCTIONS_CHARS) {
+        Ok(c) => c,
+        Err(message) => return Err(message),
+    };
+    let project_id = match optional_text(args, "project_id", MAX_ID_CHARS) {
+        Ok(Some(pid)) => Some(pid),
+        Ok(None) => match ctx.state.store.get_project(&caller.project_id).await {
+            Ok(p) if !crate::scratch::is_scratch_root(ctx.state.store.data_dir(), &p.root_path) => {
+                Some(p.id)
+            }
+            _ => None,
+        },
+        Err(message) => return Err(message),
+    };
+    let lead = match optional_text(args, "lead_bot", MAX_ID_CHARS) {
+        Ok(Some(ref_str)) => match resolve_bot_ref(ctx, &ref_str).await {
+            Ok(bot) => Some(bot),
+            Err(message) => return Err(message),
+        },
+        Ok(None) => None,
+        Err(message) => return Err(message),
+    };
+    if mode == kingscode_protocol::BotAssignmentMode::Lead && lead.is_none() {
+        return Err("`lead_bot` is required when mode is 'lead'.".to_string());
+    }
+    let mut teammates = Vec::new();
+    if let Some(Value::Array(items)) = args.get("teammates") {
+        for item in items {
+            let Some(ref_str) = item.as_str() else {
+                return Err("`teammates` entries must be strings.".to_string());
+            };
+            let bot = match resolve_bot_ref(ctx, ref_str).await {
+                Ok(bot) => bot,
+                Err(message) => return Err(message),
+            };
+            if lead.as_ref().is_some_and(|l| l.id == bot.id)
+                || teammates.iter().any(|b: &Bot| b.id == bot.id)
+            {
+                continue;
+            }
+            teammates.push(bot);
+        }
+    }
+    let mut all_involved = Vec::new();
+    if let Some(ref l) = lead {
+        all_involved.push(l);
+    }
+    all_involved.extend(teammates.iter());
+    if all_involved.is_empty() {
+        return Err("Specify `lead_bot` or at least one knight in `teammates`.".to_string());
+    }
+    for bot in &all_involved {
+        if bot.paused {
+            return Err(format!("{} is paused and cannot be assigned.", bot.name));
+        }
+        if let Some(ref pid) = project_id
+            && !bot_rpc::works_in(bot, pid)
+        {
+            return Err(format!("{} cannot work in project '{pid}'.", bot.name));
+        }
+        let lines = [("Brief", brief.as_str())];
+        if let Err(message) = allow_change(ctx, &caller, bot, "Assign", None, &lines).await {
+            return Err(message);
+        }
+    }
+    let steps = if mode == kingscode_protocol::BotAssignmentMode::Lead {
+        let Some(ref lead_bot) = lead else {
+            return Err("`lead_bot` is required when mode is 'lead'.".to_string());
+        };
+        let mut lines = Vec::new();
+        if teammates.is_empty() {
+            lines.push(format!(
+                "You are @{}, the Lead Knight. Coordinate the brief, delegate steps using bot_assign_step to relevant eligible Knights from your assignment roster, and consolidate their reports into a final answer.",
+                lead_bot.slug
+            ));
+        } else {
+            lines.push(format!(
+                "You are @{}, the Lead Knight. Coordinate the brief, delegate steps using bot_assign_step to the named teammates below and any other relevant eligible Knights from your assignment roster, and consolidate their reports into a final answer.",
+                lead_bot.slug
+            ));
+            for b in &teammates {
+                lines.push(format!("- @{} — {} ({})", b.slug, b.name, b.purpose));
+            }
+        }
+        lines.push(String::new());
+        lines.push("Original brief".to_string());
+        lines.push(brief.clone());
+        vec![kingscode_protocol::BotAssignmentStepInput {
+            bot_id: lead_bot.id.clone(),
+            role_label: Some("Lead".to_string()),
+            instructions: Some(lines.join("\n")),
+            acceptance_criteria: None,
+            model_override: None,
+            depends_on_step_ids: Vec::new(),
+            use_worktree: None,
+        }]
+    } else {
+        all_involved
+            .iter()
+            .map(|b| kingscode_protocol::BotAssignmentStepInput {
+                bot_id: b.id.clone(),
+                role_label: lead
+                    .as_ref()
+                    .filter(|l| l.id == b.id && all_involved.len() > 1)
+                    .map(|_| "Lead".to_string()),
+                instructions: Some(brief.clone()),
+                acceptance_criteria: None,
+                model_override: None,
+                depends_on_step_ids: Vec::new(),
+                use_worktree: None,
+            })
+            .collect()
+    };
+    let input = kingscode_protocol::BotAssignmentCreateInput {
+        title,
+        brief,
+        acceptance_criteria,
+        mode,
+        lead_bot_id: lead.as_ref().map(|l| l.id.clone()),
+        auto_resume_lead: Some(
+            mode == kingscode_protocol::BotAssignmentMode::Lead
+                || (lead.is_some() && all_involved.len() > 1),
+        ),
+        project_id,
+        source_thread_id: Some(ctx.session.thread_id.clone()),
+        source_scope_key: None,
+        model_overrides: None,
+        steps,
+        artifacts: Vec::new(),
+    };
+    let assignment = match crate::bot_assignments::create_and_start_assignment(&ctx.state, input).await {
+        Ok(a) => a,
+        Err(message) => return Err(message),
+    };
+    Ok(json!({
+        "assignmentId": assignment.id,
+        "status": assignment.status,
+        "mode": assignment.mode,
+        "steps": assignment.steps.iter().map(|s| json!({
+            "stepId": s.id,
+            "bot": s.bot_slug,
+            "status": s.status,
+            "threadId": s.thread_id,
+        })).collect::<Vec<_>>(),
+    }))
 }
 
 async fn run_now(ctx: &ToolContext, args: &Value) -> Result<Value, String> {

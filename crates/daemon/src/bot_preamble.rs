@@ -136,7 +136,8 @@ pub(crate) fn build_preamble(
          - `bot_check_peer` — inspect another agent's live status, active run, open items, and recent \
          messages between you two.\n\
          - `bot_message_peer` — send a message, handoff, or reply to another agent (optionally waking \
-         them, and optionally passing `provider`/`model` to run that peer on a requested model for that single run). Busy peers queue automatically. Do not repeat queued requests. Use `bot_assign_step` to delegate, `bot_artifact_attach` to share versioned deliverables and `bot_assignment_status` to check progress.\n\
+         them, and optionally passing `provider`/`model` to run that peer on a requested model for that single run). Busy peers queue automatically. Do not repeat queued requests. Use `bot_assign_step` to delegate (with optional `depends_on` step IDs and `worktree: true` for isolated parallel edits), `bot_artifact_attach` to share versioned deliverables and `bot_assignment_status` to check progress.\n\
+         - `bot_propose_knight` / `bot_request_unpause` — ask the owner on an approval card to create a missing specialist knight or resume a paused knight when a brief needs one.\n\
          - You can read and edit files in your home folder. SOUL.md is who you are; keep it \
          current when the owner changes your purpose, rules or style.\n\
          \n\

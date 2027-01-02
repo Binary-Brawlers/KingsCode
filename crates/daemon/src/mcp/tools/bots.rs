@@ -5,7 +5,10 @@
 //! session can neither post a notification as a bot, edit a bot's memory, nor change its items.
 
 use crate::bot_assignments as engine;
-use kingscode_protocol::{BotAssignment, BotAssignmentArtifactInput, BotRun, BotRunStatus};
+use kingscode_protocol::{
+    BotAssignment, BotAssignmentArtifactInput, BotAssignmentStepStatus, BotDeliveryState, BotRun,
+    BotRunStatus, RuntimeMode,
+};
 use std::path::Path;
 
 use kingscode_core::automation::{iso_from_ms, ms_from_iso};
@@ -413,7 +416,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "bot_assign_step",
-            description: "Delegate a step to a Knight. By default you receive a review step when delegated work finishes.",
+            description: "Delegate a step to a Knight. By default you receive a review step when delegated work finishes. Pass depends_on with step IDs to wait for upstream steps before starting (fan-in supported). Pass worktree: true when delegating parallel code edits so teammates do not overwrite each other's files.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -421,6 +424,15 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     "acceptance_criteria": {"type": "string"},
                     "artifacts": {"type": "array", "items": artifact_schema()},
                     "notify_on_complete": {"type": "boolean", "default": true},
+                    "depends_on": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional step IDs in this assignment that must finish before this Knight starts (fan-in supported)."
+                    },
+                    "worktree": {
+                        "type": "boolean",
+                        "description": "Run this Knight in an isolated git worktree so parallel code edits do not conflict."
+                    },
                     "bot": {"type": "string"},
                     "instructions": {"type": "string", "maxLength": MAX_BODY_CHARS},
                     "role_label": {"type": "string"},
@@ -428,6 +440,36 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     "model": {"type": "string"}
                 },
                 "required": ["bot", "instructions"]
+            }),
+        },
+        ToolSpec {
+            name: "bot_propose_knight",
+            description: "Ask the owner on an approval card to create a missing specialist knight when a task calls for one that does not exist. Always waits for owner approval; access is capped at the caller's level (defaults to approval-required).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "maxLength": 80},
+                    "purpose": {"type": "string", "maxLength": 1000},
+                    "instructions": {"type": "string", "maxLength": 16000, "description": "Proposed SOUL.md instructions for the specialist knight."},
+                    "reason": {"type": "string", "maxLength": 1000, "description": "Why this specialist is needed for the current task."},
+                    "project_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+                    "agent_id": {"type": "string", "maxLength": MAX_ID_CHARS},
+                    "model": {"type": "string", "maxLength": MAX_ID_CHARS},
+                    "access": {"type": "string", "enum": ["approval-required", "auto-accept-edits", "auto", "full-access"]}
+                },
+                "required": ["name", "purpose", "instructions"]
+            }),
+        },
+        ToolSpec {
+            name: "bot_request_unpause",
+            description: "Ask the owner on an approval card to resume a paused knight so it can participate in the current task. Always waits for owner approval.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "bot": {"type": "string", "maxLength": MAX_ID_CHARS, "description": "The paused knight's id, slug, or name."},
+                    "reason": {"type": "string", "maxLength": 1000, "description": "Why this knight should be resumed."}
+                },
+                "required": ["bot"]
             }),
         },
         ToolSpec {
@@ -948,6 +990,20 @@ pub(super) async fn bot_item_add(ctx: &ToolContext, args: &Value) -> ToolResult 
     ctx.state.automation_hub.publish(HubEvent::BotsChanged);
     // An added item never waited on the owner before, so a question is always worth telling them.
     if item.status == BotItemStatus::NeedsYou {
+        if let Ok(Some(run)) = ctx
+            .state
+            .store
+            .active_bot_run_for_thread(&ctx.session.thread_id)
+            .await
+            && let (Some(assignment_id), Some(step_id)) =
+                (run.assignment_id.as_deref(), run.assignment_step_id.as_deref())
+        {
+            let _ = ctx
+                .state
+                .store
+                .set_bot_item_assignment(&item.id, assignment_id, step_id)
+                .await;
+        }
         notify_needs_you(ctx, &bot, &item).await;
     }
     ToolResult::Ok(json!({
@@ -1034,6 +1090,20 @@ pub(super) async fn bot_item_update(ctx: &ToolContext, args: &Value) -> ToolResu
     }
     ctx.state.automation_hub.publish(HubEvent::BotsChanged);
     if item.status == BotItemStatus::NeedsYou && existing.status != BotItemStatus::NeedsYou {
+        if let Ok(Some(run)) = ctx
+            .state
+            .store
+            .active_bot_run_for_thread(&ctx.session.thread_id)
+            .await
+            && let (Some(assignment_id), Some(step_id)) =
+                (run.assignment_id.as_deref(), run.assignment_step_id.as_deref())
+        {
+            let _ = ctx
+                .state
+                .store
+                .set_bot_item_assignment(&item.id, assignment_id, step_id)
+                .await;
+        }
         notify_needs_you(ctx, &bot, &item).await;
     }
     ToolResult::Ok(json!({
@@ -1421,7 +1491,17 @@ async fn assignment_context(
         Err(e) => return Err(e),
     };
     let Some(id) = id.or_else(|| run.as_ref().and_then(|r| r.assignment_id.clone())) else {
-        return Ok((run, None));
+        // Direct user chats inside a knight's thread don't have an active bot_run, so reuse the
+        // latest open assignment led from this thread so multiple delegations group together.
+        match ctx
+            .state
+            .store
+            .latest_open_assignment_for_lead_thread(&caller.id, &ctx.session.thread_id)
+            .await
+        {
+            Ok(found) => return Ok((run, found)),
+            Err(e) => return Err(e.to_string()),
+        }
     };
     let a = match ctx.state.store.get_bot_assignment(&id).await {
         Ok(a) => a,
@@ -1461,14 +1541,24 @@ pub(super) async fn bot_artifact_attach(ctx: &ToolContext, args: &Value) -> Tool
         .as_ref()
         .filter(|r| r.assignment_id.as_ref() == Some(&a.id))
         .and_then(|r| r.assignment_step_id.as_deref());
+    let extra_root = ctx
+        .state
+        .store
+        .get_thread(&ctx.session.thread_id)
+        .await
+        .ok()
+        .and_then(|t| t.worktree_path);
     let file = tool_value!(
         engine::prepare_artifact(
             &ctx.state,
-            &a.id,
-            step,
-            a.project_id.as_deref(),
-            Some(&caller),
-            run.as_ref().map(|r| r.id.clone()),
+            engine::ArtifactScope {
+                assignment_id: &a.id,
+                step_id: step,
+                project: a.project_id.as_deref(),
+                producer: Some(&caller),
+                run: run.as_ref().map(|r| r.id.clone()),
+                extra_root: extra_root.as_deref(),
+            },
             input
         )
         .await
@@ -1589,23 +1679,103 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
     }
 
     let (active, assignment) = tool_value!(assignment_context(ctx, &caller, args).await);
+    let model_override = match model_override {
+        Some(sel) => Some(sel),
+        None => assignment
+            .as_ref()
+            .and_then(|a| a.model_overrides.as_ref())
+            .and_then(|m| m.get(&peer.id))
+            .cloned(),
+    };
+    let mut depends_on: Vec<String> = Vec::new();
+    match args.get("depends_on") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(single)) => {
+            let trimmed = single.trim();
+            if !trimmed.is_empty() {
+                depends_on.push(trimmed.to_string());
+            }
+        }
+        Some(Value::Array(values)) => {
+            for value in values {
+                let Some(raw) = value.as_str() else {
+                    return ToolResult::Err("`depends_on` items must be step ID strings".into());
+                };
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() && !depends_on.iter().any(|existing| existing == trimmed) {
+                    depends_on.push(trimmed.to_string());
+                }
+            }
+        }
+        Some(_) => {
+            return ToolResult::Err("`depends_on` must be an array of step ID strings".into());
+        }
+    }
+    let use_worktree = match args.get("worktree") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return ToolResult::Err("`worktree` must be a boolean".into()),
+    };
+    if !depends_on.is_empty() {
+        let Some(ref a) = assignment else {
+            return ToolResult::Err(
+                "`depends_on` requires an existing assignment with those step IDs".into(),
+            );
+        };
+        for dep_id in &depends_on {
+            let Some(dep_step) = a.steps.iter().find(|s| &s.id == dep_id) else {
+                return ToolResult::Err(format!(
+                    "Unknown dependency step '{dep_id}' in this assignment."
+                ));
+            };
+            if matches!(
+                dep_step.status,
+                BotAssignmentStepStatus::Failed | BotAssignmentStepStatus::Cancelled
+            ) {
+                return ToolResult::Err(format!(
+                    "Dependency step '{dep_id}' already failed or was cancelled."
+                ));
+            }
+        }
+    }
+    let mut waiting_on_deps = false;
     let mut assignment_id = assignment.as_ref().map(|a| a.id.clone());
     let mut step_id = None;
     let mut artifact_ids = Vec::new();
     let tracked = assignment.is_some()
+        || !depends_on.is_empty()
+        || use_worktree
         || ["artifacts", "acceptance_criteria", "notify_on_complete"]
             .iter()
             .any(|key| args.get(*key).is_some());
     let mut assignment_guard = None;
+    let caller_worktree = ctx
+        .state
+        .store
+        .get_thread(&ctx.session.thread_id)
+        .await
+        .ok()
+        .and_then(|t| t.worktree_path);
     if tracked && wake {
         let notify = match args.get("notify_on_complete") {
-            None | Some(Value::Null) => false,
+            None | Some(Value::Null) => kind == BotMessageKind::Handoff,
             Some(Value::Bool(b)) => *b,
             _ => return ToolResult::Err("notify_on_complete must be boolean".into()),
         };
         let project = match &assignment {
             Some(a) => a.project_id.clone(),
-            None => resolve_inherited_project_context(ctx, &peer).await.0,
+            None => match resolve_inherited_project_context(ctx, &peer).await.0 {
+                Some(pid) => Some(pid),
+                None => match ctx.state.store.get_thread(&ctx.session.thread_id).await {
+                    Ok(t)
+                        if !t.is_on_bot_page()
+                            && crate::bot_rpc::works_in(&peer, &t.project_id) =>
+                    {
+                        Some(t.project_id)
+                    }
+                    _ => None,
+                },
+            },
         };
         if project
             .as_ref()
@@ -1619,6 +1789,8 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
             role_label: tool_value!(optional_text(args, "role_label", 200)),
             acceptance_criteria: tool_value!(optional_text(args, "acceptance_criteria", 16000)),
             assigned_by_bot_id: Some(caller.id.clone()),
+            depends_on_step_ids: depends_on.clone(),
+            use_worktree,
             model_override: model_override.clone(),
             notify_parent_on_complete: notify,
             ..Default::default()
@@ -1627,9 +1799,12 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
             Some(v) => tool_value!(serde_json::from_value(v.clone())),
             None => vec![],
         };
+        let target_assignment_id = match assignment_id.clone() {
+            Some(id) => id,
+            None => uuid::Uuid::new_v4().to_string(),
+        };
         let mut artifacts = Vec::new();
-        for mut file in files {
-            file.intended_for_bot_id = Some(peer.id.clone());
+        for file in files {
             let source = active
                 .as_ref()
                 .filter(|r| r.assignment_id == assignment_id)
@@ -1637,11 +1812,14 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
             artifacts.push(tool_value!(
                 engine::prepare_artifact(
                     &ctx.state,
-                    assignment_id.as_deref().map_or("", |v| v),
-                    source,
-                    project.as_deref(),
-                    Some(&caller),
-                    active.as_ref().map(|r| r.id.clone()),
+                    engine::ArtifactScope {
+                        assignment_id: &target_assignment_id,
+                        step_id: source,
+                        project: project.as_deref(),
+                        producer: Some(&caller),
+                        run: active.as_ref().map(|r| r.id.clone()),
+                        extra_root: caller_worktree.as_deref(),
+                    },
                     file
                 )
                 .await
@@ -1654,6 +1832,32 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
                     .lock(&format!("bot-assignment:{}", a.id))
                     .await,
             );
+            // Reload under the assignment lock so we never miss a dependency completing right before insert.
+            let fresh = tool_value!(ctx.state.store.get_bot_assignment(&a.id).await);
+            if !depends_on.is_empty() {
+                for dep_id in &depends_on {
+                    let Some(dep_step) = fresh.steps.iter().find(|s| &s.id == dep_id) else {
+                        return ToolResult::Err(format!(
+                            "Unknown dependency step '{dep_id}' in this assignment."
+                        ));
+                    };
+                    if matches!(
+                        dep_step.status,
+                        BotAssignmentStepStatus::Failed | BotAssignmentStepStatus::Cancelled
+                    ) {
+                        return ToolResult::Err(format!(
+                            "Dependency step '{dep_id}' already failed or was cancelled."
+                        ));
+                    }
+                }
+                waiting_on_deps = depends_on.iter().any(|dep_id| {
+                    fresh
+                        .steps
+                        .iter()
+                        .find(|s| &s.id == dep_id)
+                        .is_some_and(|s| s.status != BotAssignmentStepStatus::Done)
+                });
+            }
             for file in artifacts {
                 artifact_ids.push(
                     tool_value!(ctx.state.store.attach_bot_assignment_artifact(file).await).id,
@@ -1666,6 +1870,7 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
                 ctx.state
                     .store
                     .create_bot_assignment(kingscode_core::NewBotAssignment {
+                        id: Some(target_assignment_id),
                         title: match &subject {
                             Some(v) => v.clone(),
                             None => format!("{} to {}", caller.name, peer.name),
@@ -1674,10 +1879,12 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
                         acceptance_criteria: None,
                         mode: kingscode_protocol::BotAssignmentMode::Lead,
                         lead_bot_id: Some(caller.id.clone()),
+                        lead_thread_id: Some(ctx.session.thread_id.clone()),
                         project_id: project,
                         source_thread_id: Some(ctx.session.thread_id.clone()),
                         source_scope_key: None,
-                        auto_resume_lead: false,
+                        auto_resume_lead: true,
+                        model_overrides: None,
                         steps: vec![step],
                         artifacts
                     })
@@ -1697,7 +1904,7 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         .record_bot_message(NewBotMessage {
             assignment_id: assignment_id.clone(),
             step_id: step_id.clone(),
-            delivery_state: None,
+            delivery_state: waiting_on_deps.then_some(BotDeliveryState::Pending),
             artifact_ids: artifact_ids.clone(),
             from_bot_id: caller.id.clone(),
             to_bot_id: peer.id.clone(),
@@ -1715,6 +1922,27 @@ pub(super) async fn bot_message_peer(ctx: &ToolContext, args: &Value) -> ToolRes
         Err(err) => return ToolResult::Err(format!("Could not record message: {err}")),
     };
     drop(send_guard);
+
+    if waiting_on_deps {
+        drop(assignment_guard);
+        ctx.state
+            .automation_hub
+            .publish(HubEvent::BotMessagesChanged);
+        ctx.state.automation_hub.publish(HubEvent::BotsChanged);
+        return ToolResult::Ok(json!({
+            "messageId": recorded.id,
+            "to": peer.name,
+            "toSlug": peer.slug,
+            "woke": false,
+            "assignmentId": assignment_id,
+            "stepId": step_id,
+            "artifactIds": artifact_ids,
+            "queued": false,
+            "deliveryState": "pending",
+            "waitingOn": depends_on,
+            "depth": next_depth,
+        }));
+    }
 
     let mut woke_run_id: Option<String> = None;
     let mut wake_error: Option<String> = None;
@@ -1932,6 +2160,235 @@ async fn resolve_peer_model_override(
         instance_id: Some(agent_id),
         model: model_trimmed,
         options: None,
+    }))
+}
+
+async fn bot_rpc_call(
+    state: &std::sync::Arc<crate::DaemonState>,
+    method: &str,
+    params: Value,
+) -> Result<Value, String> {
+    let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
+    let subs = crate::ws::ConnectionSubscriptions::new();
+    let reply_tx = out_tx.downgrade();
+    match Box::pin(crate::bot_rpc::dispatch(
+        state, method, params, &reply_tx, 0, &subs,
+    ))
+    .await
+    {
+        Ok(value) => Ok(value),
+        Err(err) => Err(format!("{}: {}", err.code, err.message)),
+    }
+}
+
+fn parse_runtime_mode_arg(raw: Option<&str>) -> Result<RuntimeMode, String> {
+    match raw {
+        None | Some("approval-required") => Ok(RuntimeMode::ApprovalRequired),
+        Some("auto-accept-edits") => Ok(RuntimeMode::AutoAcceptEdits),
+        Some("auto") => Ok(RuntimeMode::Auto),
+        Some("full-access") => Ok(RuntimeMode::FullAccess),
+        Some(other) => Err(format!("Unknown access mode '{other}'")),
+    }
+}
+
+pub(super) async fn bot_propose_knight(ctx: &ToolContext, args: &Value) -> ToolResult {
+    let caller = tool_value!(calling_bot(ctx).await);
+    let thread = tool_value!(ctx.state.store.get_thread(&ctx.session.thread_id).await);
+    let name = tool_value!(required_text(args, "name", 80));
+    let purpose = tool_value!(required_text(args, "purpose", 1_000));
+    let instructions = tool_value!(required_text(args, "instructions", 16_000));
+    let reason = tool_value!(optional_text(args, "reason", 1_000));
+    let access_raw = tool_value!(optional_text(args, "access", 64));
+    let access = tool_value!(parse_runtime_mode_arg(access_raw.as_deref()));
+    if super::delegation::runtime_mode_rank(access)
+        > super::delegation::runtime_mode_rank(caller.runtime_mode)
+    {
+        return ToolResult::Err(
+            "Cannot propose a knight with more access than the calling knight has.".into(),
+        );
+    }
+    let (active, assignment) = tool_value!(assignment_context(ctx, &caller, args).await);
+    let requested_projects: Vec<String> = match args.get("project_ids") {
+        None | Some(Value::Null) => match assignment.as_ref().and_then(|a| a.project_id.clone()) {
+            Some(pid) => vec![pid],
+            None => caller.project_ids.clone(),
+        },
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(id) = item.as_str() else {
+                    return ToolResult::Err("`project_ids` must be strings".into());
+                };
+                if !crate::bot_rpc::works_in(&caller, id) {
+                    return ToolResult::Err(
+                        "Cannot propose a knight with access to a project you cannot access."
+                            .into(),
+                    );
+                }
+                out.push(id.to_string());
+            }
+            out
+        }
+        Some(_) => return ToolResult::Err("`project_ids` must be an array of strings".into()),
+    };
+    if requested_projects.is_empty() && !caller.project_ids.is_empty() {
+        return ToolResult::Err(
+            "Cannot propose an unrestricted knight when you are limited to specific projects."
+                .into(),
+        );
+    }
+    let agent_id = tool_value!(optional_text(args, "agent_id", MAX_ID_CHARS));
+    let model = tool_value!(optional_text(args, "model", MAX_ID_CHARS));
+    let model_selection = agent_id.map(|agent| TaskModelSelection {
+        agent_id: agent.clone(),
+        instance_id: Some(agent),
+        model,
+        options: None,
+    });
+    let excerpt: String = instructions.chars().take(400).collect();
+    let reason_line = reason
+        .as_deref()
+        .map_or_else(String::new, |r| format!("\nReason: {r}"));
+    let question = format!(
+        "{} proposes creating a new specialist knight \"{name}\".\nPurpose: {purpose}\nAccess: {:?}\nProjects: {}{reason_line}\n\nInstructions excerpt:\n{excerpt}",
+        caller.name,
+        access,
+        if requested_projects.is_empty() {
+            "all projects".to_string()
+        } else {
+            requested_projects.join(", ")
+        }
+    );
+    let active_run_id = active
+        .as_ref()
+        .filter(|r| r.assignment_id.is_some())
+        .map(|r| r.id.clone());
+    if let Some(ref run_id) = active_run_id {
+        let _ = ctx
+            .state
+            .store
+            .set_bot_assignment_step_needs_you_by_run(run_id, true)
+            .await;
+        ctx.state
+            .automation_hub
+            .publish(HubEvent::BotAssignmentsChanged);
+    }
+    let decision = super::cloud::ask_to_allow(
+        ctx,
+        &thread,
+        "KingsCode knights",
+        "Create specialist knight?",
+        &question,
+    )
+    .await;
+    if let Some(ref run_id) = active_run_id {
+        let _ = ctx
+            .state
+            .store
+            .set_bot_assignment_step_needs_you_by_run(run_id, false)
+            .await;
+        ctx.state
+            .automation_hub
+            .publish(HubEvent::BotAssignmentsChanged);
+    }
+    if let Err(message) = decision {
+        return ToolResult::Err(message);
+    }
+    let params = json!({
+        "name": name,
+        "purpose": purpose,
+        "soul": instructions,
+        "projectIds": requested_projects,
+        "modelSelection": model_selection,
+        "runtimeMode": access,
+    });
+    let created = tool_value!(bot_rpc_call(&ctx.state, "bots.create", params).await);
+    let Some(bot_val) = created.get("bot") else {
+        return ToolResult::Err("Knight was created but response was missing bot metadata.".into());
+    };
+    ToolResult::Ok(json!({
+        "created": true,
+        "id": bot_val.get("id"),
+        "slug": bot_val.get("slug"),
+        "name": bot_val.get("name"),
+    }))
+}
+
+pub(super) async fn bot_request_unpause(ctx: &ToolContext, args: &Value) -> ToolResult {
+    let caller = tool_value!(calling_bot(ctx).await);
+    let thread = tool_value!(ctx.state.store.get_thread(&ctx.session.thread_id).await);
+    let target_ref = tool_value!(required_text(args, "bot", MAX_ID_CHARS));
+    let peer = tool_value!(resolve_peer_bot(ctx, &caller, &target_ref).await);
+    if !peer.paused {
+        return ToolResult::Ok(json!({
+            "resumed": false,
+            "alreadyActive": true,
+            "id": peer.id,
+            "slug": peer.slug,
+            "name": peer.name,
+        }));
+    }
+    let reason = tool_value!(optional_text(args, "reason", 1_000));
+    let reason_line = reason
+        .as_deref()
+        .map_or_else(String::new, |r| format!("\nReason: {r}"));
+    let question = format!(
+        "{} asks to resume paused knight \"{}\" (@{}).\nPurpose: {}\nAccess: {:?}{reason_line}",
+        caller.name, peer.name, peer.slug, peer.purpose, peer.runtime_mode
+    );
+    let active_run_id = ctx
+        .state
+        .store
+        .active_bot_run_for_thread(&ctx.session.thread_id)
+        .await
+        .ok()
+        .flatten()
+        .filter(|r| r.assignment_id.is_some())
+        .map(|r| r.id);
+    if let Some(ref run_id) = active_run_id {
+        let _ = ctx
+            .state
+            .store
+            .set_bot_assignment_step_needs_you_by_run(run_id, true)
+            .await;
+        ctx.state
+            .automation_hub
+            .publish(HubEvent::BotAssignmentsChanged);
+    }
+    let decision = super::cloud::ask_to_allow(
+        ctx,
+        &thread,
+        "KingsCode knights",
+        "Resume paused knight?",
+        &question,
+    )
+    .await;
+    if let Some(ref run_id) = active_run_id {
+        let _ = ctx
+            .state
+            .store
+            .set_bot_assignment_step_needs_you_by_run(run_id, false)
+            .await;
+        ctx.state
+            .automation_hub
+            .publish(HubEvent::BotAssignmentsChanged);
+    }
+    if let Err(message) = decision {
+        return ToolResult::Err(message);
+    }
+    let _ = tool_value!(
+        bot_rpc_call(
+            &ctx.state,
+            "bots.setPaused",
+            json!({ "id": peer.id, "paused": false })
+        )
+        .await
+    );
+    ToolResult::Ok(json!({
+        "resumed": true,
+        "id": peer.id,
+        "slug": peer.slug,
+        "name": peer.name,
     }))
 }
 

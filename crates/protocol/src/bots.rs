@@ -1374,6 +1374,15 @@ pub struct BotAssignmentArtifactInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub intended_for_bot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mime_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub data_base64: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1404,6 +1413,11 @@ pub struct BotAssignmentStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub depends_on_step_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub depends_on_step_ids: Vec<String>,
+    #[serde(default)]
+    pub use_worktree: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub run_id: Option<String>,
@@ -1462,6 +1476,9 @@ pub struct BotAssignment {
     pub auto_resume_lead: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub model_overrides: Option<std::collections::BTreeMap<String, TaskModelSelection>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub final_summary: Option<String>,
     pub steps: Vec<BotAssignmentStep>,
     pub artifacts: Vec<BotAssignmentArtifact>,
@@ -1488,6 +1505,12 @@ pub struct BotAssignmentStepInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model_override: Option<TaskModelSelection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub depends_on_step_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub use_worktree: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1516,6 +1539,9 @@ pub struct BotAssignmentCreateInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_scope_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model_overrides: Option<std::collections::BTreeMap<String, TaskModelSelection>>,
     pub steps: Vec<BotAssignmentStepInput>,
     #[serde(default)]
     #[ts(as = "Option<Vec<BotAssignmentArtifactInput>>", optional)]

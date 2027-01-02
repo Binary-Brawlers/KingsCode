@@ -2068,15 +2068,18 @@ mod assignments {
 
     fn input(bot: &Bot) -> NewBotAssignment {
         NewBotAssignment {
+            id: None,
             title: "Release".into(),
             brief: "Check release".into(),
             acceptance_criteria: None,
             mode: BotAssignmentMode::Lead,
             lead_bot_id: Some(bot.id.clone()),
+            lead_thread_id: None,
             project_id: None,
             source_thread_id: None,
             source_scope_key: Some("scope".into()),
             auto_resume_lead: true,
+            model_overrides: None,
             steps: vec![NewBotAssignmentStep {
                 bot_id: bot.id.clone(),
                 instructions: "Review".into(),
@@ -2464,6 +2467,137 @@ mod assignments {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn fan_in_dependencies_model_overrides_and_needs_you_pause() {
+        let (_dir, store, lead, worker) = setup().await;
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert(lead.id.clone(), lead.model_selection.clone());
+        let mut req = input(&lead);
+        req.mode = BotAssignmentMode::Parallel;
+        req.lead_thread_id = Some("lead-direct".into());
+        req.model_overrides = Some(overrides.clone());
+        req.steps.push(NewBotAssignmentStep {
+            bot_id: worker.id.clone(),
+            instructions: "Work".into(),
+            use_worktree: true,
+            ..Default::default()
+        });
+        let a = ok_or_panic(store.create_bot_assignment(req).await, "create");
+        assert_eq!(a.model_overrides, Some(overrides));
+        let s1 = first(&a.steps).id.clone();
+        let s2 = match a.steps.get(1) {
+            Some(step) => {
+                assert!(step.use_worktree);
+                step.id.clone()
+            }
+            None => panic!("missing second step"),
+        };
+
+        let found = ok_or_panic(
+            store
+                .latest_open_assignment_for_lead_thread(&lead.id, "lead-direct")
+                .await,
+            "lookup lead thread",
+        );
+        assert_eq!(found.as_ref().map(|x| x.id.as_str()), Some(a.id.as_str()));
+
+        let bad_dep = store
+            .add_bot_assignment_step(
+                &a.id,
+                NewBotAssignmentStep {
+                    bot_id: lead.id.clone(),
+                    instructions: "Review".into(),
+                    depends_on_step_ids: vec![s1.clone(), "missing-step".into()],
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(bad_dep.is_err());
+
+        let review = ok_or_panic(
+            store
+                .add_bot_assignment_step(
+                    &a.id,
+                    NewBotAssignmentStep {
+                        bot_id: lead.id.clone(),
+                        instructions: "Review".into(),
+                        depends_on_step_ids: vec![s1.clone(), s2.clone()],
+                        ..Default::default()
+                    },
+                )
+                .await,
+            "fan-in step",
+        );
+        assert_eq!(review.depends_on_step_ids, vec![s1.clone(), s2.clone()]);
+
+        // Failing the second dependency cancels the fan-in step; retrying reopens it.
+        ok_or_panic(
+            store
+                .fail_unstarted_assignment_step(&a.id, &s2, "boom")
+                .await,
+            "fail s2",
+        );
+        ok_or_panic(
+            store.fail_pending_dependent_steps(&a.id, "blocked").await,
+            "cancel blocked",
+        );
+        let blocked = read(&store, &a.id).await;
+        assert_eq!(
+            blocked.steps.get(2).map(|s| s.status),
+            Some(Step::Cancelled)
+        );
+        let reopened = ok_or_panic(store.retry_bot_assignment_step(&a.id, &s2).await, "retry s2");
+        assert_eq!(
+            reopened.steps.get(2).map(|s| s.status),
+            Some(Step::Pending)
+        );
+
+        // Pausing a step on a needs_you item keeps it in needs_you and links the item.
+        let run = ok_or_panic(store.begin_bot_run(&worker.id, None, None).await, "run");
+        ok_or_panic(
+            store
+                .link_bot_assignment_step_run(&s2, &run.id, Step::Running, Delivery::Delivered)
+                .await,
+            "link s2",
+        );
+        let item = ok_or_panic(
+            store
+                .create_bot_item(
+                    &worker.id,
+                    kingscode_core::NewBotItem {
+                        title: "Pick color".into(),
+                        done_means: None,
+                        status: kingscode_protocol::BotItemStatus::NeedsYou,
+                        question: Some(kingscode_protocol::BotItemQuestion {
+                            ask: "Blue or red?".into(),
+                            options: vec!["Blue".into(), "Red".into()],
+                            recommended: None,
+                            only_options: false,
+                        }),
+                        links: Vec::new(),
+                    },
+                    "bot",
+                )
+                .await,
+            "item",
+        );
+        ok_or_panic(store.set_bot_item_assignment(&item.id, &a.id, &s2).await, "link item");
+        assert!(ok_or_panic(store.has_open_needs_you_item_for_step(&s2).await, "open check"));
+        assert_eq!(
+            ok_or_panic(store.get_bot_item_assignment(&item.id).await, "get link"),
+            Some((a.id.clone(), s2.clone()))
+        );
+        ok_or_panic(
+            store
+                .pause_bot_assignment_step_needs_you(&run.id, Some("Waiting for owner"))
+                .await,
+            "pause",
+        );
+        let paused = read(&store, &a.id).await;
+        assert_eq!(paused.status, Status::NeedsYou);
+        assert_eq!(paused.steps.get(1).map(|s| s.status), Some(Step::NeedsYou));
     }
 
     #[tokio::test]

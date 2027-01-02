@@ -2,5 +2,6 @@
 import type { BotAssignmentArtifactInput } from "./BotAssignmentArtifactInput";
 import type { BotAssignmentMode } from "./BotAssignmentMode";
 import type { BotAssignmentStepInput } from "./BotAssignmentStepInput";
+import type { TaskModelSelection } from "./TaskModelSelection";
 
-export type BotAssignmentCreateInput = { title?: string, brief: string, acceptanceCriteria?: string, mode: BotAssignmentMode, leadBotId?: string, autoResumeLead?: boolean, projectId?: string, sourceThreadId?: string, sourceScopeKey?: string, steps: Array<BotAssignmentStepInput>, artifacts?: Array<BotAssignmentArtifactInput>, };
+export type BotAssignmentCreateInput = { title?: string, brief: string, acceptanceCriteria?: string, mode: BotAssignmentMode, leadBotId?: string, autoResumeLead?: boolean, projectId?: string, sourceThreadId?: string, sourceScopeKey?: string, modelOverrides?: { [key in string]?: TaskModelSelection }, steps: Array<BotAssignmentStepInput>, artifacts?: Array<BotAssignmentArtifactInput>, };

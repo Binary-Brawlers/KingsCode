@@ -3605,15 +3605,18 @@ async fn assignment_retry_restarts_ordered_work_and_synthesizes() {
     let a = ok_or_panic(
         store
             .create_bot_assignment(kingscode_core::NewBotAssignment {
+                id: None,
                 title: "Review".into(),
                 brief: "Review".into(),
                 acceptance_criteria: None,
                 mode: kingscode_protocol::BotAssignmentMode::Ordered,
                 lead_bot_id: Some(lead),
+                lead_thread_id: None,
                 project_id: None,
                 source_thread_id: None,
                 source_scope_key: None,
                 auto_resume_lead: true,
+                model_overrides: None,
                 steps: [writer, reviewer]
                     .into_iter()
                     .map(|bot_id| kingscode_core::NewBotAssignmentStep {
@@ -4050,4 +4053,450 @@ async fn steering_a_knight_whose_agent_must_be_interrupted_keeps_its_step() {
         !report.contains("chunk-"),
         "the steered turn reports: {report}"
     );
+}
+
+async fn answer_knight_card(handle: &DaemonHandle, thread_id: &str, decision: &str) -> String {
+    for _ in 0..200 {
+        let pending = handle
+            .state()
+            .store
+            .list_pending_user_inputs(Some(thread_id))
+            .await;
+        if let Some(card) = ok_or_panic(pending, "cards").first() {
+            let params = kingscode_protocol::UserInputRespondParams {
+                thread_id: thread_id.to_string(),
+                request_id: card.id.clone(),
+                action: kingscode_protocol::UserInputAction::Accept,
+                content: Some(json!({ "decision": decision })),
+            };
+            if let Some(answered) =
+                kingscode_daemon::mcp::respond_cloud(handle.state(), &params).await
+            {
+                ok_or_panic(answered, "answer card");
+                return card.requested_schema.to_string();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("no approval card appeared for thread {thread_id}");
+}
+
+#[tokio::test]
+async fn assignment_lead_roster_fan_in_direct_grouping_and_artifact_visibility() {
+    let (_data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let root = ok_or_panic(tempfile::tempdir(), "workspace");
+    ok_or_panic(std::fs::write(root.path().join("notes.md"), b"shared"), "write");
+    let project = call_ok(
+        &mut ws,
+        "project.add",
+        json!({"name":"Site","rootPath":root.path()}),
+    )
+    .await;
+    let lead = assignment_knight(&mut ws, "Hand").await;
+    let worker_a = assignment_knight(&mut ws, "Designer").await;
+    let worker_b = assignment_knight(&mut ws, "Tester").await;
+    let reviewer = assignment_knight(&mut ws, "Karen").await;
+    let paused_bot = assignment_knight(&mut ws, "Sleeper").await;
+    call_ok(
+        &mut ws,
+        "bots.setPaused",
+        json!({"id":paused_bot,"paused":true}),
+    )
+    .await;
+
+    // 1. Lead prompt includes full eligible project roster, paused knights, and Lead protocol.
+    let project_id_str = some_or_panic(
+        project.pointer("/project/id").and_then(Value::as_str),
+        "project.id",
+    );
+    let override_sel = json!({"agentId":"claude-code","instanceId":"claude-code","model":"custom-model"});
+    let mut model_overrides = serde_json::Map::new();
+    model_overrides.insert(reviewer.clone(), override_sel);
+    let lead_created = call_ok(
+        &mut ws,
+        "bots.assignments.create",
+        json!({
+            "mode":"lead",
+            "brief":"Audit the website",
+            "leadBotId":lead,
+            "autoResumeLead":true,
+            "projectId":project_id_str,
+            "modelOverrides": Value::Object(model_overrides),
+            "steps":[{"botId":lead,"roleLabel":"Lead"}]
+        }),
+    )
+    .await;
+    let lead_aid = str_field(
+        some_or_panic(lead_created.get("assignment"), "assignment"),
+        "id",
+        "lead aid",
+    )
+    .to_string();
+    let _ = wait_assignment(&mut ws, &lead_aid, |a| {
+        a.pointer("/steps/0/status") == Some(&json!("done"))
+    })
+    .await;
+    let lead_prompt = told(&handle, &mut ws, &lead).await;
+    assert!(lead_prompt.contains("@designer"), "{lead_prompt}");
+    assert!(lead_prompt.contains("@tester"), "{lead_prompt}");
+    assert!(lead_prompt.contains("@karen"), "{lead_prompt}");
+    assert!(lead_prompt.contains("@sleeper"), "{lead_prompt}");
+    assert!(lead_prompt.contains("<kingscode-lead-protocol>"), "{lead_prompt}");
+
+    // 2. Direct-chat bot_assign_step calls group into ONE assignment bound to lead_thread_id,
+    //    artifacts stay visible to Lead & Reviewer, and fan-in holds reviewer until both finish.
+    let direct_thread = bot_home_thread_id(&mut ws, &lead).await;
+    let token = mcp_token(&handle, &direct_thread).await;
+    let app = build_router(handle.state().clone());
+
+    let blocker_a = ok_or_panic(
+        handle.state().store.begin_bot_run(&worker_a, None, None).await,
+        "block a",
+    );
+    let blocker_b = ok_or_panic(
+        handle.state().store.begin_bot_run(&worker_b, None, None).await,
+        "block b",
+    );
+
+    let (err_a, res_a) = mcp_call_tool(
+        &app,
+        handle.state(),
+        &token,
+        "bot_assign_step",
+        json!({
+            "bot": worker_a,
+            "instructions": "Check UI",
+            "artifacts": [{"kind":"report","title":"UI Notes","note":"v1"}]
+        }),
+    )
+    .await;
+    assert!(!err_a, "{res_a}");
+    let aid = str_field(&res_a, "assignmentId", "aid").to_string();
+    let step_a = str_field(&res_a, "stepId", "step a").to_string();
+
+    let (err_b, res_b) = mcp_call_tool(
+        &app,
+        handle.state(),
+        &token,
+        "bot_assign_step",
+        json!({"bot": worker_b, "instructions": "Check tests"}),
+    )
+    .await;
+    assert!(!err_b, "{res_b}");
+    assert_eq!(res_b.get("assignmentId"), Some(&json!(aid)));
+    let step_b = str_field(&res_b, "stepId", "step b").to_string();
+
+    let (err_r, res_r) = mcp_call_tool(
+        &app,
+        handle.state(),
+        &token,
+        "bot_assign_step",
+        json!({
+            "bot": reviewer,
+            "instructions": "Independent review",
+            "depends_on": [step_a, step_b]
+        }),
+    )
+    .await;
+    assert!(!err_r, "{res_r}");
+    assert_eq!(res_r.get("assignmentId"), Some(&json!(aid)));
+    assert_eq!(res_r.get("woke"), Some(&json!(false)));
+    assert_eq!(res_r.get("deliveryState"), Some(&json!("pending")));
+
+    let (err_s, status) = mcp_call_tool(
+        &app,
+        handle.state(),
+        &token,
+        "bot_assignment_status",
+        json!({"assignment_id": aid}),
+    )
+    .await;
+    assert!(!err_s, "{status}");
+    assert_eq!(
+        status.pointer("/assignment/leadThreadId"),
+        Some(&json!(direct_thread))
+    );
+    assert_eq!(
+        status
+            .pointer("/assignment/artifacts")
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(1)
+    );
+    assert!(
+        status
+            .pointer("/assignment/artifacts/0/intendedForBotId")
+            .is_none()
+    );
+
+    // Finish A only -> reviewer must still be pending.
+    ok_or_panic(
+        handle
+            .state()
+            .store
+            .finish_bot_run(&blocker_a.id, kingscode_protocol::BotRunStatus::Done, None, None)
+            .await,
+        "release a",
+    );
+    call_ok(&mut ws, "bots.setPaused", json!({"id":worker_a,"paused":false})).await;
+    let mid = wait_assignment(&mut ws, &aid, |a| {
+        a.pointer("/steps/0/status") == Some(&json!("done"))
+    })
+    .await;
+    assert_eq!(mid.pointer("/steps/2/status"), Some(&json!("pending")));
+
+    // Finish B -> reviewer wakes and runs, then Lead gets woken to review results.
+    ok_or_panic(
+        handle
+            .state()
+            .store
+            .finish_bot_run(&blocker_b.id, kingscode_protocol::BotRunStatus::Done, None, None)
+            .await,
+        "release b",
+    );
+    call_ok(&mut ws, "bots.setPaused", json!({"id":worker_b,"paused":false})).await;
+    let done = wait_assignment(&mut ws, &aid, |a| {
+        a.pointer("/steps/2/status") == Some(&json!("done"))
+            && a.pointer("/steps/3/status") == Some(&json!("done"))
+    })
+    .await;
+    assert_eq!(done.pointer("/steps/2/botId"), Some(&json!(reviewer)));
+    assert_eq!(done.pointer("/steps/3/botId"), Some(&json!(lead)));
+    assert_eq!(
+        done.pointer("/steps/3/threadId"),
+        Some(&json!(direct_thread))
+    );
+}
+
+#[tokio::test]
+async fn assignment_needs_you_pauses_and_resumes_same_step() {
+    let (_data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let worker = assignment_knight(&mut ws, "Asker").await;
+    let fake = ok_or_panic(fake_claude_cli_bin_path(), "fixture");
+    handle.state().agent_manager.set_agent_override(
+        "claude-code",
+        fake.to_string_lossy().into_owned(),
+        vec!["--fake-startup-delay-ms".into(), "2500".into()],
+    );
+    let created = call_ok(
+        &mut ws,
+        "bots.assignments.create",
+        json!({"mode":"ordered","brief":"Decide layout","steps":[{"botId":worker}]}),
+    )
+    .await;
+    let id = str_field(
+        some_or_panic(created.get("assignment"), "assignment"),
+        "id",
+        "id",
+    )
+    .to_string();
+    let started = wait_assignment(&mut ws, &id, |a| a.pointer("/steps/0/threadId").is_some()).await;
+    let step_id = str_field(
+        some_or_panic(started.pointer("/steps/0"), "step 0"),
+        "id",
+        "step id",
+    )
+    .to_string();
+    let thread = str_field(
+        some_or_panic(started.pointer("/steps/0"), "step 0"),
+        "threadId",
+        "thread",
+    )
+    .to_string();
+    let token = mcp_token(&handle, &thread).await;
+    let app = build_router(handle.state().clone());
+    let (err, added) = mcp_call_tool(
+        &app,
+        handle.state(),
+        &token,
+        "bot_item_add",
+        json!({
+            "title": "Layout choice",
+            "question": {"ask": "Grid or list?", "options": ["Grid", "List"]}
+        }),
+    )
+    .await;
+    assert!(!err, "{added}");
+    assert_eq!(added.get("status"), Some(&json!("needs_you")));
+
+    // Wait for the initial turn to finish — step must stay paused in needs_you (NOT done!).
+    let paused = wait_assignment(&mut ws, &id, |a| {
+        a.pointer("/steps/0/status") == Some(&json!("needs_you"))
+    })
+    .await;
+    assert_eq!(paused.get("status"), Some(&json!("needs_you")));
+    tokio::time::sleep(Duration::from_millis(3200)).await;
+    let still_paused = wait_assignment(&mut ws, &id, |a| {
+        a.pointer("/steps/0/status") == Some(&json!("needs_you"))
+    })
+    .await;
+    assert_eq!(still_paused.get("status"), Some(&json!("needs_you")));
+
+    let items = call_ok(&mut ws, "bots.items.list", json!({"id": worker})).await;
+    let item_id = str_field(
+        some_or_panic(items.pointer("/items/0"), "item 0"),
+        "id",
+        "item id",
+    )
+    .to_string();
+
+    handle.state().agent_manager.set_agent_override(
+        "claude-code",
+        fake.to_string_lossy().into_owned(),
+        vec![],
+    );
+    call_ok(
+        &mut ws,
+        "bots.items.answer",
+        json!({"id": item_id, "answer": "Grid"}),
+    )
+    .await;
+
+    let done = wait_assignment(&mut ws, &id, |a| a.get("status") == Some(&json!("done"))).await;
+    assert_eq!(done.pointer("/steps/0/id"), Some(&json!(step_id)));
+    assert_eq!(done.pointer("/steps/0/threadId"), Some(&json!(thread)));
+}
+
+#[tokio::test]
+async fn bot_propose_knight_and_request_unpause_require_approval_and_cap_access() {
+    let (_data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let caller = assignment_knight(&mut ws, "Captain").await;
+    call_ok(
+        &mut ws,
+        "bots.update",
+        json!({"id": caller, "runtimeMode": "approval-required"}),
+    )
+    .await;
+    let paused = assignment_knight(&mut ws, "Resting").await;
+    call_ok(&mut ws, "bots.setPaused", json!({"id": paused, "paused": true})).await;
+    let thread = bot_home_thread_id(&mut ws, &caller).await;
+    let token = mcp_token(&handle, &thread).await;
+    let app = build_router(handle.state().clone());
+
+    // Refuse privilege escalation without even showing an approval card.
+    let (err, escalated) = mcp_call_tool(
+        &app,
+        handle.state(),
+        &token,
+        "bot_propose_knight",
+        json!({
+            "name": "Overpowered",
+            "purpose": "Test",
+            "instructions": "Test instructions",
+            "access": "full-access"
+        }),
+    )
+    .await;
+    assert!(err);
+    assert!(escalated.to_string().contains("more access"), "{escalated}");
+
+    // Deny create -> knight is not created.
+    let ((deny_err, _), _) = tokio::join!(
+        mcp_call_tool(
+            &app,
+            handle.state(),
+            &token,
+            "bot_propose_knight",
+            json!({
+                "name": "SEO Audit",
+                "purpose": "Audits SEO",
+                "instructions": "Check meta tags"
+            }),
+        ),
+        answer_knight_card(&handle, &thread, "deny")
+    );
+    assert!(deny_err);
+
+    // Allow create -> knight is created.
+    let ((allow_err, created), _) = tokio::join!(
+        mcp_call_tool(
+            &app,
+            handle.state(),
+            &token,
+            "bot_propose_knight",
+            json!({
+                "name": "SEO Audit",
+                "purpose": "Audits SEO",
+                "instructions": "Check meta tags"
+            }),
+        ),
+        answer_knight_card(&handle, &thread, "allow")
+    );
+    assert!(!allow_err, "{created}");
+    assert_eq!(created.get("created"), Some(&json!(true)));
+
+    // Allow unpause -> paused knight becomes active.
+    let ((unpause_err, resumed), _) = tokio::join!(
+        mcp_call_tool(
+            &app,
+            handle.state(),
+            &token,
+            "bot_request_unpause",
+            json!({"bot": paused, "reason": "Needed for audit"}),
+        ),
+        answer_knight_card(&handle, &thread, "allow")
+    );
+    assert!(!unpause_err, "{resumed}");
+    assert_eq!(resumed.get("resumed"), Some(&json!(true)));
+}
+
+#[tokio::test]
+async fn bots_assign_from_normal_chat_starts_tracked_assignment() {
+    let (_data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let root = ok_or_panic(tempfile::tempdir(), "workspace");
+    let project = call_ok(
+        &mut ws,
+        "project.add",
+        json!({"name":"Web","rootPath":root.path()}),
+    )
+    .await;
+    let project_id = some_or_panic(
+        project.pointer("/project/id").and_then(Value::as_str),
+        "project id",
+    );
+    let created_thread = call_ok(
+        &mut ws,
+        "thread.create",
+        json!({"projectId": project_id, "title": "Normal chat"}),
+    )
+    .await;
+    let thread_id = some_or_panic(
+        created_thread.pointer("/thread/id").and_then(Value::as_str),
+        "thread id",
+    );
+    let lead = assignment_knight(&mut ws, "Hand").await;
+    let reviewer = assignment_knight(&mut ws, "Karen").await;
+    let token = mcp_token(&handle, thread_id).await;
+    let app = build_router(handle.state().clone());
+
+    let ((err, result), _) = tokio::join!(
+        mcp_call_tool(
+            &app,
+            handle.state(),
+            &token,
+            "bots_assign",
+            json!({
+                "brief": "Audit the marketing site",
+                "lead_bot": lead,
+                "teammates": [reviewer],
+                "mode": "lead"
+            }),
+        ),
+        async {
+            answer_knight_card(&handle, thread_id, "allow").await;
+            answer_knight_card(&handle, thread_id, "allow").await;
+        }
+    );
+    assert!(!err, "{result}");
+    let aid = str_field(&result, "assignmentId", "assignmentId").to_string();
+    let done = wait_assignment(&mut ws, &aid, |a| {
+        a.pointer("/steps/0/status") == Some(&json!("done"))
+    })
+    .await;
+    assert_eq!(done.get("sourceThreadId"), Some(&json!(thread_id)));
+    assert_eq!(done.get("projectId"), Some(&json!(project_id)));
 }

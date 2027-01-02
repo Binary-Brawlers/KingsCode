@@ -233,11 +233,14 @@ async fn assignment_rpc(
             let file = rpc_value!(
                 engine::prepare_artifact(
                     state,
-                    &a.id,
-                    input.step_id.as_deref(),
-                    a.project_id.as_deref(),
-                    None,
-                    None,
+                    engine::ArtifactScope {
+                        assignment_id: &a.id,
+                        step_id: input.step_id.as_deref(),
+                        project: a.project_id.as_deref(),
+                        producer: None,
+                        run: None,
+                        extra_root: None,
+                    },
                     input.artifact
                 )
                 .await
@@ -376,6 +379,7 @@ pub(crate) async fn open_bot_chat(
             }
         }
     };
+    let use_worktree = place.is_some_and(|p| p.use_worktree);
     let params = ThreadCreateParams {
         id: None,
         project_id,
@@ -383,12 +387,24 @@ pub(crate) async fn open_bot_chat(
         provider: None,
         provider_agent_id: Some(bot.model_selection.resolved_agent_id()),
         model: bot.model_selection.model.clone(),
-        workspace_mode: Some(WorkspaceMode::Local),
+        workspace_mode: Some(if use_worktree {
+            WorkspaceMode::Worktree
+        } else {
+            WorkspaceMode::Local
+        }),
         runtime_mode: Some(bot.runtime_mode),
         interaction_mode: None,
         branch: None,
-        base_ref: None,
-        worktree_path: Some(folder.clone()),
+        base_ref: if use_worktree {
+            place.and_then(|p| p.base_ref.clone())
+        } else {
+            None
+        },
+        worktree_path: if use_worktree {
+            None
+        } else {
+            Some(folder.clone())
+        },
         start_from_origin: None,
         initial_message: None,
         worktree_submodules: None,
@@ -398,7 +414,8 @@ pub(crate) async fn open_bot_chat(
         Ok(thread) => thread,
         Err(err) => return Err(err),
     };
-    let preamble = match bot_preamble_text(state, bot, &home, Some(&folder)).await {
+    let preamble_folder = thread.worktree_path.as_deref().or(Some(folder.as_str()));
+    let preamble = match bot_preamble_text(state, bot, &home, preamble_folder).await {
         Ok(preamble) => preamble,
         Err(err) => return Err(internal_error(err)),
     };
@@ -446,6 +463,8 @@ pub(crate) async fn run_place(
                 folder: (!crate::scratch::is_scratch_root(state.store.data_dir(), root_path))
                     .then(|| root_path.clone()),
                 asked_from: beside.and_then(|place| place.asked_from),
+                use_worktree: false,
+                base_ref: None,
             },
         }),
         // A chat outside any project, such as a Scratch one, still shows the work asked for in it.
@@ -2353,6 +2372,26 @@ async fn answer_item(state: &Arc<DaemonState>, params: Value) -> Result<Value, R
         "The owner answered item #{} ({}).\nQuestion: {}\nAnswer: {}\nContinue that work.",
         item.number, item.title, ask, answer
     );
+    // If this item paused a knight assignment step, resume that exact step & thread instead of
+    // waking a detached HomeChat run.
+    if let Ok(Some((assignment_id, step_id))) =
+        state.store.get_bot_item_assignment(&item.id).await
+    {
+        match crate::bot_assignments::resume_step_after_answer(
+            state,
+            &assignment_id,
+            &step_id,
+            &prompt,
+        )
+        .await
+        {
+            Ok(true) => return serialize(BotItemMutationResult { item }),
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, item_id = %item.id, "could not resume assignment step after answer");
+            }
+        }
+    }
     let request = crate::bot_runner::BotRunRequest {
         target_thread_id: None,
         assignment_id: None,

@@ -73,6 +73,7 @@ it("prefers the assigning Knight, then the dependency producer", () => {
     status: "done",
     deliveryState: "completed",
     notifyParentOnComplete: false,
+    useWorktree: false,
     createdAt: "",
     updatedAt: "",
   };

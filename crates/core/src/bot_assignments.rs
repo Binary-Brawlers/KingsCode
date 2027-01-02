@@ -23,15 +23,18 @@ pub struct ActiveAssignmentRun {
 
 #[derive(Debug, Clone)]
 pub struct NewBotAssignment {
+    pub id: Option<String>,
     pub title: String,
     pub brief: String,
     pub acceptance_criteria: Option<String>,
     pub mode: BotAssignmentMode,
     pub lead_bot_id: Option<String>,
+    pub lead_thread_id: Option<String>,
     pub project_id: Option<String>,
     pub source_thread_id: Option<String>,
     pub source_scope_key: Option<String>,
     pub auto_resume_lead: bool,
+    pub model_overrides: Option<std::collections::BTreeMap<String, TaskModelSelection>>,
     pub steps: Vec<NewBotAssignmentStep>,
     pub artifacts: Vec<NewBotAssignmentArtifact>,
 }
@@ -44,6 +47,8 @@ pub struct NewBotAssignmentStep {
     pub acceptance_criteria: Option<String>,
     pub assigned_by_bot_id: Option<String>,
     pub depends_on_step_id: Option<String>,
+    pub depends_on_step_ids: Vec<String>,
+    pub use_worktree: bool,
     pub model_override: Option<TaskModelSelection>,
     pub notify_parent_on_complete: bool,
 }
@@ -131,6 +136,18 @@ const ARTIFACTS: &str = "SELECT f.*, p.name AS produced_by_bot_name, t.name AS i
     LEFT JOIN bots t ON t.id = f.intended_for_bot_id";
 
 fn assignment_row(row: &SqliteRow) -> Result<BotAssignment, CoreError> {
+    let model_overrides_raw = value!(row_opt_str(row, "model_overrides_json"));
+    let model_overrides = match model_overrides_raw {
+        Some(raw) => match serde_json::from_str(&raw) {
+            Ok(map) => Some(map),
+            Err(err) => {
+                return Err(CoreError::Serialization(format!(
+                    "decode model_overrides_json: {err}"
+                )));
+            }
+        },
+        None => None,
+    };
     Ok(BotAssignment {
         id: value!(row_str(row, "id")),
         title: value!(row_str(row, "title")),
@@ -146,6 +163,7 @@ fn assignment_row(row: &SqliteRow) -> Result<BotAssignment, CoreError> {
         source_thread_id: value!(row_opt_str(row, "source_thread_id")),
         source_scope_key: value!(row_opt_str(row, "source_scope_key")),
         auto_resume_lead: value!(row_i64(row, "auto_resume_lead")) != 0,
+        model_overrides,
         final_summary: value!(row_opt_str(row, "final_summary")),
         steps: Vec::new(),
         artifacts: Vec::new(),
@@ -156,6 +174,20 @@ fn assignment_row(row: &SqliteRow) -> Result<BotAssignment, CoreError> {
 }
 
 fn step_row(row: &SqliteRow) -> Result<BotAssignmentStep, CoreError> {
+    let depends_on_step_id = value!(row_opt_str(row, "depends_on_step_id"));
+    let depends_on_step_ids_raw = value!(row_opt_str(row, "depends_on_step_ids_json"));
+    let depends_on_step_ids = match depends_on_step_ids_raw {
+        Some(raw) => match serde_json::from_str::<Vec<String>>(&raw) {
+            Ok(ids) => ids,
+            Err(err) => {
+                return Err(CoreError::Serialization(format!(
+                    "decode depends_on_step_ids_json: {err}"
+                )));
+            }
+        },
+        None => depends_on_step_id.clone().into_iter().collect(),
+    };
+    let use_worktree = value!(row_i64(row, "use_worktree")) != 0;
     Ok(BotAssignmentStep {
         id: value!(row_str(row, "id")),
         assignment_id: value!(row_str(row, "assignment_id")),
@@ -170,7 +202,9 @@ fn step_row(row: &SqliteRow) -> Result<BotAssignmentStep, CoreError> {
         delivery_state: value!(parse_delivery(&value!(row_str(row, "delivery_state")))),
         assigned_by_bot_id: value!(row_opt_str(row, "assigned_by_bot_id")),
         assigned_by_bot_name: value!(row_opt_str(row, "assigned_by_bot_name")),
-        depends_on_step_id: value!(row_opt_str(row, "depends_on_step_id")),
+        depends_on_step_id,
+        depends_on_step_ids,
+        use_worktree,
         run_id: value!(row_opt_str(row, "run_id")),
         thread_id: value!(row_opt_str(row, "thread_id")),
         report_summary: value!(row_opt_str(row, "report_summary")),
@@ -245,21 +279,63 @@ async fn insert_step(
         Ok(json) => json,
         Err(err) => return Err(CoreError::Serialization(err.to_string())),
     };
+    let mut normalized_deps: Vec<String> = Vec::new();
+    for raw in step
+        .depends_on_step_id
+        .into_iter()
+        .chain(step.depends_on_step_ids)
+    {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && !normalized_deps.iter().any(|existing| existing == trimmed) {
+            normalized_deps.push(trimmed.to_string());
+        }
+    }
+    let first_dep = normalized_deps.first().cloned();
+    let deps_json = if normalized_deps.is_empty() {
+        None
+    } else {
+        match serde_json::to_string(&normalized_deps) {
+            Ok(json) => Some(json),
+            Err(err) => return Err(CoreError::Serialization(err.to_string())),
+        }
+    };
+    let deps_count = match i64::try_from(normalized_deps.len()) {
+        Ok(count) => count,
+        Err(err) => return Err(CoreError::InvalidInput(err.to_string())),
+    };
+    if let Some(ref deps_json_str) = deps_json {
+        let valid_count: i64 = db!(
+            "validate step dependencies",
+            sqlx::query_scalar(
+                "SELECT COUNT(DISTINCT id) FROM bot_assignment_steps \
+                 WHERE assignment_id = ? AND id IN (SELECT value FROM json_each(?))"
+            )
+            .bind(assignment)
+            .bind(deps_json_str)
+            .fetch_one(&mut *conn)
+        );
+        if valid_count != deps_count {
+            return Err(CoreError::InvalidInput(
+                "dependency outside assignment".into(),
+            ));
+        }
+    }
     let id = Uuid::new_v4().to_string();
     let result = db!("insert assignment step", sqlx::query(
         "INSERT INTO bot_assignment_steps (id, assignment_id, seq, bot_id, role_label, instructions, \
          acceptance_criteria, status, delivery_state, assigned_by_bot_id, depends_on_step_id, \
-         model_override_json, notify_parent_on_complete, created_at_ms, updated_at_ms) \
-         SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?, ?, ?, ? \
+         depends_on_step_ids_json, use_worktree, model_override_json, notify_parent_on_complete, \
+         created_at_ms, updated_at_ms) \
+         SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?, ?, ?, ?, ?, ? \
          FROM bot_assignment_steps WHERE assignment_id = ? \
-         HAVING COUNT(*) < 256 AND (? IS NULL OR COUNT(*) FILTER (WHERE id = ?) = 1)"
+         HAVING COUNT(*) < 256"
     ).bind(&id).bind(assignment).bind(step.bot_id).bind(step.role_label).bind(step.instructions)
-        .bind(step.acceptance_criteria).bind(step.assigned_by_bot_id).bind(&step.depends_on_step_id)
-        .bind(model).bind(step.notify_parent_on_complete).bind(now).bind(now).bind(assignment)
-        .bind(&step.depends_on_step_id).bind(&step.depends_on_step_id).execute(conn));
+        .bind(step.acceptance_criteria).bind(step.assigned_by_bot_id).bind(&first_dep)
+        .bind(&deps_json).bind(step.use_worktree).bind(model).bind(step.notify_parent_on_complete)
+        .bind(now).bind(now).bind(assignment).execute(conn));
     if result.rows_affected() == 0 {
         return Err(CoreError::InvalidInput(
-            "step limit reached or dependency outside assignment".into(),
+            "step limit reached".into(),
         ));
     }
     Ok(id)
@@ -364,7 +440,19 @@ impl CoreStore {
                 "provide 1 to 256 steps and at most 256 initial artifacts".into(),
             ));
         }
-        let id = Uuid::new_v4().to_string();
+        let id = match input.id {
+            Some(id) if !id.trim().is_empty() => id,
+            _ => Uuid::new_v4().to_string(),
+        };
+        let model_overrides_json = match input
+            .model_overrides
+            .filter(|m| !m.is_empty())
+            .map(|m| serde_json::to_string(&m))
+            .transpose()
+        {
+            Ok(json) => json,
+            Err(err) => return Err(CoreError::Serialization(err.to_string())),
+        };
         let mut tx = db!(
             "begin assignment",
             self.db().writer().begin_with("BEGIN IMMEDIATE")
@@ -372,14 +460,20 @@ impl CoreStore {
         let now = now_epoch_ms();
         db!("create assignment", sqlx::query(
             "INSERT INTO bot_assignments (id, title, brief, acceptance_criteria, mode, status, lead_bot_id, \
-             project_id, source_thread_id, source_scope_key, auto_resume_lead, created_at_ms, updated_at_ms) \
-             VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)"
+             lead_thread_id, project_id, source_thread_id, source_scope_key, auto_resume_lead, \
+             model_overrides_json, created_at_ms, updated_at_ms) \
+             VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ).bind(&id).bind(input.title.trim()).bind(input.brief).bind(input.acceptance_criteria)
-            .bind(mode_str(input.mode)).bind(input.lead_bot_id).bind(input.project_id).bind(input.source_thread_id)
-            .bind(input.source_scope_key).bind(input.auto_resume_lead).bind(now).bind(now).execute(&mut *tx));
+            .bind(mode_str(input.mode)).bind(input.lead_bot_id).bind(input.lead_thread_id)
+            .bind(input.project_id).bind(input.source_thread_id).bind(input.source_scope_key)
+            .bind(input.auto_resume_lead).bind(model_overrides_json).bind(now).bind(now)
+            .execute(&mut *tx));
         let mut previous = None;
         for mut step in input.steps {
-            if input.mode == BotAssignmentMode::Ordered && step.depends_on_step_id.is_none() {
+            if input.mode == BotAssignmentMode::Ordered
+                && step.depends_on_step_id.is_none()
+                && step.depends_on_step_ids.is_empty()
+            {
                 step.depends_on_step_id = previous;
             }
             previous = Some(value!(insert_step(&mut tx, &id, step, now).await));
@@ -415,6 +509,77 @@ impl CoreStore {
     ) -> Result<Vec<BotAssignment>, CoreError> {
         self.read_assignments(None, filter, limit.clamp(1, 200))
             .await
+    }
+
+    pub async fn latest_open_assignment_for_lead_thread(
+        &self,
+        bot_id: &str,
+        thread_id: &str,
+    ) -> Result<Option<BotAssignment>, CoreError> {
+        let id = db!(
+            "find open assignment for lead thread",
+            sqlx::query_scalar::<_, String>(
+                "SELECT id FROM bot_assignments \
+                 WHERE status IN ('queued','running','needs_you') \
+                   AND lead_bot_id = ? \
+                   AND (lead_thread_id = ? OR source_thread_id = ?) \
+                 ORDER BY updated_at_ms DESC, rowid DESC LIMIT 1"
+            )
+            .bind(bot_id)
+            .bind(thread_id)
+            .bind(thread_id)
+            .fetch_optional(self.db().reader())
+        );
+        match id {
+            Some(id) => self.get_bot_assignment(&id).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn list_open_assignment_ids_for_lead_thread(
+        &self,
+        thread_id: &str,
+    ) -> Result<Vec<String>, CoreError> {
+        let ids = db!(
+            "list open assignments for lead thread",
+            sqlx::query_scalar::<_, String>(
+                "SELECT id FROM bot_assignments \
+                 WHERE status IN ('queued','running','needs_you') \
+                   AND (lead_thread_id = ? OR source_thread_id = ?) \
+                 ORDER BY updated_at_ms DESC, rowid DESC"
+            )
+            .bind(thread_id)
+            .bind(thread_id)
+            .fetch_all(self.db().reader())
+        );
+        Ok(ids)
+    }
+
+    pub async fn pause_bot_assignment_step_needs_you(
+        &self,
+        run_id: &str,
+        report_summary: Option<&str>,
+    ) -> Result<Option<BotAssignmentStep>, CoreError> {
+        let mut tx = db!("begin step pause", self.db().writer().begin());
+        let now = now_epoch_ms();
+        let id = db!(
+            "pause step needs_you",
+            sqlx::query_scalar::<_, String>(
+                "UPDATE bot_assignment_steps \
+                 SET status = 'needs_you', report_summary = COALESCE(?, report_summary), updated_at_ms = ? \
+                 WHERE run_id = ? AND status NOT IN ('done','failed','cancelled') \
+                 RETURNING assignment_id"
+            )
+            .bind(report_summary)
+            .bind(now)
+            .bind(run_id)
+            .fetch_optional(&mut *tx)
+        );
+        if let Some(id) = &id {
+            value!(recompute_assignment(&mut tx, id, now).await);
+        }
+        db!("commit step pause", tx.commit());
+        self.get_bot_assignment_step_by_run(run_id).await
     }
 
     pub async fn list_open_bot_assignments(&self) -> Result<Vec<BotAssignment>, CoreError> {
@@ -668,7 +833,7 @@ impl CoreStore {
         let link = db!("link step", sqlx::query_as::<_, (String, String)>(
             "UPDATE bot_assignment_steps SET run_id = ?, status = ?, delivery_state = ?, updated_at_ms = ?, \
              started_at_ms = CASE WHEN ? THEN COALESCE(started_at_ms, ?) ELSE started_at_ms END \
-             WHERE id = ? AND (run_id IS NULL OR run_id = ?) AND status NOT IN ('cancelled','done','failed') \
+             WHERE id = ? AND (run_id IS NULL OR run_id = ? OR status = 'needs_you') AND status NOT IN ('cancelled','done','failed') \
              AND assignment_id IN (SELECT id FROM bot_assignments WHERE status <> 'cancelled') \
              RETURNING assignment_id, bot_id"
         ).bind(run_id).bind(step_str(status)).bind(delivery_str(delivery_state)).bind(now)
@@ -916,9 +1081,14 @@ impl CoreStore {
         let mut tx = db!("begin dependency cancellation", self.db().writer().begin());
         let now = now_epoch_ms();
         db!("cancel blocked steps",sqlx::query("WITH RECURSIVE blocked(id) AS (
- SELECT id FROM bot_assignment_steps WHERE assignment_id = ? AND status IN ('failed','cancelled')
- UNION SELECT s.id FROM bot_assignment_steps s JOIN blocked b ON s.depends_on_step_id=b.id WHERE s.assignment_id=? AND s.status='pending')
- UPDATE bot_assignment_steps SET status='cancelled', delivery_state='cancelled', error=?, updated_at_ms=?, finished_at_ms=? WHERE status='pending' AND id IN (SELECT id FROM blocked)").bind(assignment_id).bind(assignment_id).bind(reason).bind(now).bind(now).execute(&mut *tx));
+ SELECT id FROM bot_assignment_steps WHERE assignment_id = ?1 AND status IN ('failed','cancelled')
+ UNION SELECT s.id FROM bot_assignment_steps s JOIN blocked b ON (
+   s.depends_on_step_id = b.id
+   OR (s.depends_on_step_ids_json IS NOT NULL AND EXISTS (
+     SELECT 1 FROM json_each(s.depends_on_step_ids_json) je WHERE je.value = b.id
+   ))
+ ) WHERE s.assignment_id = ?1 AND s.status = 'pending')
+ UPDATE bot_assignment_steps SET status='cancelled', delivery_state='cancelled', error=?2, updated_at_ms=?3, finished_at_ms=?3 WHERE status='pending' AND id IN (SELECT id FROM blocked)").bind(assignment_id).bind(reason).bind(now).execute(&mut *tx));
         value!(recompute_assignment(&mut tx, assignment_id, now).await);
         db!("commit dependency cancellation", tx.commit());
         Ok(())
@@ -970,8 +1140,18 @@ impl CoreStore {
         let now = now_epoch_ms();
         db!("reset step and cancelled dependents", sqlx::query(
             "WITH RECURSIVE downstream(id) AS (
-                SELECT id FROM bot_assignment_steps WHERE assignment_id = ?1 AND depends_on_step_id = ?2
-                UNION SELECT s.id FROM bot_assignment_steps s JOIN downstream d ON s.depends_on_step_id = d.id
+                SELECT id FROM bot_assignment_steps WHERE assignment_id = ?1 AND (
+                    depends_on_step_id = ?2
+                    OR (depends_on_step_ids_json IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM json_each(depends_on_step_ids_json) je WHERE je.value = ?2
+                    ))
+                )
+                UNION SELECT s.id FROM bot_assignment_steps s JOIN downstream d ON (
+                    s.depends_on_step_id = d.id
+                    OR (s.depends_on_step_ids_json IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM json_each(s.depends_on_step_ids_json) je WHERE je.value = d.id
+                    ))
+                )
                 WHERE s.assignment_id = ?1
              )
              UPDATE bot_assignment_steps SET status = 'pending', delivery_state = 'pending',

@@ -245,6 +245,8 @@ fn start<'a>(ctx: &'a ToolContext, name: &str, args: &'a Value) -> Option<ToolFu
         "bot_check_peer" => Box::pin(bots::bot_check_peer(ctx, args)),
         "bot_assignment_status" => Box::pin(bots::bot_assignment_status(ctx, args)),
         "bot_assign_step" => Box::pin(bots::bot_assign_step(ctx, args)),
+        "bot_propose_knight" => Box::pin(bots::bot_propose_knight(ctx, args)),
+        "bot_request_unpause" => Box::pin(bots::bot_request_unpause(ctx, args)),
         "bot_artifact_attach" => Box::pin(bots::bot_artifact_attach(ctx, args)),
         "bot_message_peer" => Box::pin(bots::bot_message_peer(ctx, args)),
         "bot_chats" => Box::pin(bots::bot_chats(ctx, args)),

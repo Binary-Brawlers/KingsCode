@@ -42,13 +42,20 @@ export function stepHandoffSource(
   assignment: BotAssignment,
   step: BotAssignmentStep,
 ): string | null {
-  return (
-    step.assignedByBotName ??
-    (step.dependsOnStepId
-      ? assignment.steps.find((s) => s.id === step.dependsOnStepId)?.botName
-      : undefined) ??
-    null
-  );
+  if (step.assignedByBotName) return step.assignedByBotName;
+  const depIds =
+    step.dependsOnStepIds && step.dependsOnStepIds.length > 0
+      ? step.dependsOnStepIds
+      : step.dependsOnStepId
+        ? [step.dependsOnStepId]
+        : [];
+  if (depIds.length === 0) return null;
+  const names: string[] = [];
+  for (const id of depIds) {
+    const name = assignment.steps.find((s) => s.id === id)?.botName;
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names.length > 0 ? names.join(", ") : null;
 }
 
 export function formatStepDuration(

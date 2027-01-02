@@ -2745,6 +2745,63 @@ impl CoreStore {
         }
     }
 
+    /// Links a bot item to the assignment step that raised it.
+    pub async fn set_bot_item_assignment(
+        &self,
+        item_id: &str,
+        assignment_id: &str,
+        step_id: &str,
+    ) -> Result<(), CoreError> {
+        if let Err(err) = sqlx::query(
+            "UPDATE bot_items SET assignment_id = ?, assignment_step_id = ? WHERE id = ?",
+        )
+        .bind(assignment_id)
+        .bind(step_id)
+        .bind(item_id)
+        .execute(self.db().writer())
+        .await
+        {
+            return Err(db_err("set_bot_item_assignment", err));
+        }
+        Ok(())
+    }
+
+    /// Reads the assignment and step linked to a bot item, if any.
+    pub async fn get_bot_item_assignment(
+        &self,
+        item_id: &str,
+    ) -> Result<Option<(String, String)>, CoreError> {
+        let row = match sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            "SELECT assignment_id, assignment_step_id FROM bot_items WHERE id = ?",
+        )
+        .bind(item_id)
+        .fetch_optional(self.db().reader())
+        .await
+        {
+            Ok(row) => row,
+            Err(err) => return Err(db_err("get_bot_item_assignment", err)),
+        };
+        Ok(match row {
+            Some((Some(assignment_id), Some(step_id))) => Some((assignment_id, step_id)),
+            _ => None,
+        })
+    }
+
+    /// Whether an assignment step still has an unanswered `needs_you` item.
+    pub async fn has_open_needs_you_item_for_step(&self, step_id: &str) -> Result<bool, CoreError> {
+        match sqlx::query_scalar::<_, i64>(
+            "SELECT EXISTS(SELECT 1 FROM bot_items WHERE assignment_step_id = ? AND status = ?)",
+        )
+        .bind(step_id)
+        .bind(bot_item_status_str(BotItemStatus::NeedsYou))
+        .fetch_one(self.db().reader())
+        .await
+        {
+            Ok(flag) => Ok(flag != 0),
+            Err(err) => Err(db_err("has_open_needs_you_item_for_step", err)),
+        }
+    }
+
     /// Reads one event.
     ///
     /// # Errors
