@@ -1,6 +1,6 @@
 ---
 title: Maintenance, archive and diagnostics
-description: Keep your computer awake during runs, recover threads after restarts, clean up storage, restore archived threads and inspect processes.
+description: Keep your computer awake during runs, recover threads after restarts, tune performance, clean up storage, restore archived threads and inspect processes.
 icon: Activity
 ---
 
@@ -18,6 +18,28 @@ In **Settings → Maintenance**:
   - **Battery saver:** also pauses probes when the host or client is running on battery.
   - **Advanced:** customize individual Git fetch, provider health and power check intervals per environment.
 - **Provider update checks:** periodically checks whether newer CLI versions are available for your installed agents.
+
+## Performance and memory
+
+**Settings → General → Performance** controls how much KingsCode keeps ready on this device. Choose a **Performance profile**:
+
+| Profile | What it does |
+| --- | --- |
+| **Balanced** | Keeps recent work ready. This is the default |
+| **Performance** | Keeps more conversations and agents ready, so switching is quicker |
+| **Lightweight** | Uses less memory, refreshes less often and keeps graphics still |
+| **Battery saver** | Like Lightweight, with even fewer refreshes |
+| **Custom** | You set the limits yourself |
+
+When your computer runs low on memory, the desktop app uses smaller limits until there's enough again, whichever profile you chose.
+
+In the desktop app, **Save power on battery** is on by default. On battery, KingsCode then refreshes less often in the background and keeps graphics still. The **Performance** profile never does this, and **Battery saver** always saves power.
+
+These profiles are separate from **Background activity** above, which controls Git and provider checks.
+
+### See what KingsCode is using
+
+Choose **Open task manager** in the same place. In the desktop app it lists KingsCode's processes with their CPU and memory use. **Record 20 seconds** measures how smoothly the app runs while you work, and **Release idle resources** frees memory without touching active work or unsaved drafts. The results stay on your device.
 
 ## Storage and worktree cleanup
 
