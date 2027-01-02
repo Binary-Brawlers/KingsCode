@@ -18,7 +18,6 @@ import {
 } from "~/components/ui/sheet";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { createPanelResizeGuide } from "~/hooks/panelResizeGuide";
 import { useResizeDrag, type ResizeBounds } from "~/hooks/useResizeDrag";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -495,12 +494,32 @@ function useRefreshSidebarBounds(
   }, [readBounds, refresh]);
 }
 
+// The container is fixed, so it can follow the pointer without moving anything else. The gap
+// keeps its width until release, because resizing it rewraps the whole conversation.
+function previewSidebarResize(container: HTMLElement) {
+  const { style } = container;
+  style.transitionProperty = "none";
+  // Above the composer, minimap and terminal it can cover, below the titlebar toggle.
+  style.zIndex = "46";
+  return {
+    move(width: number, visible: boolean) {
+      style.width = `${width}px`;
+      style.translate = visible ? "none" : "-100%";
+    },
+    end() {
+      for (const property of ["width", "translate", "transition-property", "z-index"]) {
+        style.removeProperty(property);
+      }
+    },
+  };
+}
+
 function commitSidebarWidth(
   wrapper: HTMLElement,
   options: SidebarResolvedResizableOptions,
   width: number,
 ) {
-  // The guide already showed the destination. Skip the toggle transition
+  // The drag already showed the destination. Skip the toggle transition
   // through the first paint of the committed width and open state.
   if (wrapper.dataset.panelAnimations === "true") {
     wrapper.dataset.sidebarResizing = "";
@@ -528,20 +547,22 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
   const resize = useResizeDrag<HTMLButtonElement>((event) => {
     if (event.pointerType !== "mouse") return null;
     const wrapper = event.currentTarget.closest<HTMLElement>('[data-slot="sidebar-wrapper"]');
-    if (!wrapper) return null;
-    const guide = createPanelResizeGuide("left");
+    const container = wrapper?.querySelector<HTMLElement>(
+      '[data-slot="sidebar"][data-side="left"] [data-slot="sidebar-container"]',
+    );
+    if (!wrapper || !container) return null;
+    const preview = previewSidebarResize(container);
     readBounds.current = () => ({ min: 0, max: sidebarResizeBounds(options).max });
     let restorePending = false;
     return {
       width: 0,
       edge: "right",
       bounds: readBounds.current(),
-      immediate: true,
       cancelOnInterrupt: true,
       resize(nextWidth) {
         restorePending = nextWidth >= 48;
         const width = Math.max(options.minWidth, nextWidth);
-        guide.move(restorePending ? width : 0);
+        preview.move(width, restorePending);
         return width;
       },
       finish(width, moved) {
@@ -553,7 +574,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
       },
       cleanup() {
         readBounds.current = null;
-        guide.remove();
+        preview.end();
       },
     };
   });
@@ -641,12 +662,11 @@ function SidebarRail({
       Math.min(sidebarContainer.getBoundingClientRect().width, bounds.max),
     );
     let collapsePending = false;
-    const guide = createPanelResizeGuide(side);
+    const preview = previewSidebarResize(sidebarContainer);
     return {
       width,
       edge: side === "left" ? "right" : "left",
       bounds,
-      immediate: true,
       cancelOnInterrupt: canCollapse,
       resize(nextWidth, rawWidth) {
         collapsePending =
@@ -664,7 +684,7 @@ function SidebarRail({
         if (accepted) {
           width = nextWidth;
         }
-        guide.move(collapsePending ? 0 : width);
+        preview.move(width, !collapsePending);
         return width;
       },
       finish(finalWidth, moved) {
@@ -675,7 +695,7 @@ function SidebarRail({
       },
       cleanup() {
         readBounds.current = null;
-        guide.remove();
+        preview.end();
       },
     };
   });

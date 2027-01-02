@@ -4,6 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { page } from "vite-plus/test/browser";
 
 import stylesheet from "~/index.css?inline";
+import {
+  defaultPreferences,
+  savePerformancePreferences,
+  watchPerformancePreferences,
+} from "../../lib/performancePolicy";
 import { act, fakeTimers, render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { SidebarResourceMeters, SidebarResourceMetersRestoreItem } from "./SidebarResourceMeters";
@@ -164,15 +169,35 @@ describe("SidebarResourceMeters", () => {
     expect(screen.container.querySelector("[data-resource-meters]")).not.toBeNull();
   });
 
-  it("does not animate readings, which would keep the whole window redrawing", async () => {
+  it("slides readings without animating layout, and not when graphics should stay still", async () => {
+    const stopWatching = watchPerformancePreferences();
+    using _preferences = {
+      [Symbol.dispose]() {
+        savePerformancePreferences(defaultPreferences);
+        stopWatching();
+      },
+    };
     await using screen = await render(
       <>
         <style>{stylesheet}</style>
+        <style>{"[data-resource-meters] { flex: none; width: 240px }"}</style>
         <Footer />
       </>,
     );
-    const bar = screen.container.querySelector('[role="meter"]')!.firstElementChild!;
-    expect(getComputedStyle(bar).height).toBe("4px");
+    const track = screen.container.querySelector('[role="meter"]')!;
+    const bar = track.firstElementChild!;
+    const style = getComputedStyle(bar);
+    expect(style.height).toBe("4px");
+    expect(style.transitionProperty).not.toContain("width");
+    expect(style.transitionDuration).toBe("0.5s");
+    const box = track.getBoundingClientRect();
+    await vi.waitFor(() =>
+      expect((bar.getBoundingClientRect().right - box.left) / box.width).toBeCloseTo(
+        Number(track.getAttribute("aria-valuenow")) / 100,
+        1,
+      ),
+    );
+    await act(() => savePerformancePreferences({ ...defaultPreferences, profile: "lightweight" }));
     expect(getComputedStyle(bar).transitionDuration).toBe("0s");
   });
 

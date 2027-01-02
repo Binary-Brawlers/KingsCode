@@ -50,16 +50,49 @@ A narrow job works best. "Review new UI changes against our design tokens and fl
   A new knight can see every workspace, use the web and read GitHub unless you change that.
 </Callout>
 
+### Create one from a chat
+
+You can also ask the agent in any ordinary thread:
+
+```text
+Make a knight that reviews our API docs. Give it docs/style-guide.md as a reference.
+```
+
+The agent can create a knight, change one, and add files and links to what it knows. A card shows you each change, and nothing happens until you approve it. Threads in Plan mode can look at your knights but not change them. To let a thread make routine changes without a card, see [Let a thread manage your knights](#let-a-thread-manage-your-knights).
+
 ## Give it work
 
-On the Knights page, choose one or more knights, write the task and choose **Give work**. The button beside it lets you use another model for this task only.
+There are three places to start:
 
-From any thread, type `@` and the knight's name in the composer, then your task. To call a team, mention several:
+- **In a new chat,** type `@` and the knight's name, then your task. The chat becomes a thread of that project, led by the knight.
+- **In a thread you already have,** mention it the same way. What it's doing and its whole report appear in that thread, and the thread's agent can read the report from your next message on.
+- **On the Knights page,** choose one or more knights and a project, write the task and choose **Give work**. Without a project, the work shows on the knight's page only.
 
-- They work at the same time, and the first one you mention leads.
-- Tick **In order** to have them work one after another. Each one gets the previous report.
+Before you send, you can say how you'll know the work is finished under **Done means**, or pick another model for this task only. On the Knights page, both are under **Task options**. In a chat, **Done means** is under **Options**.
 
-Work continues in the background and after a restart. When everyone in a team has finished, choose **Combine reports** in the thread.
+If a knight is busy, new work waits in line and starts by itself.
+
+## Work as a team
+
+Mention several knights, or choose several on the Knights page, then pick how they work:
+
+| Mode | What happens |
+| --- | --- |
+| **In order** | One after another. Each knight gets the report and files of the one before |
+| **Together** | Everyone starts at the same time |
+| **Lead** | Only the lead starts. It hands out the work to the others |
+
+KingsCode suggests a mode and a lead from what you wrote, such as "one after another" or "@rowan leads", and marks its guess **Auto**. Choose another mode, or the crown beside another knight, to change it. If your message doesn't say, they work together. With **Lead summarizes** on, the lead pulls the results into one answer at the end.
+
+### Follow and correct the work
+
+Each assignment has a card on the Knights page with every step, who has it and how long it took.
+
+- **Steer** sends new instructions to one of the knights.
+- **Retry** runs a failed step again, along with the later steps that were cancelled because of it.
+- **Stop** cancels the whole assignment. You can't retry it afterwards.
+
+Assignments carry on after a restart.
 
 ## See who needs you
 
@@ -113,4 +146,4 @@ Under **Limits**, **Before changing something** uses the same levels as [permiss
 
 ## Let a thread manage your knights
 
-Right-click a local thread and choose **Allow managing knights**. Its agent can then create, change, schedule and run knights. It asks you before creating or deleting one, or giving one more access than the thread has.
+Any ordinary thread can change your knights if you approve each change. To skip most of those cards, right-click a local thread and choose **Allow managing knights**. Its agent can then change, schedule and run knights by itself. It still asks before creating or deleting one, or giving one more access than the thread has. Only threads with this turned on can delete knights.
