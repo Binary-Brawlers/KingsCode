@@ -17,18 +17,18 @@ const HELMETS: Readonly<Record<KnightHelmet, string>> = {
 };
 
 const ROOMS: Readonly<Record<KnightRoom, string>> = {
-  Design: msg("Design"),
-  Build: msg("Building"),
-  Read: msg("Reading"),
-  Review: msg("Reviewing"),
-  Write: msg("Writing"),
-  Test: msg("Testing"),
-  Other: msg("Any work"),
+  Design: msg("Design", { $context: "kind of work a room in the castle is for" }),
+  Build: msg("Building", { $context: "kind of work a room in the castle is for" }),
+  Read: msg("Reading", { $context: "kind of work a room in the castle is for" }),
+  Review: msg("Reviewing", { $context: "kind of work a room in the castle is for" }),
+  Write: msg("Writing", { $context: "kind of work a room in the castle is for" }),
+  Test: msg("Testing", { $context: "kind of work a room in the castle is for" }),
+  Other: msg("Any work", { $context: "kind of work a room in the castle is for" }),
 };
 
 const PARTS: Readonly<Record<string, string>> = {
   chest: msg("Chest"),
-  back: msg("Back"),
+  back: msg("Back", { $context: "part of a suit of armour" }),
   shoulders: msg("Shoulders"),
   gloves: msg("Gloves"),
   boots: msg("Boots"),

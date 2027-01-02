@@ -53,7 +53,9 @@ export function CastleSheet({
           className={cn(BUTTON, MAIN, "ml-auto h-8 px-3 text-sm")}
           onClick={() => setOpened(true)}
         >
-          {need.kind === "question" ? gt("Answer") : gt("Open")}
+          {need.kind === "question"
+            ? gt("Answer", { $context: "verb, answers a knight's question" })
+            : gt("Open", { $context: "verb, shows what a knight needs" })}
         </button>
       </Sheet>
     );
