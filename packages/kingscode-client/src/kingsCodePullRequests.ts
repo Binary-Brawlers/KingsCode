@@ -45,6 +45,7 @@ import {
   type IssueListEntry,
   type IssueListInput,
   type IssueListResult,
+  type IssueReactionInput,
   type IssueScopeRef,
   type IssueSetStateInput,
   type IssueState,
@@ -87,6 +88,9 @@ import {
   type PullRequestMergeCapabilities,
   type PullRequestMergeMethod,
   type PullRequestPreview,
+  type PullRequestReaction,
+  type PullRequestReactionContent,
+  type PullRequestReactionInput,
   type PullRequestRef,
   type PullRequestReportStateInput,
   type PullRequestReviewDecision,
@@ -209,7 +213,7 @@ const PULL_REQUEST_CAPABILITIES: PullRequestCapabilities = {
   deleteBranch: true,
   updateMethods: ["merge", "rebase"],
   search: true,
-  reactions: false,
+  reactions: true,
   viewedFiles: "host",
   review: {
     inlineComment: true,
@@ -233,7 +237,7 @@ const ISSUE_CAPABILITIES: IssueCapabilities = {
   comment: true,
   labels: true,
   assignees: true,
-  reactions: false,
+  reactions: true,
   templates: false,
   linkedPullRequests: false,
   events: false,
@@ -687,7 +691,51 @@ export function mapGhPullRequestDetail(
   };
 }
 
-function mapGhIssueComment(raw: unknown): PullRequestComment | null {
+const GH_REACTION_CONTENT: Record<PullRequestReactionContent, string> = {
+  "thumbs-up": "THUMBS_UP",
+  "thumbs-down": "THUMBS_DOWN",
+  laugh: "LAUGH",
+  hooray: "HOORAY",
+  confused: "CONFUSED",
+  heart: "HEART",
+  rocket: "ROCKET",
+  eyes: "EYES",
+};
+const REACTION_BY_GH_CONTENT = new Map(
+  Object.entries(GH_REACTION_CONTENT).map(
+    ([content, ghContent]) => [ghContent, content as PullRequestReactionContent] as const,
+  ),
+);
+
+/** GraphQL `reactionGroups` as contract reactions. GitHub lists every emoji, used or not. */
+function mapGhReactions(raw: unknown, viewer: string | null): PullRequestReaction[] {
+  return asArray(raw).flatMap((entry): PullRequestReaction[] => {
+    const group = asRecord(entry);
+    const reactors = asRecord(group?.reactors);
+    const content = REACTION_BY_GH_CONTENT.get(str(group?.content) ?? "");
+    const total = count(reactors?.totalCount);
+    if (group === null || content === undefined || total === 0) return [];
+    const viewerHasReacted = group.viewerHasReacted === true;
+    const actors = asArray(reactors?.nodes).flatMap((node) => {
+      const login = nonEmpty(asRecord(node)?.login);
+      return login === null || (viewerHasReacted && login === viewer) ? [] : [login];
+    });
+    return [{ content, count: total, actors, viewerHasReacted }];
+  });
+}
+
+/** The reactions on a pull request or issue and, by comment id, on its comments and reviews. */
+interface GhReactions {
+  readonly subject: ReadonlyArray<PullRequestReaction>;
+  readonly byCommentId: ReadonlyMap<string, ReadonlyArray<PullRequestReaction>>;
+}
+
+function commentReactions(id: string, reactions: GhReactions | null) {
+  const found = reactions?.byCommentId.get(id);
+  return found === undefined ? {} : { reactions: found };
+}
+
+function mapGhIssueComment(raw: unknown, reactions: GhReactions | null): PullRequestComment | null {
   const record = asRecord(raw);
   const id = nonEmpty(record?.id);
   const createdAt = nonEmpty(record?.createdAt);
@@ -702,10 +750,11 @@ function mapGhIssueComment(raw: unknown): PullRequestComment | null {
     path: null,
     reviewState: null,
     canEdit: record.viewerDidAuthor === true,
+    ...commentReactions(id, reactions),
   };
 }
 
-function mapGhReview(raw: unknown): PullRequestComment | null {
+function mapGhReview(raw: unknown, reactions: GhReactions | null): PullRequestComment | null {
   const record = asRecord(raw);
   const id = nonEmpty(record?.id);
   const createdAt = nonEmpty(record?.submittedAt);
@@ -724,6 +773,7 @@ function mapGhReview(raw: unknown): PullRequestComment | null {
     url: null,
     path: null,
     reviewState: state.toLowerCase().replace(/_/g, "-"),
+    ...commentReactions(id, reactions),
   };
 }
 
@@ -756,6 +806,7 @@ function mapReviewThreadComment(raw: unknown): PullRequestThreadComment | null {
     editedAt: nonEmpty(record.lastEditedAt),
     url: nonEmpty(record.url),
     reviewUrl: nonEmpty(asRecord(record.pullRequestReview)?.url),
+    reactions: mapGhReactions(record.reactionGroups, null),
     canEdit: record.viewerCanUpdate === true,
   };
 }
@@ -796,15 +847,19 @@ export function mapGhReviewThreads(raw: unknown): PullRequestReviewThread[] {
   });
 }
 
-/** `gh pr view --json comments,reviews,commits` plus GraphQL review threads as the activity. */
+/**
+ * `gh pr view --json comments,reviews,commits` plus GraphQL review threads and reactions as the
+ * activity. `reactions` is null when they could not be read.
+ */
 export function mapGhPullRequestActivity(
   raw: unknown,
   reviewThreads: unknown,
+  reactions: GhReactions | null,
 ): PullRequestActivity {
   const record = asRecord(raw) ?? {};
   const comments = [
-    ...asArray(record.comments).map(mapGhIssueComment),
-    ...asArray(record.reviews).map(mapGhReview),
+    ...asArray(record.comments).map((comment) => mapGhIssueComment(comment, reactions)),
+    ...asArray(record.reviews).map((review) => mapGhReview(review, reactions)),
   ]
     .filter((comment): comment is PullRequestComment => comment !== null)
     .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
@@ -821,6 +876,7 @@ export function mapGhPullRequestActivity(
     reviewThreads: mapGhReviewThreads(reviewThreads),
     reviewThreadsTruncated: false,
     commits,
+    ...(reactions !== null ? { reactions: reactions.subject } : {}),
   };
 }
 
@@ -914,7 +970,7 @@ export function mapGhIssueListEntry(
   };
 }
 
-function mapGhIssueComments(raw: unknown): IssueComment[] {
+function mapGhIssueComments(raw: unknown, reactions: GhReactions | null): IssueComment[] {
   return asArray(raw).flatMap((entry): IssueComment[] => {
     const record = asRecord(entry);
     const id = nonEmpty(record?.id);
@@ -927,6 +983,7 @@ function mapGhIssueComments(raw: unknown): IssueComment[] {
         body: str(record.body) ?? "",
         createdAt,
         url: nonEmpty(record.url),
+        ...commentReactions(id, reactions),
       },
     ];
   });
@@ -1245,6 +1302,7 @@ export const KINGSCODE_PULL_REQUEST_METHODS: ReadonlySet<string> = new Set<strin
   WS_METHODS.pullRequestsUpdate,
   WS_METHODS.pullRequestsComment,
   WS_METHODS.pullRequestsUpdateComment,
+  WS_METHODS.pullRequestsSetReaction,
   WS_METHODS.pullRequestsSubmitReview,
   WS_METHODS.pullRequestsReplyToThread,
   WS_METHODS.pullRequestsSetThreadResolution,
@@ -1261,6 +1319,7 @@ export const KINGSCODE_PULL_REQUEST_METHODS: ReadonlySet<string> = new Set<strin
   WS_METHODS.issuesCandidates,
   WS_METHODS.issuesCreate,
   WS_METHODS.issuesComment,
+  WS_METHODS.issuesReact,
   WS_METHODS.issuesUpdate,
   WS_METHODS.issuesSetState,
   WS_METHODS.issuesLinkedThreads,
@@ -1940,19 +1999,69 @@ export function createKingsCodePullRequests(deps: KingsCodePullRequestDeps) {
     return mapped;
   };
 
-  const REVIEW_THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved isOutdated path line originalLine diffSide viewerCanResolve viewerCanUnresolve comments(first:100){totalCount nodes{id author{login avatarUrl} body createdAt lastEditedAt url viewerCanUpdate pullRequestReview{url}}}}}}}}`;
+  const REACTION_GROUPS = `reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{...on User{login} ...on Bot{login} ...on Mannequin{login} ...on Organization{login}}}}`;
+
+  /** Reactions, or null when they could not be read: the conversation is shown without them. */
+  const readReactions = async (
+    context: RepositoryContext,
+    subject: "pullRequest" | "issue",
+    number: number,
+  ): Promise<GhReactions | null> => {
+    const connections = subject === "issue" ? ["comments"] : ["comments", "reviews"];
+    const cursors = connections.map((connection) => `,$${connection}:String`).join("");
+    const pages = connections
+      .map(
+        (connection) =>
+          `${connection}(first:100,after:$${connection}){pageInfo{hasNextPage endCursor} nodes{id ${REACTION_GROUPS}}}`,
+      )
+      .join(" ");
+    const query = `query($owner:String!,$name:String!,$number:Int!${cursors}){viewer{login} repository(owner:$owner,name:$name){${subject}(number:$number){${REACTION_GROUPS} ${pages}}}}`;
+    const { owner, name } = splitRepository(context.repository);
+    const variables: Record<string, string | number> = { owner, name, number };
+    const byCommentId = new Map<string, ReadonlyArray<PullRequestReaction>>();
+    try {
+      for (;;) {
+        const data = await graphql(context, query, variables);
+        const viewer = nonEmpty(asRecord(data.viewer)?.login);
+        const node = asRecord(asRecord(data.repository)?.[subject]);
+        let hasNextPage = false;
+        for (const connection of connections) {
+          const page = asRecord(node?.[connection]);
+          for (const entry of asArray(page?.nodes)) {
+            const comment = asRecord(entry);
+            const id = nonEmpty(comment?.id);
+            if (id !== null) byCommentId.set(id, mapGhReactions(comment?.reactionGroups, viewer));
+          }
+          const pageInfo = asRecord(page?.pageInfo);
+          const endCursor = nonEmpty(pageInfo?.endCursor);
+          if (endCursor === null) continue;
+          variables[connection] = endCursor;
+          hasNextPage ||= pageInfo?.hasNextPage === true;
+        }
+        if (!hasNextPage) {
+          return { subject: mapGhReactions(node?.reactionGroups, viewer), byCommentId };
+        }
+      }
+    } catch {
+      return null;
+    }
+  };
+
+  // Only counts here: naming who reacted to each of these comments costs 100 times the quota.
+  const REVIEW_THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved isOutdated path line originalLine diffSide viewerCanResolve viewerCanUnresolve comments(first:100){totalCount nodes{id author{login avatarUrl} body createdAt lastEditedAt url viewerCanUpdate pullRequestReview{url} reactionGroups{content viewerHasReacted reactors{totalCount}}}}}}}}}`;
 
   const activity = async (ref: PullRequestRef): Promise<PullRequestActivity> => {
     const context = requireContext(ref.projectId, ref.repository, ref.host);
     const { owner, name } = splitRepository(context.repository);
-    const [raw, threads] = await Promise.all([
+    const [raw, threads, reactions] = await Promise.all([
       viewPullRequest(context, ref.number, "author,comments,reviews,commits"),
       graphql(context, REVIEW_THREADS_QUERY, { owner, name, number: ref.number }),
+      readReactions(context, "pullRequest", ref.number),
     ]);
     const reviewThreads = asRecord(
       asRecord(asRecord(threads.repository)?.pullRequest)?.reviewThreads,
     )?.nodes;
-    return mapGhPullRequestActivity(raw, reviewThreads);
+    return mapGhPullRequestActivity(raw, reviewThreads, reactions);
   };
 
   const checks = async (ref: PullRequestRef): Promise<PullRequestChecks> => {
@@ -2210,6 +2319,23 @@ export function createKingsCodePullRequests(deps: KingsCodePullRequestDeps) {
         : `mutation($id:ID!,$body:String!){updatePullRequestReviewComment(input:{pullRequestReviewCommentId:$id,body:$body}){clientMutationId}}`,
       { id: input.commentId, body: input.body },
     );
+  };
+
+  const writeReaction = (
+    context: RepositoryContext,
+    subjectId: string,
+    { content, reacted }: Pick<PullRequestReactionInput, "content" | "reacted">,
+  ) =>
+    mutate(
+      context,
+      `mutation($id:ID!,$content:ReactionContent!){${reacted ? "addReaction" : "removeReaction"}(input:{subjectId:$id,content:$content}){clientMutationId}}`,
+      { id: subjectId, content: GH_REACTION_CONTENT[content] },
+    );
+
+  const setReaction = async (input: PullRequestReactionInput): Promise<void> => {
+    const context = requireContext(input.projectId, input.repository, input.host);
+    const subjectId = input.subjectId ?? (await pullRequestNodeId(context, input.number));
+    await writeReaction(context, subjectId, input);
   };
 
   const submitReview = async (input: PullRequestSubmitReviewInput): Promise<void> => {
@@ -2577,7 +2703,7 @@ export function createKingsCodePullRequests(deps: KingsCodePullRequestDeps) {
 
   const issueDetail = async (input: IssueDetailInput): Promise<IssueDetail> => {
     const context = requireIssueContext(input);
-    const [raw, access, viewer] = await Promise.all([
+    const [raw, access, viewer, reactions] = await Promise.all([
       ghJson(
         context.workspaceRoot,
         [
@@ -2592,6 +2718,7 @@ export function createKingsCodePullRequests(deps: KingsCodePullRequestDeps) {
       ),
       accessFor(context).catch(() => mapGhRepositoryAccess({})),
       viewerFor(context).catch(() => null),
+      readReactions(context, "issue", Number(input.key)),
     ]);
     const entry = mapGhIssueListEntry(raw, context);
     if (entry === null) throw new Error(`gh returned no issue #${input.key}.`);
@@ -2612,7 +2739,8 @@ export function createKingsCodePullRequests(deps: KingsCodePullRequestDeps) {
       states: ISSUE_STATES,
       viewer,
       body: str(record.body) ?? "",
-      comments: mapGhIssueComments(record.comments),
+      ...(reactions !== null ? { reactions: reactions.subject } : {}),
+      comments: mapGhIssueComments(record.comments, reactions),
       commentsCursor: null,
       events: [],
       linkedPullRequests: [],
@@ -2681,6 +2809,22 @@ export function createKingsCodePullRequests(deps: KingsCodePullRequestDeps) {
       ],
       input.body,
     );
+  };
+
+  const reactToIssue = async (input: IssueReactionInput): Promise<void> => {
+    const context = requireIssueContext(input);
+    let subjectId = input.subjectId ?? null;
+    if (subjectId === null) {
+      const args = ["issue", "view", input.key, ...repoFlag(context.host, context.repository)];
+      const raw = await ghJson(
+        context.workspaceRoot,
+        [...args, "--json", "id"],
+        `issue #${input.key}`,
+      );
+      subjectId = nonEmpty(asRecord(raw)?.id);
+    }
+    if (subjectId === null) throw new Error(`gh returned no id for issue #${input.key}.`);
+    await writeReaction(context, subjectId, input);
   };
 
   const updateIssue = async (input: IssueUpdateInput): Promise<void> => {
@@ -2819,6 +2963,8 @@ export function createKingsCodePullRequests(deps: KingsCodePullRequestDeps) {
         return pr("comment", () => comment(input));
       case WS_METHODS.pullRequestsUpdateComment:
         return pr("updateComment", () => updateComment(input));
+      case WS_METHODS.pullRequestsSetReaction:
+        return pr("setReaction", () => setReaction(input));
       case WS_METHODS.pullRequestsSubmitReview:
         return pr("submitReview", () => submitReview(input));
       case WS_METHODS.pullRequestsReplyToThread:
@@ -2854,6 +3000,8 @@ export function createKingsCodePullRequests(deps: KingsCodePullRequestDeps) {
         return issue("create", () => createIssue(input));
       case WS_METHODS.issuesComment:
         return issue("comment", () => commentOnIssue(input));
+      case WS_METHODS.issuesReact:
+        return issue("react", () => reactToIssue(input));
       case WS_METHODS.issuesUpdate:
         return issue("update", () => updateIssue(input));
       case WS_METHODS.issuesSetState:

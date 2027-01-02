@@ -237,7 +237,7 @@ This table is per method, so it doesn't show these:
 | `pullRequests.submitReview`                   | mutation | **unavailable** | Submit a review. Fails as "Submitting pull request reviews"                       |
 | `pullRequests.replyToThread`                  | mutation | **unavailable** | Reply to a review thread. Fails as "Replying to pull request comments"            |
 | `pullRequests.setThreadResolution`            | mutation | **unavailable** | Resolve a review thread. Fails as "Resolving pull request comments"               |
-| `pullRequests.setReaction`                    | mutation | **unavailable** | React. Fails as "Reacting on pull requests"                                       |
+| `pullRequests.setReaction`                    | mutation | **wired**       | React to a pull request, its comments and its reviews                             |
 | `pullRequests.invalidate`                     | mutation | **empty**       | Refresh (drops the server's cache)                                                |
 | `pullRequests.reportState`                    | mutation | **unavailable** | Tell the server which state the client saw. Fails as "Syncing pull request state" |
 | `pullRequests.subscribeRefreshes`             | stream   | **stream-idle** | Refresh signals                                                                   |
@@ -260,7 +260,7 @@ This table is per method, so it doesn't show these:
 | `issues.comment`            | mutation | **unavailable** | Comment. Fails as "Commenting on issues"                                  |
 | `issues.update`             | mutation | **unavailable** | Edit an issue. Fails as "Editing issues"                                  |
 | `issues.setState`           | mutation | **unavailable** | Close or reopen. Fails as "Opening and closing issues"                    |
-| `issues.react`              | mutation | **unavailable** | React. Fails as "Reacting on issues"                                      |
+| `issues.react`              | mutation | **wired**       | React to an issue and its comments                                        |
 | `issues.linkedThreads`      | query    | **empty**       | Threads linked to an issue                                                |
 | `issueTrackers.list`        | query    | **empty**       | Issue tracker settings                                                    |
 | `issueTrackers.connect`     | mutation | **unavailable** | Connect a tracker. Fails as "Connecting issue trackers"                   |
