@@ -312,10 +312,8 @@ export const UNAVAILABLE_RPC_FEATURES: ReadonlyMap<string, string> = new Map<str
   // Pull requests and issues the GitHub CLI cannot back are listed here; the rest are wired.
   [WS_METHODS.pullRequestsReviewGuide, "Pull request review guides"],
   [WS_METHODS.pullRequestsGenerateReviewGuide, "Pull request review guides"],
-  [WS_METHODS.pullRequestsSetReaction, "Reacting on pull requests"],
 
   // Issues
-  [WS_METHODS.issuesReact, "Reacting on issues"],
   [WS_METHODS.issueTrackersConnect, "Connecting issue trackers"],
   [WS_METHODS.issueTrackersBindProject, "Connecting issue trackers"],
 
