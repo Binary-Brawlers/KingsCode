@@ -174,7 +174,7 @@ export function GiveWork({
 
   return (
     <form
-      className="space-y-3 rounded-2xl bg-muted/50 p-4"
+      className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
         void give();
@@ -210,7 +210,7 @@ export function GiveWork({
                     onChoose(on ? chosen.filter((id) => id !== bot.id) : [...chosen, bot.id]);
                   }}
                 >
-                  <BotKnight bot={bot} className="size-7" />
+                  <BotKnight bot={bot} className="size-9" />
                   <span className="truncate">{bot.name}</span>
                 </button>
                 {on && team.length > 1 && (

@@ -1,9 +1,8 @@
 /** A knight that does not move, in its own look. */
 import { useEffect, useSyncExternalStore } from "react";
 
-import poster from "../../assets/kingscode-knight.webp";
 import { cn } from "../../lib/utils";
-import type { KnightLook } from "./knightLook.logic";
+import { type KnightLook, wornColors } from "./knightLook.logic";
 import {
   knightPicture,
   type KnightFraming,
@@ -11,6 +10,7 @@ import {
   orderKnightPicture,
   subscribeKnightPictures,
 } from "./knightPictures";
+import { usualPicture } from "./usualPictures";
 
 export function KnightPicture({
   look,
@@ -23,22 +23,19 @@ export function KnightPicture({
   readonly className?: string;
 }) {
   const key = knightPictureKey(look, framing);
-  const picture = useSyncExternalStore(subscribeKnightPictures, () => knightPicture(key));
-  const order = JSON.stringify(look);
+  const own = useSyncExternalStore(subscribeKnightPictures, () => knightPicture(key));
+  const order = Object.keys(wornColors(look)).length > 0 ? JSON.stringify(look) : null;
   useEffect(() => {
-    orderKnightPicture(key, { look: JSON.parse(order) as KnightLook, framing });
+    if (order !== null) orderKnightPicture(key, { look: JSON.parse(order) as KnightLook, framing });
   }, [key, order, framing]);
   return (
     <span aria-hidden="true" className={cn("relative block shrink-0 overflow-hidden", className)}>
       <img
-        src={picture ?? poster}
+        // Until its own colors are drawn it is the same knight in the usual ones.
+        src={own ?? usualPicture(look.helmet, framing)}
         alt=""
         draggable={false}
-        className={cn(
-          "size-full select-none",
-          // The stand-in is a whole knight: bring its head closer.
-          picture === undefined && framing === "Bust" && "origin-[46%_34%] scale-[1.55]",
-        )}
+        className="size-full select-none"
       />
     </span>
   );

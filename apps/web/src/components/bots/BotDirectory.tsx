@@ -89,7 +89,8 @@ import {
 } from "./botStage.logic";
 import { resolveBotAvatar } from "./botAvatar.logic";
 import type { Bot } from "@kingscode/protocol";
-import { knightLook } from "../knights/knightLook.logic";
+import { knightLook, knightRoom, partColor } from "../knights/knightLook.logic";
+import { KnightBell } from "../castle/KnightBell";
 import { chatKnightState } from "../knights/knightState.logic";
 import { type KnightLive, useKnightLive } from "../knights/useKnightLive";
 import { randomUUID, newMessageId } from "../../lib/utils";
@@ -186,6 +187,7 @@ function LiveBotDirectory({
   return (
     <BotDirectory value={{ ...directory, botAssignments, summaries, botMessages, voice, nowMs }}>
       {voice.settings.size > 0 && <ReplyListener speak={voice.speak} />}
+      <KnightBell />
       {children}
     </BotDirectory>
   );
@@ -533,14 +535,14 @@ function WatchedThreadTracker({
         ? null
         : {
             look: knightLook(matched),
+            room: knightRoom(matched),
             state: chatKnightState({
               mood,
               event: unavailable ? null : (event ?? null),
               needsPermission,
             }),
-            writtenLength: unavailable ? 0 : (assistantText?.length ?? 0),
           },
-    [matched, mood, unavailable, event, needsPermission, assistantText],
+    [matched, mood, unavailable, event, needsPermission],
   );
 
   const agent = useMemo(
@@ -557,7 +559,7 @@ function WatchedThreadTracker({
         activity: undefined,
       },
       purpose: projectName,
-      accentColor: knight?.look.clothColor ?? resolveBotAvatar(botAvatar, key).color,
+      accentColor: knight ? partColor(knight.look, "cape") : resolveBotAvatar(botAvatar, key).color,
       pinned: true,
       working: mood === "working" || mood === "backup",
       needsYou: mood === "needs-you",
@@ -765,14 +767,14 @@ function StagePublisher({
         bot: comp,
         knight: {
           look: knightLook(bot),
+          room: knightRoom(bot),
           // Its first report comes a moment after it is floated.
           ...(liveByBot.get(bot.id) ?? {
             state: chatKnightState({ mood: "idle", event: null, needsPermission: false }),
-            writtenLength: 0,
           }),
         },
         purpose: bot.purpose || null,
-        accentColor: knightLook(bot).clothColor,
+        accentColor: partColor(knightLook(bot), "cape"),
         pinned,
         working,
         needsYou,

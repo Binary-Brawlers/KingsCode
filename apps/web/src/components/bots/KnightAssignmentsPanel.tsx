@@ -158,7 +158,7 @@ export function KnightAssignmentCard({
   }[a.status];
   const mode = {
     ordered: gt("Ordered relay"),
-    parallel: gt("Round Table"),
+    parallel: gt("At the same time"),
     lead: gt("Lead coordinates"),
   }[a.mode];
 

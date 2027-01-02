@@ -24,19 +24,19 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  RobotIcon,
   CheckCircleIcon,
   CheckIcon,
-  FolderOpenIcon,
   FolderPlusIcon,
   LockIcon,
   GearSixIcon,
   ShieldCheckIcon,
-  SparkleIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 
+import buildIcon from "../../assets/castle/build.png";
+import readIcon from "../../assets/castle/read.png";
+import reviewIcon from "../../assets/castle/review.png";
 import { APP_BASE_NAME } from "../../branding";
 import { trackTelemetryEvent, useTelemetryStatus } from "../../client/telemetryClient";
 import { openCommandPalette } from "../../commandPaletteBus";
@@ -50,13 +50,13 @@ import {
   useOnboardingModalState,
 } from "../../onboarding/onboardingModalStore";
 import { useProjects } from "../../state/entities";
+import { WelcomeCastle } from "./WelcomeCastle";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { projectEnvironment } from "../../state/projects";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { KingsCodeAppIcon } from "../KingsCodeAppIcon";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ManagedProviderInstallRow } from "../settings/ManagedProviderInstallRow";
 import { ProviderAuthenticationSection } from "../settings/ProviderAuthenticationSection";
@@ -84,7 +84,6 @@ import { ScrollArea } from "../ui/scroll-area";
 import { toastManager } from "../ui/toast";
 import {
   classifyTelemetryOverride,
-  getOnboardingProgressPercent,
   getOnboardingStepIndex,
   isTelemetryLockedByEnvironment,
   ONBOARDING_STEPS,
@@ -388,7 +387,6 @@ export function OnboardingModal({
   };
 
   const currentStepIndex = getOnboardingStepIndex(step);
-  const progressPercent = getOnboardingProgressPercent(step);
   const stepMotionClass =
     direction === "forward" ? "kc-onboarding-step-forward" : "kc-onboarding-step-backward";
 
@@ -438,181 +436,85 @@ export function OnboardingModal({
             data-slot="dialog-popup"
             className={cn(
               DIALOG_POPUP_CLASS,
-              "kc-onboarding-card row-start-2 max-h-[min(88dvh,42rem)] w-full max-w-[540px] overflow-hidden text-popover-foreground",
+              "kc-onboarding-card row-start-2 max-h-[min(94dvh,46rem)] w-full max-w-[42rem] overflow-hidden text-popover-foreground",
             )}
           >
-            {/* Subtle top accent gradient inside the glass popup */}
-            <div
-              aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-[radial-gradient(ellipse_at_top,color-mix(in_srgb,var(--color-primary)_14%,transparent),transparent_72%)]"
-            />
-
-            {/* Header: step progress bar & close */}
-            <div className="relative z-10 flex flex-col gap-3 border-b border-border/60 px-6 pt-5 pb-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Badge size="sm" variant="secondary" className="gap-1 font-medium">
-                    <SparkleIcon className="size-3" aria-hidden />
-                    <span>{environmentLabel}</span>
-                  </Badge>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {gt("Step {current} of {total}", {
-                      current: currentStepIndex + 1,
-                      total: ONBOARDING_STEPS.length,
-                    })}
-                  </span>
-                </div>
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  disabled={isFinishing}
-                  aria-label={gt("Close onboarding")}
-                  onClick={() => void handleSkip()}
-                >
-                  <XIcon className="size-3.5" />
-                </Button>
-              </div>
-
-              <div className="h-1 w-full overflow-hidden rounded-full bg-border/60" aria-hidden>
-                <div
-                  className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
-
-              <nav aria-label={gt("Onboarding steps")}>
-                <ol className="grid grid-cols-4 gap-1.5">
-                  {ONBOARDING_STEPS.map((candidateStep, index) => {
-                    const isCurrent = candidateStep === step;
-                    const isCompleted = index < currentStepIndex;
-                    const isReachable = index <= maxVisitedIndex;
-                    return (
-                      <li key={candidateStep}>
-                        <button
-                          type="button"
-                          disabled={!isReachable || isFinishing}
-                          aria-current={isCurrent ? "step" : undefined}
-                          onClick={() => navigateStep(candidateStep)}
-                          className={cn(
-                            "flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-2xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                            isReachable ? "cursor-pointer" : "cursor-default opacity-55",
-                            isCurrent
-                              ? "bg-accent/80 text-foreground"
-                              : isCompleted
-                                ? "text-foreground/80 hover:bg-accent/40"
-                                : "text-muted-foreground hover:bg-accent/25",
-                          )}
-                        >
-                          <span
-                            className={cn(
-                              "flex size-4 shrink-0 items-center justify-center rounded-full border text-3xs tabular-nums transition-colors",
-                              isCurrent
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : isCompleted
-                                  ? "border-success/60 bg-success/15 text-success-foreground"
-                                  : "border-border text-muted-foreground",
-                            )}
-                          >
-                            {isCompleted ? (
-                              <CheckIcon className="size-2.5" aria-hidden />
-                            ) : (
-                              index + 1
-                            )}
-                          </span>
-                          <span className="truncate">{stepLabels[candidateStep]}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
+            <div className="relative h-[clamp(10rem,34dvh,17rem)] shrink-0 overflow-hidden rounded-t-[inherit]">
+              <WelcomeCastle stepIndex={currentStepIndex} />
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                disabled={isFinishing}
+                aria-label={gt("Close onboarding")}
+                className="absolute top-3 right-3 bg-white text-[#0e1c39] shadow-md hover:bg-white/90 hover:text-[#0e1c39] dark:bg-white dark:hover:bg-white/90"
+                onClick={() => void handleSkip()}
+              >
+                <XIcon className="size-4" />
+              </Button>
+              <nav
+                aria-label={gt("Onboarding steps")}
+                className="absolute bottom-3 left-7"
+              >
+                <ol className="flex gap-1.5 rounded-xl bg-[#0e1c39] p-2">
+                  {ONBOARDING_STEPS.map((candidateStep, index) => (
+                    <li key={candidateStep}>
+                      <button
+                        type="button"
+                        disabled={index > maxVisitedIndex || isFinishing}
+                        aria-current={candidateStep === step ? "step" : undefined}
+                        aria-label={stepLabels[candidateStep]}
+                        title={stepLabels[candidateStep]}
+                        // Each step is a window of the castle. Its light goes on when you get there.
+                        className={cn(
+                          "block h-5 w-4 rounded-t-full transition-colors duration-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
+                          index <= currentStepIndex
+                            ? "bg-[#ffd76a] shadow-[0_0_10px_#ffd76a99]"
+                            : "bg-[#2d4a86]",
+                        )}
+                        onClick={() => navigateStep(candidateStep)}
+                      />
+                    </li>
+                  ))}
                 </ol>
               </nav>
             </div>
 
             {/* Scrollable step content */}
             <ScrollArea scrollFade className="min-h-0 flex-1">
-              <div key={step} className={cn("px-6 py-5", stepMotionClass)}>
+              <div key={step} className={cn("px-7 pt-6 pb-5", stepMotionClass)}>
                 {step === "welcome" ? (
-                  <div className="space-y-5">
-                    <div className="flex flex-col items-center text-center">
-                      <div className="relative mb-3 flex size-14 items-center justify-center">
-                        <div
-                          aria-hidden
-                          className="kc-onboarding-glow absolute inset-0 rounded-2xl bg-primary/20 blur-md"
-                        />
-                        <KingsCodeAppIcon className="relative size-12 rounded-2xl border border-border/70 shadow-sm" />
-                      </div>
-                      <DialogTitle id={titleId} className="text-xl font-semibold tracking-tight">
+                  <div className="space-y-6">
+                    <div>
+                      <DialogTitle id={titleId} className="text-2xl font-medium tracking-tight">
                         <T>
                           Welcome to <Var>{APP_BASE_NAME}</Var>
                         </T>
                       </DialogTitle>
-                      <DialogDescription className="mt-1.5 max-w-md text-sm leading-relaxed">
+                      <DialogDescription className="mt-2 max-w-lg text-[15px] leading-relaxed">
                         <T>
-                          We'll only show you the essentials so you can start coding with your local
-                          agents in under a minute.
+                          This is your castle. Your knights do the work here, and you give the
+                          orders. Setting up takes about a minute.
                         </T>
                       </DialogDescription>
                     </div>
-
-                    <div className="space-y-2.5">
-                      <div
-                        style={{ "--stagger-index": 0 } as CSSProperties}
-                        className="kc-onboarding-stagger flex items-start gap-3 rounded-xl border border-border/70 bg-background/55 px-3.5 py-3"
-                      >
-                        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/40 text-foreground">
-                          <RobotIcon className="size-3.5" aria-hidden />
-                        </span>
-                        <div className="min-w-0 space-y-0.5">
-                          <p className="text-sm font-medium text-foreground">
-                            <T>Connect an agent</T>
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            <T>
-                              Check sign-in status for KingsCode Cloud, Claude Code, Codex,
-                              Antigravity, or OpenCode.
-                            </T>
-                          </p>
-                        </div>
-                      </div>
-
-                      <div
-                        style={{ "--stagger-index": 1 } as CSSProperties}
-                        className="kc-onboarding-stagger flex items-start gap-3 rounded-xl border border-border/70 bg-background/55 px-3.5 py-3"
-                      >
-                        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/40 text-foreground">
-                          <FolderOpenIcon className="size-3.5" aria-hidden />
-                        </span>
-                        <div className="min-w-0 space-y-0.5">
-                          <p className="text-sm font-medium text-foreground">
-                            <T>Open a project folder</T>
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            <T>Pick a local repository or skip and add one later.</T>
-                          </p>
-                        </div>
-                      </div>
-
-                      <div
-                        style={{ "--stagger-index": 2 } as CSSProperties}
-                        className="kc-onboarding-stagger flex items-start gap-3 rounded-xl border border-border/70 bg-background/55 px-3.5 py-3"
-                      >
-                        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/40 text-foreground">
-                          <ShieldCheckIcon className="size-3.5" aria-hidden />
-                        </span>
-                        <div className="min-w-0 space-y-0.5">
-                          <p className="text-sm font-medium text-foreground">
-                            <T>Your telemetry choice</T>
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            <T>
-                              Choose whether to share anonymous usage stats—strictly off unless you
-                              opt in.
-                            </T>
-                          </p>
-                        </div>
-                      </div>
-                    </div>
+                    <ul className="grid gap-5 sm:grid-cols-3">
+                      <WelcomeLine
+                        icon={buildIcon}
+                        title={gt("Connect an agent")}
+                        text={gt("Claude Code, Codex or another one does the thinking.")}
+                      />
+                      <WelcomeLine
+                        icon={readIcon}
+                        title={gt("Open a project")}
+                        text={gt("Pick a folder now, or add one later.")}
+                      />
+                      <WelcomeLine
+                        icon={reviewIcon}
+                        title={gt("Choose what you share")}
+                        text={gt("Nothing is shared unless you say yes.")}
+                      />
+                    </ul>
                   </div>
                 ) : null}
 
@@ -620,10 +522,10 @@ export function OnboardingModal({
                   <div className="space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="space-y-1">
-                        <DialogTitle id={titleId} className="text-lg font-semibold tracking-tight">
+                        <DialogTitle id={titleId} className="text-2xl font-medium tracking-tight">
                           <T>Set up your agents</T>
                         </DialogTitle>
-                        <DialogDescription className="text-xs leading-relaxed">
+                        <DialogDescription className="text-[15px] leading-relaxed">
                           <T>
                             Check which local agents are ready, or continue and configure anytime in
                             Settings.
@@ -676,7 +578,7 @@ export function OnboardingModal({
                             <div
                               key={provider.instanceId}
                               style={{ "--stagger-index": Math.min(index, 5) } as CSSProperties}
-                              className="kc-onboarding-stagger @container/setup overflow-hidden rounded-xl border border-border/70 bg-background/55"
+                              className="kc-onboarding-stagger @container/setup overflow-hidden rounded-xl bg-muted/60"
                             >
                               <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                                 <div className="flex min-w-0 items-center gap-2.5">
@@ -773,10 +675,10 @@ export function OnboardingModal({
                 {step === "project" ? (
                   <div className="space-y-4">
                     <div className="space-y-1">
-                      <DialogTitle id={titleId} className="text-lg font-semibold tracking-tight">
+                      <DialogTitle id={titleId} className="text-2xl font-medium tracking-tight">
                         <T>Open a project folder</T>
                       </DialogTitle>
-                      <DialogDescription className="text-xs leading-relaxed">
+                      <DialogDescription className="text-[15px] leading-relaxed">
                         <T>
                           Pick a repository or folder on your computer so you can start your first
                           thread right away.
@@ -784,7 +686,7 @@ export function OnboardingModal({
                       </DialogDescription>
                     </div>
 
-                    <div className="kc-onboarding-stagger rounded-xl border border-dashed border-border/80 bg-background/50 p-4">
+                    <div className="kc-onboarding-stagger rounded-xl bg-muted/60 p-4">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-3">
                           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-muted/45 text-foreground">
@@ -848,7 +750,7 @@ export function OnboardingModal({
                   <div className="space-y-4">
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <DialogTitle id={titleId} className="text-lg font-semibold tracking-tight">
+                        <DialogTitle id={titleId} className="text-2xl font-medium tracking-tight">
                           <T>
                             Help improve <Var>{APP_BASE_NAME}</Var>?
                           </T>
@@ -875,7 +777,7 @@ export function OnboardingModal({
                           </Badge>
                         ) : null}
                       </div>
-                      <DialogDescription className="text-xs leading-relaxed">
+                      <DialogDescription className="text-[15px] leading-relaxed">
                         {telemetryLockedByEnv ? (
                           <T>
                             Your environment already disables telemetry, so nothing will be sent.
@@ -894,7 +796,7 @@ export function OnboardingModal({
                     <div className="grid gap-3 text-xs sm:grid-cols-2">
                       <div
                         style={{ "--stagger-index": 0 } as CSSProperties}
-                        className="kc-onboarding-stagger space-y-2 rounded-xl border border-border/70 bg-background/55 p-3.5"
+                        className="kc-onboarding-stagger space-y-2 rounded-xl bg-muted/60 p-3.5"
                       >
                         <p className="flex items-center gap-1.5 font-medium text-foreground">
                           <CheckIcon className="size-3.5 text-success-foreground" aria-hidden />
@@ -918,7 +820,7 @@ export function OnboardingModal({
 
                       <div
                         style={{ "--stagger-index": 1 } as CSSProperties}
-                        className="kc-onboarding-stagger space-y-2 rounded-xl border border-border/70 bg-background/55 p-3.5"
+                        className="kc-onboarding-stagger space-y-2 rounded-xl bg-muted/60 p-3.5"
                       >
                         <p className="flex items-center gap-1.5 font-medium text-foreground">
                           <ShieldCheckIcon className="size-3.5 text-foreground/80" aria-hidden />
@@ -952,7 +854,7 @@ export function OnboardingModal({
             {/* Footer */}
             <DialogFooter
               variant="default"
-              className="relative z-10 flex-col-reverse gap-2 bg-muted/45 px-6 py-4 sm:flex-row sm:items-center sm:justify-between"
+              className="relative z-10 flex-col-reverse gap-2 border-t-0 bg-transparent px-7 pt-2 pb-6 sm:flex-row sm:items-center sm:justify-between"
             >
               {step === "welcome" ? (
                 <>
@@ -1096,6 +998,25 @@ export function OnboardingModal({
         </DialogViewport>
       </DialogPortal>
     </Dialog>
+  );
+}
+
+/** One of the things that happen next, with its picture from the castle. */
+function WelcomeLine({
+  icon,
+  title,
+  text,
+}: {
+  readonly icon: string;
+  readonly title: string;
+  readonly text: string;
+}) {
+  return (
+    <li>
+      <img src={icon} alt="" className="size-8 [image-rendering:pixelated]" />
+      <p className="mt-2 text-[15px] font-medium text-foreground">{title}</p>
+      <p className="mt-0.5 text-sm text-muted-foreground">{text}</p>
+    </li>
   );
 }
 

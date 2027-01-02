@@ -3,7 +3,7 @@
  * multi-agent desktop stage. Kept free of React and Tauri so it can be unit-tested directly.
  */
 import type { BotItem, BotMessageKind } from "@kingscode/protocol";
-import type { KnightLook } from "../knights/knightLook.logic";
+import type { KnightLook, KnightRoom } from "../knights/knightLook.logic";
 import type { KnightState } from "../knights/knightState.logic";
 import type { KingsBotEvent } from "./kingsBotEvents";
 import type { CompanionBot } from "./companion";
@@ -43,9 +43,9 @@ export interface StageHitRect {
 
 export interface StageKnightView {
   readonly look: KnightLook;
+  /** Its kind of work, which decides the tools it uses. */
+  readonly room?: KnightRoom;
   readonly state: KnightState;
-  /** How much of its reply has arrived. */
-  readonly writtenLength: number;
 }
 
 export interface StageAgent {

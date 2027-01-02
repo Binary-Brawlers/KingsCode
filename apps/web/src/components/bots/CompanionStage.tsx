@@ -13,29 +13,36 @@ import * as Schema from "effect/Schema";
 
 import { isTauriRuntime } from "../../bridge/tauriNative";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import type { KnightsTableState } from "../knights/KnightsHall";
-import { KnightScene as SoloKnight } from "../knights/KnightScene";
-import { KnightsHallStage } from "../knights/KnightsHallStage";
-import type { KnightScene } from "../knights/knightScenes.logic";
+import { randomUUID } from "../../lib/utils";
+import type { Castle, Handover } from "../castle/castle.logic";
+import type { CastleActions } from "../castle/CastleSheet";
+import { CastleStage } from "../castle/CastleStage";
 import { Button } from "../ui/button";
 import { COMPANION_CHANNEL, type CompanionRequest, type CompanionUpdate } from "./companion";
 
-const NO_SCENES: ReadonlyArray<KnightScene> = [];
+const NONE: ReadonlyArray<Handover> = [];
+/** The app answers within this time, or it is not there any more. */
+const ANSWER_MS = 20_000;
 
-/** The hall, filling a window that is moved by dragging the picture. */
+/** The castle, filling a window that is moved by dragging the picture. */
 export function CompanionStage() {
   const gt = useGT();
   const channel = useRef<BroadcastChannel | null>(null);
-  const [table, setTable] = useState<KnightsTableState | null>(null);
-  const [scenes, setScenes] = useState(NO_SCENES);
+  const [shown, setShown] = useState<{ readonly castle: Castle; readonly calm: boolean } | null>(
+    null,
+  );
+  const [handovers, setHandovers] = useState(NONE);
+  /** What the app was asked to do and has not answered yet. */
+  const asked = useRef(new Map<string, (error: string | null) => void>());
 
   useEffect(() => {
     const opened = new BroadcastChannel(COMPANION_CHANNEL);
     channel.current = opened;
     const ready = () => opened.postMessage({ type: "ready" } satisfies CompanionRequest);
     opened.onmessage = ({ data }: MessageEvent<CompanionUpdate>) => {
-      if (data.type === "table") setTable(data.table);
-      else if (data.type === "scenes") setScenes(data.scenes);
+      if (data.type === "castle") setShown({ castle: data.castle, calm: data.calm });
+      else if (data.type === "handovers") setHandovers(data.handovers);
+      else if (data.type === "settled") asked.current.get(data.request)?.(data.error);
       else ready();
     };
     ready();
@@ -45,78 +52,52 @@ export function CompanionStage() {
     };
   }, []);
 
-  const [director, setDirector] = useState(false);
-  const [focus, setFocus] = useState("");
-  const knights = table?.seats.filter((knight) => knight !== null) ?? [];
+  const [actions] = useState((): CastleActions => {
+    const send = (request: CompanionRequest) => channel.current?.postMessage(request);
+    const ask = (make: (request: string) => CompanionRequest) =>
+      new Promise<void>((resolve, reject) => {
+        const request = randomUUID();
+        const settle = (error: string | null) => {
+          window.clearTimeout(timer);
+          asked.current.delete(request);
+          if (error === null) resolve();
+          else reject(new Error(error));
+        };
+        const timer = window.setTimeout(
+          () => settle(gt("KingsCode did not answer. Is it still open?")),
+          ANSWER_MS,
+        );
+        asked.current.set(request, settle);
+        send(make(request));
+      });
+    return {
+      open: (botId) => send({ type: "open", botId }),
+      openChat: (botId, threadId) => send({ type: "chat", botId, threadId }),
+      answer: (itemId, answer) => ask((request) => ({ type: "answer", request, itemId, answer })),
+      retry: (assignmentId, stepId) =>
+        ask((request) => ({ type: "retry", request, assignmentId, stepId })),
+    };
+  });
+
   return (
-    <main className="group relative h-dvh overflow-hidden bg-[#10192a] text-[#edf4ff] select-none">
-      {knights.length === 1 && knights[0] ? (
-        <div
-          className="size-full cursor-pointer"
-          onPointerDown={() =>
-            isTauriRuntime() &&
-            void getCurrentWindow()
-              .startDragging()
-              .catch(() => undefined)
-          }
-          onDoubleClick={() =>
-            channel.current?.postMessage({ type: "open", botId: knights[0]!.id })
-          }
-        >
-          <SoloKnight look={knights[0].look} state={knights[0].state} className="size-full" />
-        </div>
-      ) : knights.length > 0 && table ? (
-        <KnightsHallStage
-          {...table}
-          camera={focus ? "Speaker" : director ? "Auto" : "YourSeat"}
-          focusId={focus}
-          scenes={scenes}
+    <main className="group relative h-dvh overflow-hidden bg-[#9fd0ff] text-[#18181b] select-none">
+      {shown === null ? (
+        <Notice>{gt("Connecting to KingsCode…")}</Notice>
+      ) : (
+        <CastleStage
+          castle={shown.castle}
+          calm={shown.calm}
+          handovers={handovers}
+          actions={actions}
           className="size-full"
-          onOpen={(botId) =>
-            channel.current?.postMessage({ type: "open", botId } satisfies CompanionRequest)
-          }
+          empty={<Notice>{gt("No knight is working right now")}</Notice>}
           onDrag={() =>
             isTauriRuntime() &&
             void getCurrentWindow()
               .startDragging()
               .catch(() => undefined)
           }
-          fallback={
-            <Notice>
-              {knights.map((knight) => `${knight.name}: ${knight.status}`).join("\n")}
-            </Notice>
-          }
         />
-      ) : (
-        <Notice>
-          {table ? gt("No knight is working right now") : gt("Connecting to KingsCode…")}
-        </Notice>
-      )}
-      {knights.length > 1 && (
-        <div className="absolute bottom-2 left-2 flex gap-2 rounded-lg bg-black/70 p-1.5 text-xs opacity-0 group-hover:opacity-100 focus-within:opacity-100">
-          <button
-            type="button"
-            onClick={() => {
-              setFocus("");
-              setDirector(!director);
-            }}
-          >
-            {director ? gt("Director") : gt("Ambient")}
-          </button>
-          <select
-            className="bg-slate-900"
-            value={focus}
-            onChange={(e) => setFocus(e.target.value)}
-            aria-label={gt("Focus")}
-          >
-            <option value="">{gt("Everyone")}</option>
-            {knights.map((k) => (
-              <option key={k.id} value={k.id}>
-                {k.name}
-              </option>
-            ))}
-          </select>
-        </div>
       )}
       {isTauriRuntime() ? <WindowControls /> : null}
     </main>
@@ -128,7 +109,7 @@ function Notice({ children }: { readonly children: ReactNode }) {
     <p
       role="status"
       data-tauri-drag-region
-      className="absolute inset-0 grid place-items-center px-6 text-center text-sm whitespace-pre-line"
+      className="absolute inset-0 grid place-items-center px-6 text-center text-[15px]"
     >
       {children}
     </p>
@@ -171,7 +152,7 @@ function WindowControls() {
   }, []);
 
   return (
-    <div className="absolute top-2 right-2 flex gap-0.5 rounded-lg bg-[#10192a]/80 p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+    <div className="absolute top-2 right-2 z-10 flex gap-0.5 rounded-lg bg-[#10192a]/80 p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
       <Control
         label={onTop ? gt("Stop keeping on top") : gt("Keep on top")}
         onClick={() => setOnTop(!onTop)}

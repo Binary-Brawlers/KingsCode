@@ -341,7 +341,7 @@ function ProfileSection({ bot }: { readonly bot: Bot }) {
         id: bot.id,
         name: trimmed,
         purpose: purpose.trim(),
-        avatar: { ...savedAvatar, knight: look },
+        avatar: { ...savedAvatar, aegis: look },
       });
       setSaved(true);
       ok = true;

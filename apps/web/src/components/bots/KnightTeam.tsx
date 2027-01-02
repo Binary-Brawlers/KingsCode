@@ -11,6 +11,7 @@ import {
   PauseIcon,
   PencilSimpleIcon,
   PlayIcon,
+  PlusIcon,
   RepeatIcon,
 } from "@phosphor-icons/react";
 import { useState } from "react";
@@ -18,7 +19,7 @@ import { useState } from "react";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { cn } from "../../lib/utils";
 import { formatRelativeTime } from "../../timestampFormat";
-import { BotKnight } from "../knights/BotKnight";
+import { BotRoomPicture, RoomPicture } from "../knights/KnightRoomPicture";
 import { useKnightLive } from "../knights/useKnightLive";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -60,18 +61,44 @@ export function useKnightDesk(bot: Bot): KnightDesk {
 export function KnightTeam({
   bots,
   onGiveWork,
+  onNew,
 }: {
   readonly bots: ReadonlyArray<Bot>;
   readonly onGiveWork: (botId: string) => void;
+  readonly onNew: () => void;
 }) {
   const gt = useGT();
   return (
-    <section>
-      <h2 className="sr-only">{gt("Your knights")}</h2>
-      <ul className="@container space-y-1">
+    <section className="@container">
+      <h2 className="mb-4 text-lg font-medium">{gt("Your knights")}</h2>
+      <ul className="grid gap-x-5 gap-y-8 @lg:grid-cols-2 @3xl:grid-cols-3">
         {bots.map((bot) => (
           <Colleague key={bot.id} bot={bot} onGiveWork={() => onGiveWork(bot.id)} />
         ))}
+        <li>
+          <button
+            type="button"
+            className="group block w-full rounded-2xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
+            onClick={onNew}
+          >
+            <span className="relative block overflow-hidden rounded-2xl">
+              <RoomPicture
+                room="Other"
+                resting
+                className="transition-[filter] duration-300 group-hover:brightness-90 motion-reduce:transition-none"
+              />
+              <span className="absolute inset-0 grid place-items-center">
+                <span className="grid size-12 place-items-center rounded-full bg-white text-[#0e1c39] shadow-lg">
+                  <PlusIcon aria-hidden="true" weight="bold" className="size-5" />
+                </span>
+              </span>
+            </span>
+            <span className="mt-3 block text-base font-medium">{gt("New knight")}</span>
+            <span className="block text-sm text-muted-foreground">
+              {gt("This room is still free.")}
+            </span>
+          </button>
+        </li>
       </ul>
     </section>
   );
@@ -86,24 +113,23 @@ function Colleague({ bot, onGiveWork }: { readonly bot: Bot; readonly onGiveWork
     void navigate({ to: "/bots", search: { bot: bot.id, ...search } });
 
   return (
-    <li className="group relative rounded-2xl px-3 py-2.5 transition-colors focus-within:bg-accent/30 hover:bg-accent/30">
-      <div className="flex items-center gap-4">
-        <BotKnight
+    <li className="group relative">
+      <div className="relative overflow-hidden rounded-2xl">
+        <BotRoomPicture
           bot={bot}
-          {...(bot.paused ? { mood: "paused" as const } : {})}
-          className="size-16"
+          className="transition-transform duration-500 ease-out group-hover:scale-[1.03] motion-reduce:transition-none"
         />
-        <div className="grid min-w-0 flex-1 gap-x-6 gap-y-0.5 @2xl:grid-cols-2 @2xl:items-center">
-          <div className="min-w-0">
-            <button
-              type="button"
-              className="block max-w-full truncate rounded text-left text-base font-medium after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
-              onClick={() => open()}
-            >
-              {bot.name}
-            </button>
-            <p className="line-clamp-2 text-sm text-muted-foreground">{bot.purpose}</p>
-          </div>
+      </div>
+      <div className="mt-3 flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <button
+            type="button"
+            className="block max-w-full truncate rounded text-left text-base font-medium after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-offset-4 focus-visible:after:ring-offset-background"
+            onClick={() => open()}
+          >
+            {bot.name}
+          </button>
+          <p className="line-clamp-2 text-sm text-muted-foreground">{bot.purpose}</p>
           <Doing
             bot={bot}
             desk={desk}
@@ -111,7 +137,7 @@ function Colleague({ bot, onGiveWork }: { readonly bot: Bot; readonly onGiveWork
             onOpenChat={(chat) => open({ tab: "chat", chat })}
           />
         </div>
-        <div className="relative z-10 flex shrink-0 items-center justify-end gap-1 @2xl:w-44">
+        <div className="relative z-10 flex shrink-0 items-center gap-1">
           <NextStep
             bot={bot}
             desk={desk}
@@ -124,7 +150,7 @@ function Colleague({ bot, onGiveWork }: { readonly bot: Bot; readonly onGiveWork
         </div>
       </div>
       {error === null ? null : (
-        <p role="alert" className="mt-1 pl-20 text-xs text-destructive">
+        <p role="alert" className="mt-1 text-xs text-destructive">
           {error}
         </p>
       )}
@@ -152,9 +178,16 @@ function Doing({
   const finished =
     desk.next === "give-work" ? summary.runs.find((run) => run.status === "done") : undefined;
   const finishedThread = finished?.threadId ?? null;
+  if (desk.next === "give-work" && !finished && desk.about === null) return null;
   return (
-    <div className="min-w-0 text-sm">
-      <p className={cn("flex items-baseline gap-2", TONES[desk.tone])}>
+    <div className="mt-1 min-w-0 text-sm">
+      <p
+        className={cn(
+          "flex items-baseline gap-2",
+          TONES[desk.tone],
+          desk.next === "give-work" && "sr-only",
+        )}
+      >
         <span className="line-clamp-2">{desk.doing}</span>
         {desk.tone === "busy" && desk.run !== null ? <Elapsed since={desk.run.startedAt} /> : null}
       </p>

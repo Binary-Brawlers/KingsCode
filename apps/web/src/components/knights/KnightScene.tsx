@@ -26,10 +26,6 @@ export function KnightScene({
         className="absolute inset-0 size-full object-cover object-bottom"
       />
       <div className="absolute bottom-[5%] left-1/2 aspect-square h-[min(88%,37.5rem)] -translate-x-1/2">
-        <div
-          aria-hidden="true"
-          className="absolute inset-x-[24%] bottom-[0.5%] h-[7%] rounded-[50%] bg-[#342c54]/40"
-        />
         <KnightFigure
           look={look}
           reaction={reaction}

@@ -888,8 +888,8 @@ function StageAgentNode({
         {agent.knight ? (
           <KnightFigure
             look={agent.knight.look}
+            {...(agent.knight.room === undefined ? {} : { room: agent.knight.room })}
             state={attendedKnightState(agent.knight.state, { voice: voice.phase, reminder })}
-            writtenLength={agent.knight.writtenLength}
             gaze={gazeTarget}
             interactive={!dragging}
             className="absolute inset-0 size-full"

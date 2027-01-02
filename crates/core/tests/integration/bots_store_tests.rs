@@ -9,11 +9,11 @@ use kingscode_core::{
     NewBotMessage, NewNotification, UncertainAction, UncertainStatus, reconcile_on_startup,
 };
 use kingscode_protocol::{
-    Bot, BotAvatar, BotAvatarFinish, BotAvatarShape, BotAvatarStyle, BotFallback, BotItemLink,
-    BotItemQuestion, BotItemStatus, BotMessageKind, BotNotificationTone, BotRunStatus, BotTools,
-    DurableEvent, KnightEmblem, KnightFinish, KnightHelmet, KnightItem, KnightLook, KnightNeck,
-    KnightSides, KnightTop, NotificationAction, NotificationLevel, NotificationSourceKind, Project,
-    ProjectAddParams, RuntimeMode, TaskModelSelection, Thread, ThreadCreateParams,
+    AegisHelmet, AegisLook, AegisRoom, Bot, BotAvatar, BotAvatarFinish, BotAvatarShape,
+    BotAvatarStyle, BotFallback, BotItemLink, BotItemQuestion, BotItemStatus, BotMessageKind,
+    BotNotificationTone, BotRunStatus, BotTools, DurableEvent, NotificationAction,
+    NotificationLevel, NotificationSourceKind, Project, ProjectAddParams, RuntimeMode,
+    TaskModelSelection, Thread, ThreadCreateParams,
 };
 
 fn ok_or_panic<T, E: Debug>(res: Result<T, E>, ctx: &str) -> T {
@@ -180,18 +180,10 @@ async fn update_bot_only_changes_given_fields() {
     let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
     let store = CoreStore::new(db.clone());
 
-    let knight = KnightLook {
-        finish: KnightFinish::DarkSteel,
-        helmet: KnightHelmet::Stern,
-        sides: KnightSides::Wings,
-        top: KnightTop::Brush,
-        neck: KnightNeck::Cape,
-        emblem: KnightEmblem::Bolt,
-        right_hand: KnightItem::Quill,
-        left_hand: KnightItem::Shield,
-        armor_color: "#6a6975".to_string(),
-        cloth_color: "#2f5daa".to_string(),
-        plume_color: "#f6c445".to_string(),
+    let aegis = AegisLook {
+        helmet: AegisHelmet::Ronin,
+        colors: [("cape".to_string(), "#aa0000".to_string())].into(),
+        room: Some(AegisRoom::Review),
     };
     let mut input = new_bot("PR Reviewer!", home_root.path());
     input.avatar = Some(BotAvatar {
@@ -200,7 +192,7 @@ async fn update_bot_only_changes_given_fields() {
         seed: 7,
         bot_shape: Some(BotAvatarShape::NekoCore),
         finish: Some(BotAvatarFinish::PearlWhite),
-        knight: Some(knight.clone()),
+        aegis: Some(aegis.clone()),
     });
     let bot = ok_or_panic(store.create_bot(input).await, "create_bot");
     assert_eq!(
@@ -212,8 +204,8 @@ async fn update_bot_only_changes_given_fields() {
         Some(BotAvatarFinish::PearlWhite)
     );
     assert_eq!(
-        bot.avatar.as_ref().and_then(|avatar| avatar.knight.clone()),
-        Some(knight)
+        bot.avatar.as_ref().and_then(|avatar| avatar.aegis.clone()),
+        Some(aegis)
     );
 
     let renamed = ok_or_panic(
@@ -1508,7 +1500,7 @@ async fn an_emoji_avatar_reads_as_an_orb_in_its_color() {
             seed: 0,
             bot_shape: None,
             finish: None,
-            knight: None,
+            aegis: None,
         })
     );
 }

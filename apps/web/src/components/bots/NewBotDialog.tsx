@@ -203,12 +203,7 @@ function NewKnight({
   const { projects, error: projectsError } = useProjects(ready);
   const defaultModel = scheduledTaskDefaultModel(settings, null, entries);
 
-  // The knight takes up the right tool while the job is still being typed.
-  const typed = ready ? null : draftBotFromPrompt(sentence);
-  const look = draftKnightLook(
-    typed === null ? avatar : { ...avatar, color: typed.avatar.color },
-    ready ? purpose : sentence,
-  );
+  const look = draftKnightLook(avatar);
 
   const show = () => {
     setOpen(null);
@@ -314,7 +309,7 @@ function NewKnight({
         made?.bot ??
         (await createBot({
           name: name.trim(),
-          avatar: { ...avatar, knight: look },
+          avatar: { ...avatar, aegis: look },
           runtimeMode: limits.runtimeMode,
           ...(job.length === 0 ? {} : { purpose: job }),
           ...(instructions.trim().length === 0 ? {} : { soul: writeSoul(name, job, instructions) }),
@@ -497,7 +492,7 @@ function NewKnight({
                     figure={false}
                     value={look}
                     disabled={settled}
-                    onChange={(knight) => setAvatar({ ...avatar, knight })}
+                    onChange={(aegis) => setAvatar({ ...avatar, aegis })}
                   />
                 </KnightRow>
                 <KnightRow

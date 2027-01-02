@@ -3,21 +3,20 @@
  * what it is doing. Before there are any knights, what one is and how to get one.
  */
 import type { Bot, BotTemplate } from "@kingscode/protocol";
-import { useNavigate } from "@tanstack/react-router";
 import { invoke } from "@tauri-apps/api/core";
 import { useGT } from "gt-react";
 import { CaretDownIcon, PictureInPictureIcon, PlusIcon } from "@phosphor-icons/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useBotDirectory } from "./BotDirectory";
 import { isTauriRuntime } from "../../bridge/tauriNative";
 import { Button } from "../ui/button";
-import { KnightFigure } from "../knights/KnightFigure";
-import { KnightsHall } from "../knights/KnightsHall";
-import { knightTeams } from "../knights/knightTeams.logic";
+import { CastleStage } from "../castle/CastleStage";
+import { useCastle } from "../castle/useCastle";
+import { useCastleActions } from "../castle/useCastleActions";
+import { KnightFigure, useKnightsStill } from "../knights/KnightFigure";
 import { KnightPicture } from "../knights/KnightPicture";
-import { knightLookFor, WELCOME_LOOK } from "../knights/knightLook.logic";
-import { desktopDrawsInSoftware } from "./softwareGraphics";
+import { draftKnightLook, WELCOME_LOOK } from "../knights/knightLook.logic";
 import { EMPTY_BOT_SUMMARY } from "./botStatus.logic";
 import { groupBotTemplates } from "./botTemplates.logic";
 import { GiveWork } from "./GiveWork";
@@ -37,17 +36,16 @@ function errorText(error: unknown): string {
 }
 
 /**
- * The knights at work, or a way back to them while they have a window of their own. The round
- * table is for knights that work together; without any work there is nothing to show.
+ * The castle with the knights at work, or a way back to them while they have a window of their own.
+ * Without any work there is nothing to show.
  */
-function Hall({ onOpen }: { readonly onOpen: (botId: string) => void }) {
+function KnightsAtWork() {
   const gt = useGT();
-  const { bots, summaries, companion, showCompanion } = useBotDirectory();
+  const { companion, showCompanion } = useBotDirectory();
   const [error, setError] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<string | null>(null);
-  const teams = useMemo(() => knightTeams(bots, summaries), [bots, summaries]);
-  const team = teams.find((ids) => chosen !== null && ids.includes(chosen)) ?? teams[0];
-  const nameOf = (id: string) => bots.find((bot) => bot.id === id)?.name ?? "";
+  const { castle, handovers } = useCastle();
+  const actions = useCastleActions();
+  const calm = useKnightsStill();
 
   async function openWindow() {
     setError(null);
@@ -59,7 +57,7 @@ function Hall({ onOpen }: { readonly onOpen: (botId: string) => void }) {
     }
   }
 
-  // Drawing the hall twice would only cost time.
+  // Drawing the castle twice would only cost time.
   if (companion === null) {
     return (
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-muted px-4 py-3">
@@ -82,34 +80,20 @@ function Hall({ onOpen }: { readonly onOpen: (botId: string) => void }) {
       </div>
     );
   }
-  if (team === undefined) return null;
+  if (castle === null || castle.knights.length === 0) return null;
   return (
     <div className="relative">
-      {teams.length > 1 ? (
-        <div className="mb-2 flex flex-wrap gap-1" role="group" aria-label={gt("Work going on")}>
-          {teams.map((ids) => (
-            <Button
-              key={ids.join()}
-              size="sm"
-              variant={ids === team ? "secondary" : "ghost"}
-              aria-pressed={ids === team}
-              onClick={() => setChosen(ids[0] ?? null)}
-            >
-              {ids.map(nameOf).join(", ")}
-            </Button>
-          ))}
-        </div>
-      ) : null}
-      <KnightsHall
-        key={team.length > 1 ? "table" : team[0]}
-        team={team}
-        className="h-[clamp(13rem,34vh,24rem)] w-full rounded-2xl bg-muted"
-        onOpen={onOpen}
+      <CastleStage
+        castle={castle}
+        handovers={handovers}
+        calm={calm}
+        actions={actions}
+        className="h-[clamp(19rem,44vh,30rem)] w-full rounded-2xl"
       />
       {isTauriRuntime() && showCompanion ? (
         <Button
           size="sm"
-          className="absolute right-3 bottom-3 border-transparent bg-black/75 text-white shadow-none hover:bg-black/90 dark:bg-black/75 dark:hover:bg-black/90"
+          className="absolute top-3 right-3 border-transparent bg-black/75 text-white shadow-none hover:bg-black/90 dark:bg-black/75 dark:hover:bg-black/90"
           onClick={() => void openWindow()}
         >
           <PictureInPictureIcon />
@@ -138,8 +122,7 @@ export function BotsHome({
   /** Opens the New knight dialog, optionally at a template or directly in Skill import mode. */
   readonly onNewBot: (options?: NewBotOptions) => void;
 }) {
-  const { summaries, offline } = useBotDirectory();
-  const navigate = useNavigate();
+  const { summaries, offline, companion } = useBotDirectory();
   const taskBox = useRef<HTMLTextAreaElement>(null);
   const [picked, setPicked] = useState<ReadonlyArray<string> | null>(null);
   if (bots.length === 0) return <BotsIntro onNewBot={onNewBot} />;
@@ -147,12 +130,11 @@ export function BotsHome({
   const chosen = (picked ?? available.slice(0, 1).map((bot) => bot.id)).filter((id) =>
     available.some((bot) => bot.id === id),
   );
-  const open = (botId: string) => void navigate({ to: "/bots", search: { bot: botId } });
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-5xl space-y-5 px-4 py-5 sm:px-6">
-        {desktopDrawsInSoftware() ? null : <Hall onOpen={open} />}
-        <KnightAttention bots={bots} />
+      <div className="mx-auto w-full max-w-5xl space-y-8 px-4 py-6 sm:px-8">
+        <KnightsAtWork />
+        <KnightAttention bots={bots} castle={companion !== null} />
         {available.length === 0 ? null : (
           <GiveWork
             knights={available}
@@ -168,6 +150,7 @@ export function BotsHome({
         <KnightAssignmentsPanel />
         <KnightTeam
           bots={bots}
+          onNew={() => onNewBot()}
           onGiveWork={(botId) => {
             setPicked([botId]);
             taskBox.current?.focus();
@@ -267,10 +250,7 @@ function BotsIntro({ onNewBot }: { readonly onNewBot: (options?: NewBotOptions) 
                     className="flex h-full w-full items-center gap-3 rounded-2xl p-3 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => onNewBot(template.id)}
                   >
-                    <KnightPicture
-                      look={knightLookFor(template.id, template.summary, template.avatar.color)}
-                      className="size-14"
-                    />
+                    <KnightPicture look={draftKnightLook(template.avatar)} className="size-14" />
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium">{template.name}</span>
                       <span className="line-clamp-2 block text-xs text-muted-foreground">

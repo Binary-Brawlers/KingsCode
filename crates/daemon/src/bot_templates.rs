@@ -83,7 +83,7 @@ fn avatar(color: &str, seed: u32) -> BotAvatar {
         seed,
         bot_shape: None,
         finish: None,
-        knight: None,
+        aegis: None,
     }
 }
 
@@ -99,7 +99,7 @@ fn avatar_with_style(
         seed,
         bot_shape: Some(shape),
         finish: Some(finish),
-        knight: None,
+        aegis: None,
     }
 }
 

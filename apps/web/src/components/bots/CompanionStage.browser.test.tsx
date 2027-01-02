@@ -4,49 +4,94 @@ import { render } from "../../../test/render";
 import "../../index.css";
 import { CompanionStage } from "./CompanionStage";
 import { COMPANION_CHANNEL, type CompanionRequest, type CompanionUpdate } from "./companion";
-import { knightLookFor } from "../knights/knightLook.logic";
-import type { StageKnight } from "../knights/KnightsHallStage";
+import type { CastleKnight } from "../castle/castle.logic";
+import { WELCOME_LOOK } from "../knights/knightLook.logic";
 import { useBotVoice } from "./botVoice";
 
-it("shows the knights the app sends, and asks for them again when the app starts over", async () => {
+const atWork = (id: string, name: string, changes: Partial<CastleKnight> = {}): CastleKnight => ({
+  id,
+  name,
+  look: WELCOME_LOOK,
+  room: "Read",
+  doing: "working",
+  task: null,
+  need: null,
+  needKey: null,
+  byItself: false,
+  ...changes,
+});
+const castle = (...knights: ReadonlyArray<CastleKnight>): CompanionUpdate => ({
+  type: "castle",
+  castle: { knights, leaderId: null, next: null, more: [], changesAt: null },
+  calm: true,
+});
+
+/** Plays the app's part: answers everything the window sends with `reply`. */
+function fakeApp(reply: (request: CompanionRequest, app: BroadcastChannel) => void) {
   const app = new BroadcastChannel(COMPANION_CHANNEL);
   const requests: CompanionRequest[] = [];
-  const knight = (id: string, name: string, status: string): StageKnight => ({
-    id,
-    name,
-    status,
-    look: knightLookFor(id, ""),
-    state: {
-      activity: "Idle",
-      needsYou: 0,
-      onBackup: false,
-      contextUsage: 0,
-      gesture: null,
-      cueId: null,
-      worksFor: null,
-      messageId: null,
-    },
-    writtenLength: 0,
-  });
-  const show = (seats: ReadonlyArray<StageKnight | null>) =>
-    app.postMessage({
-      type: "table",
-      table: { seats, night: false, still: true },
-    } satisfies CompanionUpdate);
   app.onmessage = (event: MessageEvent<CompanionRequest>) => {
     requests.push(event.data);
-    if (event.data.type === "ready") {
-      show([knight("one", "Atlas", "Coding"), null, knight("two", "Nova", "Resting")]);
-    }
+    reply(event.data, app);
   };
+  return { app, requests };
+}
+
+it("asks for the castle again when the app starts over", async () => {
+  const { app, requests } = fakeApp(({ type }, channel) => {
+    if (type === "ready") channel.postMessage(castle());
+  });
   try {
     await using screen = await render(<CompanionStage />, { router: false });
-    await expect.element(screen.getByText(/Atlas/).first()).toBeInTheDocument();
-    await expect.element(screen.getByText(/Nova/).first()).toBeInTheDocument();
-    show([knight("one", "Atlas", "Coding"), null, null]);
-    await expect.element(screen.getByText(/Nova/)).not.toBeInTheDocument();
+    await expect.element(screen.getByText("No knight is working right now")).toBeInTheDocument();
     app.postMessage({ type: "hello" } satisfies CompanionUpdate);
     await expect.poll(() => requests.length).toBe(2);
+  } finally {
+    app.close();
+  }
+});
+
+it("sends an answer through the app, and says so when it was not taken", async () => {
+  const question = atWork("one", "Atlas", {
+    doing: "question",
+    needKey: "question:item",
+    need: {
+      kind: "question",
+      itemId: "item",
+      ask: "Which cards?",
+      options: ["All of them"],
+      recommended: null,
+      onlyOptions: false,
+      threadId: null,
+    },
+  });
+  const { app, requests } = fakeApp((request, channel) => {
+    if (request.type === "ready") channel.postMessage(castle(question));
+    if (request.type !== "answer") return;
+    const error = request.answer === "Two" ? "Not now" : null;
+    channel.postMessage({
+      type: "settled",
+      request: request.request,
+      error,
+    } satisfies CompanionUpdate);
+    if (error === null) channel.postMessage(castle(atWork("one", "Atlas")));
+  });
+  try {
+    await using screen = await render(
+      <div style={{ width: 560, height: 360 }}>
+        <CompanionStage />
+      </div>,
+      { router: false },
+    );
+    await expect.element(screen.getByText("Which cards?")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Your answer"), "Two{Enter}");
+    await expect.element(screen.getByRole("alert")).toHaveTextContent("Not now");
+    await userEvent.click(screen.getByRole("button", { name: "All of them" }));
+    await expect.element(screen.getByText("Which cards?")).not.toBeInTheDocument();
+    expect(requests.flatMap((sent) => (sent.type === "answer" ? [sent.answer] : []))).toEqual([
+      "Two",
+      "All of them",
+    ]);
   } finally {
     app.close();
   }
