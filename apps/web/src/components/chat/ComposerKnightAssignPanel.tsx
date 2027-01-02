@@ -28,6 +28,7 @@ interface PanelProps {
   team: readonly Bot[];
   available: readonly Bot[];
   hasInstructions: boolean;
+  delegatesToRoster?: boolean;
   sending: boolean;
   mode: BotAssignmentMode;
   modeAuto: boolean;
@@ -185,6 +186,11 @@ export const ComposerKnightAssignPanel = memo(function ComposerKnightAssignPanel
                 ? gt("Team assignment · {count} knights", { count: team.length })
                 : gt("Assign to {name}", { name: lead.name })}
           </span>
+          {!multi && mode === "lead" && !sending && (
+            <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] leading-4 font-medium text-primary">
+              {props.modeAuto ? gt("Lead · Auto") : gt("Lead")}
+            </span>
+          )}
           {!props.hasInstructions && !sending && (
             <span className="text-[11px] text-muted-foreground">
               {gt("Add task instructions below")}
@@ -334,6 +340,11 @@ export const ComposerKnightAssignPanel = memo(function ComposerKnightAssignPanel
             </label>
           )}
         </div>
+      )}
+      {mode === "lead" && remaining.length === 0 && props.delegatesToRoster && (
+        <p className="rounded-lg bg-muted/50 px-2 py-1 text-[11px] text-muted-foreground">
+          {gt("{name} can ask you to create or resume a knight.", { name: lead.name })}
+        </p>
       )}
       <p
         className="truncate border-t border-border/60 pt-1.5 text-[11px] text-muted-foreground"

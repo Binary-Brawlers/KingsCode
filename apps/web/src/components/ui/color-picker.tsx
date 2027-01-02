@@ -186,11 +186,19 @@ export function ColorHueSlider({
   onChange,
   onInteractionEnd,
   className,
-}: ColorControlProps<number>) {
+  upright = false,
+}: ColorControlProps<number> & {
+  /** Stands beside the square instead of under it. */
+  upright?: boolean;
+}) {
   const { handlers, thumbTransition } = useColorDrag((event) => {
     const bounds = event.currentTarget.getBoundingClientRect();
-    if (!bounds.width) return;
-    onChange(clamp((event.clientX - bounds.left) / bounds.width) * 360);
+    if (!bounds.width || !bounds.height) return;
+    onChange(
+      (upright
+        ? 1 - clamp((event.clientY - bounds.top) / bounds.height)
+        : clamp((event.clientX - bounds.left) / bounds.width)) * 360,
+    );
   }, onInteractionEnd);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -212,8 +220,11 @@ export function ColorHueSlider({
       aria-valuemax={360}
       aria-valuemin={0}
       aria-valuenow={Math.round(value)}
+      aria-orientation={upright ? "vertical" : "horizontal"}
       className={cn(
-        "relative flex h-6 cursor-pointer touch-none items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",
+        "relative flex cursor-pointer touch-none outline-none",
+        upright ? "w-5 justify-center rounded-md" : "h-6 items-center rounded-full",
+        " focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",
         className,
       )}
       role="slider"
@@ -223,12 +234,24 @@ export function ColorHueSlider({
     >
       <span
         aria-hidden
-        className="h-2.5 w-full rounded-full bg-[linear-gradient(to_right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)] shadow-[inset_0_0_0_1px_rgb(0_0_0_/_12%)]"
+        className={cn(
+          "shadow-[inset_0_0_0_1px_rgb(0_0_0_/_12%)]",
+          upright
+            ? "h-full w-full rounded-md bg-[linear-gradient(to_top,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)]"
+            : "h-2.5 w-full rounded-full bg-[linear-gradient(to_right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)]",
+        )}
       />
       <span
-        className="pointer-events-none absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]"
+        className={cn(
+          "pointer-events-none absolute border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]",
+          upright
+            ? "-inset-x-0.5 h-2 -translate-y-1/2 rounded-[3px]"
+            : "top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full",
+        )}
         style={{
-          left: `calc(${value / 360} * (100% - 1rem) + 0.5rem)`,
+          ...(upright
+            ? { top: `calc(${1 - value / 360} * (100% - 0.5rem) + 0.25rem)` }
+            : { left: `calc(${value / 360} * (100% - 1rem) + 0.5rem)` }),
           backgroundColor: `hsl(${value} 100% 50%)`,
           transition: thumbTransition,
         }}

@@ -28,6 +28,7 @@ import { environmentThreadShells } from "../state/threads";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
+  knightThreads,
   playNotificationSound,
   setNotificationBadge,
   threadNotificationTag,
@@ -156,7 +157,7 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
-    if (hasNotificationSound(mode)) {
+    if (hasNotificationSound(mode) && !(kind === "input" && knightThreads.has(thread.id))) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
       );

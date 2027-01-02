@@ -1,151 +1,149 @@
-/** How a knight is dressed. A saved look wins; without one it follows from the agent, so it never changes by chance. */
-import type {
-  Bot,
-  BotAvatar,
-  KnightEmblem,
-  KnightFinish,
-  KnightHelmet,
-  KnightItem,
-  KnightLook,
-  KnightNeck,
-  KnightSides,
-  KnightTop,
-} from "@kingscode/protocol";
+/** How a knight is dressed. A knight nobody has dressed yet wears the usual armour. */
+import type { AegisHelmet, AegisLook, AegisRoom, Bot, BotAvatar } from "@kingscode/protocol";
 
-import { hashString } from "../bots/botAvatar.logic";
+export type KnightLook = AegisLook;
+export type KnightHelmet = AegisHelmet;
+export type KnightRoom = AegisRoom;
 
-export type { KnightLook } from "@kingscode/protocol";
-
-export const KNIGHT_FINISHES = [
-  "Clay",
-  "Polished",
-  "DarkSteel",
-  "Gold",
-] as const satisfies readonly KnightFinish[];
+/** In the order the knights' file numbers them. */
 export const KNIGHT_HELMETS = [
   "Classic",
-  "Round",
-  "Stern",
+  "Valkyrie",
+  "Eclipse",
+  "Ronin",
+  "Glacier",
+  "Drake",
+  "Orbit",
+  "Regent",
+  "Comet",
 ] as const satisfies readonly KnightHelmet[];
-export const KNIGHT_TOPS = [
-  "Plume",
-  "Brush",
-  "Feather",
-  "None",
-] as const satisfies readonly KnightTop[];
-export const KNIGHT_SIDES = [
-  "Studs",
-  "Wings",
-  "Horns",
-  "None",
-] as const satisfies readonly KnightSides[];
-export const KNIGHT_NECKS = [
-  "Scarf",
-  "Cape",
-  "Collar",
-  "None",
-] as const satisfies readonly KnightNeck[];
-export const KNIGHT_EMBLEMS = [
-  "Star",
-  "Shield",
-  "Bolt",
-  "Heart",
-  "Leaf",
-  "Code",
-  "None",
-] as const satisfies readonly KnightEmblem[];
-export const KNIGHT_ITEMS = [
-  "None",
-  "MagnifyingGlass",
-  "Quill",
-  "Hammer",
-  "Lantern",
-  "Paintbrush",
-  "Scroll",
-  "Sword",
-  "Shield",
-  "Flag",
-] as const satisfies readonly KnightItem[];
 
-export const KNIGHT_ARMOUR_COLORS = [
-  "#b9b5d6",
-  "#7fc8a9",
-  "#8fb4e8",
-  "#e58ba8",
-  "#f0b27a",
-  "#f4f1ea",
-] as const;
-export const KNIGHT_CLOTH_COLORS = [
-  "#f2452f",
-  "#f6a53a",
-  "#f6c445",
-  "#2f9e6e",
-  "#2f5daa",
-  "#7c6bf0",
-  "#ffffff",
-] as const;
+/** In the order the knights' file numbers them. */
+export const KNIGHT_ROOMS = [
+  "Design",
+  "Build",
+  "Read",
+  "Review",
+  "Write",
+  "Test",
+  "Other",
+] as const satisfies readonly KnightRoom[];
 
-const TOOLS: ReadonlyArray<readonly [RegExp, KnightItem]> = [
-  [/review|pull request|audit|research|search|find/i, "MagnifyingGlass"],
-  [/writ|docs?\b|notes?\b|summar|recap/i, "Quill"],
-  [/build|fix|code|ship|deploy|refactor/i, "Hammer"],
-  [/design|\bui\b|brand|illustrat/i, "Paintbrush"],
-  [/watch|monitor|night|alert/i, "Lantern"],
-];
+const SILVER = "#ebe9ef";
 
-/** A different, fixed choice from each list for the same agent. */
-function pick<T>(list: ReadonlyArray<T>, seed: string, name: string): T {
-  return list[hashString(`${name}:${seed}`) % list.length] as T;
-}
+/** The parts every knight wears, each with its usual color. */
+export const ARMOUR_PARTS = {
+  chest: SILVER,
+  back: SILVER,
+  shoulders: SILVER,
+  gloves: SILVER,
+  boots: SILVER,
+  suit: "#0e1c39",
+  cape: "#0042f0",
+} as const;
 
-/** The knight that stands for all of them, before anybody has one. */
-export const WELCOME_LOOK: KnightLook = {
-  finish: "Clay",
-  helmet: "Classic",
-  sides: "Studs",
-  top: "Plume",
-  neck: "Scarf",
-  emblem: "Star",
-  rightHand: "None",
-  leftHand: "None",
-  armorColor: "#b9b5d6",
-  clothColor: "#f2452f",
-  plumeColor: "#f2452f",
+/** The parts of each helmet, in the order the castle takes them, each with its usual color. */
+export const HELMET_PARTS: Readonly<Record<KnightHelmet, Readonly<Record<string, string>>>> = {
+  Classic: { classicShell: SILVER, classicPlume: "#003ee8" },
+  Valkyrie: { valkyrieShell: SILVER, valkyrieGold: "#f0c476" },
+  Eclipse: { eclipseShell: "#393d55", eclipseRing: "#8e24ff" },
+  Ronin: { roninShell: "#2a3b77", roninGold: "#e8b86c", roninGuards: SILVER },
+  Glacier: { glacierShell: SILVER, glacierIce: "#6fc2fa" },
+  Drake: { drakeShell: "#9a2d48", drakeHorns: "#e7d8cb", drakeGuards: SILVER },
+  Orbit: { orbitShell: SILVER, orbitAccent: "#003ad8" },
+  Regent: {
+    regentShell: "#2d396a",
+    regentCrown: "#eec074",
+    regentDiamond: "#1c4eec",
+    regentGuards: SILVER,
+  },
+  Comet: { cometShell: "#eeeffa", cometBlades: "#fb8622" },
 };
 
-/** Dresses a knight for its job. The same agent always gets the same look. */
-export function knightLookFor(id: string, purpose: string, color?: string): KnightLook {
-  const cloth = color ?? pick(KNIGHT_CLOTH_COLORS, id, "cloth");
-  return {
-    finish: "Clay",
-    helmet: pick(KNIGHT_HELMETS, id, "helmet"),
-    sides: "Studs",
-    top: pick(KNIGHT_TOPS.slice(0, 3), id, "top"),
-    neck: "Scarf",
-    emblem: "Star",
-    rightHand: TOOLS.find(([job]) => job.test(purpose))?.[1] ?? "None",
-    leftHand: "None",
-    armorColor: pick(KNIGHT_ARMOUR_COLORS, id, "armour"),
-    clothColor: cloth,
-    plumeColor: cloth,
-  };
+/** Every part a color can be chosen for. */
+export const KNIGHT_PARTS: Readonly<Record<string, string>> = Object.assign(
+  {},
+  ARMOUR_PARTS,
+  ...Object.values(HELMET_PARTS),
+);
+
+/** The knight that stands for all of them, before anybody has one. */
+export const WELCOME_LOOK: KnightLook = { helmet: "Classic", colors: {} };
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/** What a part looks like now: the chosen color, or its usual one. */
+export function partColor(look: KnightLook, part: string): string {
+  const chosen = look.colors[part];
+  return chosen !== undefined && HEX.test(chosen)
+    ? chosen.toLowerCase()
+    : (KNIGHT_PARTS[part] ?? SILVER);
 }
 
-export function knightLook(bot: Pick<Bot, "id" | "purpose" | "avatar">): KnightLook {
-  return bot.avatar?.knight ?? knightLookFor(bot.id, bot.purpose, bot.avatar?.color);
+/** Only changed colors are kept, so choosing the usual one again forgets the change. */
+export function withPartColor(look: KnightLook, part: string, color: string): KnightLook {
+  const { [part]: _, ...others } = look.colors;
+  const next = color.toLowerCase();
+  return { ...look, colors: next === KNIGHT_PARTS[part] ? others : { ...others, [part]: next } };
 }
 
-/** The look of an agent that is still being made. Its avatar's seed stands in for the id it does not have yet. */
-export function draftKnightLook(avatar: BotAvatar, purpose: string): KnightLook {
-  return avatar.knight ?? knightLookFor(String(avatar.seed), purpose, avatar.color);
+export function knightLook(bot: Pick<Bot, "avatar">): KnightLook {
+  return bot.avatar?.aegis ?? WELCOME_LOOK;
+}
+
+/** The look of a knight that is still being made. */
+export function draftKnightLook(avatar: BotAvatar): KnightLook {
+  return avatar.aegis ?? WELCOME_LOOK;
+}
+
+/** The changed colors of the parts this knight wears, always in the same order. */
+export function wornColors(look: KnightLook): Readonly<Record<string, string>> {
+  const worn = [...Object.keys(ARMOUR_PARTS), ...Object.keys(HELMET_PARTS[look.helmet])];
+  return Object.fromEntries(
+    worn.flatMap((part) => {
+      const color = partColor(look, part);
+      return color === KNIGHT_PARTS[part] ? [] : [[part, color]];
+    }),
+  );
+}
+
+/** One text for everything that was chosen, whatever the order. */
+function choices(look: KnightLook): string {
+  const colors = Object.keys(KNIGHT_PARTS).map((part) => partColor(look, part));
+  return [look.helmet, look.room ?? "", ...colors].join(" ");
 }
 
 export function sameKnightLook(a: KnightLook, b: KnightLook): boolean {
-  return (Object.keys(a) as Array<keyof KnightLook>).every((part) => a[part] === b[part]);
+  return choices(a) === choices(b);
 }
 
-/** `#rrggbb` as the whole number Rive's colours use. */
+/** `#rrggbb` as the whole number Rive's colors use. */
 export function riveColor(hex: string): number {
-  const value = /^#[0-9a-f]{6}$/i.test(hex) ? Number.parseInt(hex.slice(1), 16) : 0xb9b5d6;
-  return 0xff000000 | value | 0;
+  return 0xff000000 | Number.parseInt(hex.slice(1), 16) | 0;
+}
+
+const JOBS: ReadonlyArray<readonly [RegExp, KnightRoom]> = [
+  [/\b(review|audit|pull requests?|critique)/i, "Review"],
+  [/\b(test|qa\b|quality|verif)/i, "Test"],
+  [/\b(design|ui\b|ux\b|brand|illustrat|logo)/i, "Design"],
+  [/\b(research|read|search|find|investigat|analy[sz])/i, "Read"],
+  [/\b(writ|docs?\b|document|notes?\b|summar|recap|copy\b|blog)/i, "Write"],
+  [/\b(build|fix|cod(e|ing)|ship|deploy|refactor|develop|engineer|implement)/i, "Build"],
+];
+
+/** The room for a few words about a job, or nothing when they name none. */
+export function roomOfJob(text: string): KnightRoom | null {
+  const found = JOBS.flatMap(([job, room]) => {
+    const at = text.search(job);
+    return at < 0 ? [] : [{ at, room }];
+  });
+  return found.toSorted((a, b) => a.at - b.at)[0]?.room ?? null;
+}
+
+/**
+ * The room a knight works in: the one its owner chose, or the one for its job. Its name is read
+ * first, as "Test writer" says more about the knight than a long purpose does.
+ */
+export function knightRoom(bot: Pick<Bot, "avatar" | "name" | "purpose">): KnightRoom {
+  return bot.avatar?.aegis?.room ?? roomOfJob(bot.name) ?? roomOfJob(bot.purpose) ?? "Other";
 }

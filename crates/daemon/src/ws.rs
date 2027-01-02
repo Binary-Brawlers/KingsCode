@@ -1651,7 +1651,10 @@ async fn dispatch_rpc_inner(
             crate::notifications::dispatch(state, other, params, reply_tx, req_seq, subs).await,
         ),
         other if crate::bot_rpc::handles(other) => serialize_value_result(
-            crate::bot_rpc::dispatch(state, other, params, reply_tx, req_seq, subs).await,
+            Box::pin(crate::bot_rpc::dispatch(
+                state, other, params, reply_tx, req_seq, subs,
+            ))
+            .await,
         ),
         other if crate::exposure::handles(other) => {
             serialize_value_result(crate::exposure::dispatch(state, other, params).await)

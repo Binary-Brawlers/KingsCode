@@ -1,5 +1,8 @@
 import botUrl from "../../assets/kingscode-bot.riv?url";
+import { prepareInBackground, type RiveDevice } from "./riveShaders";
 import { drawsInSoftware } from "./softwareGraphics";
+
+export { openInBackground, riveCanDraw } from "./riveShaders";
 
 type Runtime = Pick<typeof import("@rive-app/webgl2"), "Fit" | "Layout" | "Rive" | "RuntimeLoader">;
 export type KingsBotBackend = "webgpu" | "webgl2";
@@ -71,7 +74,12 @@ async function loadRenderer() {
   const runtime = gpu ?? (await loadWebGl());
   // Start compiling WASM while the artboard is still in flight.
   try {
-    await runtime.RuntimeLoader.awaitInstance();
+    // Only the WebGPU player has a device, and the types do not tell.
+    const player = (await runtime.RuntimeLoader.awaitInstance()) as unknown as {
+      readonly preinitializedWebGPUDevice?: unknown;
+    };
+    if (gpu && player.preinitializedWebGPUDevice)
+      prepareInBackground(player.preinitializedWebGPUDevice as RiveDevice);
   } catch (error) {
     if (!gpu) throw error;
     rejectWebGpu();

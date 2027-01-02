@@ -116,8 +116,13 @@ export function GiveWork({
     setGiven(null);
     try {
       const coordinate = effectiveMode === "lead";
-      const resume = team.length > 1 && (coordinate || leadSummarizes);
+      const resume = Boolean(lead) && (coordinate || (team.length > 1 && leadSummarizes));
       const participants = coordinate && lead ? [lead] : team;
+      const modelOverrides: Record<string, ReturnType<typeof taskModelSelection>> = {};
+      for (const bot of team) {
+        const chosen = models.get(bot.id);
+        if (chosen) modelOverrides[bot.id] = taskModelSelection(chosen);
+      }
       const leadInstructions =
         coordinate && lead
           ? leadBrief(
@@ -134,6 +139,7 @@ export function GiveWork({
         mode: effectiveMode,
         ...(resume && lead ? { leadBotId: lead.id } : {}),
         autoResumeLead: resume,
+        ...(Object.keys(modelOverrides).length > 0 ? { modelOverrides } : {}),
         steps: participants.map((bot) => {
           const model = models.get(bot.id);
           return {
@@ -174,7 +180,7 @@ export function GiveWork({
 
   return (
     <form
-      className="space-y-3 rounded-2xl bg-muted/50 p-4"
+      className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
         void give();
@@ -210,7 +216,7 @@ export function GiveWork({
                     onChoose(on ? chosen.filter((id) => id !== bot.id) : [...chosen, bot.id]);
                   }}
                 >
-                  <BotKnight bot={bot} className="size-7" />
+                  <BotKnight bot={bot} className="size-9" />
                   <span className="truncate">{bot.name}</span>
                 </button>
                 {on && team.length > 1 && (

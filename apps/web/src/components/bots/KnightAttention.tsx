@@ -39,10 +39,23 @@ export function knightWaits(summary: BotSummary): boolean {
   );
 }
 
-export function KnightAttention({ bots }: { readonly bots: ReadonlyArray<Bot> }) {
+export function KnightAttention({
+  bots,
+  castle = false,
+}: {
+  readonly bots: ReadonlyArray<Bot>;
+  /** The castle is on the same page. It shows the questions on a knight's list with their answers,
+   * but leaves out paused knights. */
+  readonly castle?: boolean;
+}) {
   const gt = useGT();
   const { summaries } = useBotDirectory();
-  const waiting = bots.filter((bot) => knightWaits(summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY));
+  const waiting = bots.filter((bot) => {
+    const summary = summaries.get(bot.id) ?? EMPTY_BOT_SUMMARY;
+    return castle && !bot.paused
+      ? summary.awaitingApproval === true || summary.awaitingAnswer === true
+      : knightWaits(summary);
+  });
   if (waiting.length === 0) return null;
   return (
     <section aria-label={gt("Needs you")} className="space-y-2">
@@ -54,7 +67,7 @@ export function KnightAttention({ bots }: { readonly bots: ReadonlyArray<Bot> })
             {run !== null && (summary.awaitingApproval || summary.awaitingAnswer) ? (
               <ThreadRequests bot={bot} run={run} />
             ) : null}
-            {needsYouItems(summary).map((item) => (
+            {(castle && !bot.paused ? [] : needsYouItems(summary)).map((item) => (
               <ItemQuestion key={`${item.id}:${item.question?.ask}`} bot={bot} item={item} />
             ))}
           </div>

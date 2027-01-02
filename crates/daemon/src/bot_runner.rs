@@ -74,6 +74,10 @@ pub(crate) struct RunPlace {
     pub folder: Option<String>,
     /// The thread that shows the work, when it was asked for in one.
     pub asked_from: Option<String>,
+    #[serde(default)]
+    pub use_worktree: bool,
+    #[serde(default)]
+    pub base_ref: Option<String>,
 }
 
 impl RunPlace {
@@ -97,6 +101,8 @@ impl RunPlace {
             project_id: thread.project_id.clone(),
             folder: (!in_a_home).then_some(folder),
             asked_from: Some(thread.id.clone()),
+            use_worktree: false,
+            base_ref: None,
         })
     }
 }
@@ -310,7 +316,10 @@ fn spawn_drain(state: &Arc<DaemonState>, bot_id: String) {
 }
 
 fn spawn_run(state: &Arc<DaemonState>, bot: Bot, request: BotRunRequest, run: BotRun) {
-    tokio::spawn(drive_run(Arc::clone(state), bot, request, run));
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        Box::pin(drive_run(state, bot, request, run)).await;
+    });
 }
 
 pub(crate) fn publish_finished(state: &DaemonState, run: &BotRun, status: BotRunStatus) {
@@ -1099,6 +1108,11 @@ async fn open_run_chat(
         && let Ok(thread) = state.store.get_thread(id).await
         && !thread.archived
         && match &request.place {
+            Some(place) if place.use_worktree => {
+                thread.project_id == place.project_id
+                    && thread.worktree_path.is_some()
+                    && thread.asked_from_thread_id() == place.asked_from.as_deref()
+            }
             Some(place) => {
                 place.holds(state, &thread)
                     && thread.asked_from_thread_id() == place.asked_from.as_deref()
@@ -1171,7 +1185,9 @@ async fn open_project_chat(
     place: &RunPlace,
     run: &BotRun,
 ) -> Result<Thread, String> {
-    if let Some(asked_from) = place.asked_from.as_deref() {
+    if !place.use_worktree
+        && let Some(asked_from) = place.asked_from.as_deref()
+    {
         match state
             .store
             .free_bot_chat_asked_from(&bot.id, asked_from)

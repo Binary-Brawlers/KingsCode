@@ -23,7 +23,7 @@ import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { KnightFigure } from "../knights/KnightFigure";
-import { knightLook } from "../knights/knightLook.logic";
+import { knightLook, knightRoom } from "../knights/knightLook.logic";
 import { useKnightLive } from "../knights/useKnightLive";
 import { BotCompanionControls } from "./BotCompanionControls";
 import { BotChatTab } from "./BotChatTab";
@@ -278,19 +278,19 @@ function AgentKnight({
   readonly activity: KingsBotActivity | undefined;
   readonly reaction: BotAvatarReaction;
 }) {
-  const { state: run, writtenLength } = useKnightLive(bot);
+  const { state: run } = useKnightLive(bot);
   const state = useMemo(
     () => (activity && run.activity === "Idle" ? { ...run, activity } : run),
     [run, activity],
   );
-  const { avatar, id, purpose } = bot;
-  const look = useMemo(() => knightLook({ avatar, id, purpose }), [avatar, id, purpose]);
+  const { avatar } = bot;
+  const look = useMemo(() => knightLook({ avatar }), [avatar]);
   return (
     <KnightFigure
       look={look}
       state={state}
       reaction={reaction}
-      writtenLength={writtenLength}
+      room={knightRoom(bot)}
       className="size-28"
     />
   );

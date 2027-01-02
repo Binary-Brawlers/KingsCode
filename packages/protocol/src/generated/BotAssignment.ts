@@ -3,5 +3,6 @@ import type { BotAssignmentArtifact } from "./BotAssignmentArtifact";
 import type { BotAssignmentMode } from "./BotAssignmentMode";
 import type { BotAssignmentStatus } from "./BotAssignmentStatus";
 import type { BotAssignmentStep } from "./BotAssignmentStep";
+import type { TaskModelSelection } from "./TaskModelSelection";
 
-export type BotAssignment = { id: string, title: string, brief: string, acceptanceCriteria?: string, mode: BotAssignmentMode, status: BotAssignmentStatus, leadBotId?: string, leadBotName?: string, leadRunId?: string, leadThreadId?: string, projectId?: string, sourceThreadId?: string, sourceScopeKey?: string, autoResumeLead: boolean, finalSummary?: string, steps: Array<BotAssignmentStep>, artifacts: Array<BotAssignmentArtifact>, createdAt: string, updatedAt: string, finishedAt?: string, };
+export type BotAssignment = { id: string, title: string, brief: string, acceptanceCriteria?: string, mode: BotAssignmentMode, status: BotAssignmentStatus, leadBotId?: string, leadBotName?: string, leadRunId?: string, leadThreadId?: string, projectId?: string, sourceThreadId?: string, sourceScopeKey?: string, autoResumeLead: boolean, modelOverrides?: { [key in string]?: TaskModelSelection }, finalSummary?: string, steps: Array<BotAssignmentStep>, artifacts: Array<BotAssignmentArtifact>, createdAt: string, updatedAt: string, finishedAt?: string, };

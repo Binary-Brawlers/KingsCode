@@ -9,7 +9,7 @@ import { KnightScene } from "../knights/KnightScene";
 import { knightLookLine } from "../knights/knightLook.labels";
 import { type KnightLook, knightLook, sameKnightLook } from "../knights/knightLook.logic";
 import { KnightWardrobe } from "../knights/KnightWardrobe";
-import { useKnightLive, useTemperament } from "../knights/useKnightLive";
+import { useKnightLive } from "../knights/useKnightLive";
 import { Button } from "../ui/button";
 import { BotCapabilityMatrix } from "./BotCapabilityMatrix";
 import {
@@ -120,7 +120,6 @@ export function KnightEditor({
   const navigate = useNavigate();
   const { nowMs } = useBotDirectory();
   const { state } = useKnightLive(bot);
-  const [temperament, setTemperament] = useTemperament(bot.id);
 
   const rowOfSection =
     section === undefined ? null : (ROW_OF[section as BotSetupSectionId] ?? null);
@@ -231,9 +230,7 @@ export function KnightEditor({
       id: bot.id,
       ...(changed.name ? { name: name.trim() } : {}),
       ...(changed.purpose ? { purpose: purpose.trim() } : {}),
-      ...(changed.look
-        ? { avatar: { ...resolveBotAvatar(bot.avatar, bot.id), knight: look } }
-        : {}),
+      ...(changed.look ? { avatar: { ...resolveBotAvatar(bot.avatar, bot.id), aegis: look } } : {}),
       ...(changed.tell ? { notifications: { ...bot.notifications, taskComplete: tell } } : {}),
       ...changedLimits(bot, saved.limits, limits),
     };
@@ -325,25 +322,7 @@ export function KnightEditor({
                 open={open === "look"}
                 onToggle={() => toggle("look")}
               >
-                <label
-                  id="bot-setup-profile"
-                  className="mb-3 flex items-center justify-between gap-3 text-sm"
-                >
-                  {gt("Movement on this device")}
-                  <select
-                    className="rounded-md border bg-background p-1"
-                    value={temperament}
-                    onChange={(e) => setTemperament(Number(e.target.value))}
-                  >
-                    {[gt("Individual"), gt("Deliberate"), gt("Curious"), gt("Eager")].map(
-                      (name, i) => (
-                        <option key={i} value={i}>
-                          {name}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </label>
+                <div id="bot-setup-profile" />
                 <KnightWardrobe
                   figure={false}
                   value={look}

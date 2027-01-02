@@ -33,35 +33,20 @@ export type KnightActivity =
   | "Offline";
 
 export interface KnightState {
-  readonly temperament?: number;
-  readonly identity?: number;
   readonly activity: KnightActivity;
-  /** The number on the raised flag. */
+  /** How many answers it waits for. */
   readonly needsYou: number;
-  readonly onBackup: boolean;
-  /** 0 to 1, how full its memory is. */
-  readonly contextUsage: number;
   /** A one-off movement, played once for each `cueId`. */
   readonly gesture: string | null;
   readonly cueId: string | null;
-  /** The agent that called this one in for its current run. */
-  readonly worksFor: string | null;
-  /** The reply it is writing right now. */
-  readonly messageId: string | null;
 }
 
 export function sameKnightState(a: KnightState, b: KnightState): boolean {
   return (
-    a.temperament === b.temperament &&
-    a.identity === b.identity &&
     a.activity === b.activity &&
     a.needsYou === b.needsYou &&
-    a.onBackup === b.onBackup &&
-    a.contextUsage === b.contextUsage &&
     a.gesture === b.gesture &&
-    a.cueId === b.cueId &&
-    a.worksFor === b.worksFor &&
-    a.messageId === b.messageId
+    a.cueId === b.cueId
   );
 }
 
@@ -70,12 +55,8 @@ export const KNIGHT_RESULT_MS = 8_000;
 
 const RESTING = {
   needsYou: 0,
-  onBackup: false,
-  contextUsage: 0,
   gesture: null,
   cueId: null,
-  worksFor: null,
-  messageId: null,
 } as const;
 
 /** The newest turn's open items say which kind of work "Coding" is. */
@@ -112,13 +93,11 @@ function working(run: BotRun, projection: ThreadStructure | null): Partial<Knigh
   const shared = {
     gesture: event.gesture,
     cueId: event.cueId,
-    contextUsage: event.contextUsage ?? 0,
   };
   if (event.activity === "Listening")
     return { ...shared, gesture: null, activity: waitOf(projection), needsYou: 1 };
   if (event.activity === "Coding") return { ...shared, activity: workOf(projection) };
-  if (event.activity === "Speaking")
-    return { ...shared, activity: "Speaking", messageId: event.messageId ?? null };
+  if (event.activity === "Speaking") return { ...shared, activity: "Speaking" };
   return { ...shared, activity: "Thinking" };
 }
 
@@ -150,8 +129,6 @@ export function deriveKnightState({
     return {
       ...RESTING,
       activity: "Thinking",
-      onBackup: run.usedBackup,
-      worksFor: run.summonedByBotId,
       ...working(run, projection),
       ...(speaking ? { activity: "Speaking" as const } : {}),
     };
@@ -194,8 +171,6 @@ export function chatKnightState({
 }): KnightState {
   const shared = {
     ...RESTING,
-    onBackup: mood === "backup",
-    contextUsage: event?.contextUsage ?? 0,
     gesture: event?.gesture ?? null,
     cueId: event?.cueId ?? null,
   };

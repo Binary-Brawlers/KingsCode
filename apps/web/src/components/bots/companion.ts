@@ -1,7 +1,7 @@
-// The knights' window. Only what it shows crosses over: the app keeps the connection and replies.
+// The knights' window. Only what it shows crosses over: the app keeps the connection, and checks
+// everything the window asks for before it is sent.
 import type { Bot } from "@kingscode/protocol";
-import type { KnightScene } from "../knights/knightScenes.logic";
-import type { KnightsTableState } from "../knights/KnightsHall";
+import type { Castle, Handover } from "../castle/castle.logic";
 import type { BotMood } from "./botAvatar.logic";
 import type { KingsBotActivity } from "./kingsBot.logic";
 
@@ -18,14 +18,29 @@ export interface CompanionBot {
   readonly status: string;
 }
 
-/** From the app to the window. Scenes travel apart from the table, as each is acted out once. */
+/** From the app to the window. Handovers travel apart from the castle, as each is acted out once. */
 export type CompanionUpdate =
   /** Asks a window that is already open to say it is ready. */
   | { readonly type: "hello" }
-  | { readonly type: "table"; readonly table: KnightsTableState }
-  | { readonly type: "scenes"; readonly scenes: ReadonlyArray<KnightScene> };
+  | { readonly type: "castle"; readonly castle: Castle; readonly calm: boolean }
+  | { readonly type: "handovers"; readonly handovers: ReadonlyArray<Handover> }
+  /** What became of an answer or a second try. Without an error it worked. */
+  | { readonly type: "settled"; readonly request: string; readonly error: string | null };
 
 /** From the window to the app. */
 export type CompanionRequest =
   | { readonly type: "ready" }
-  | { readonly type: "open"; readonly botId: string };
+  | { readonly type: "open"; readonly botId: string }
+  | { readonly type: "chat"; readonly botId: string; readonly threadId: string | null }
+  | {
+      readonly type: "answer";
+      readonly request: string;
+      readonly itemId: string;
+      readonly answer: string;
+    }
+  | {
+      readonly type: "retry";
+      readonly request: string;
+      readonly assignmentId: string;
+      readonly stepId: string;
+    };

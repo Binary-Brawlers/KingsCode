@@ -55,6 +55,7 @@ pub fn spawn_subagent_completion_watcher(state: Arc<DaemonState>) {
                     };
                     if let Some(thread_id) = candidate_thread_id {
                         maybe_deliver_subagent_completion(&state, &thread_id).await;
+                        crate::bot_assignments::on_thread_settled(&state, &thread_id).await;
                     }
                 }
                 Err(RecvError::Lagged(skipped)) => {

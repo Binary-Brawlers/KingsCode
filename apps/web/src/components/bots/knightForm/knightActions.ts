@@ -85,7 +85,7 @@ export async function duplicateBot(bot: Bot, name: string): Promise<Bot> {
     name,
     purpose: bot.purpose,
     soul: home.content,
-    avatar: { ...resolveBotAvatar(bot.avatar, bot.id), knight: knightLook(bot) },
+    avatar: { ...resolveBotAvatar(bot.avatar, bot.id), aegis: knightLook(bot) },
     projectIds: [...bot.projectIds],
     modelSelection: bot.modelSelection,
     fallback: bot.fallback,

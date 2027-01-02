@@ -9,11 +9,11 @@ use kingscode_core::{
     NewBotMessage, NewNotification, UncertainAction, UncertainStatus, reconcile_on_startup,
 };
 use kingscode_protocol::{
-    Bot, BotAvatar, BotAvatarFinish, BotAvatarShape, BotAvatarStyle, BotFallback, BotItemLink,
-    BotItemQuestion, BotItemStatus, BotMessageKind, BotNotificationTone, BotRunStatus, BotTools,
-    DurableEvent, KnightEmblem, KnightFinish, KnightHelmet, KnightItem, KnightLook, KnightNeck,
-    KnightSides, KnightTop, NotificationAction, NotificationLevel, NotificationSourceKind, Project,
-    ProjectAddParams, RuntimeMode, TaskModelSelection, Thread, ThreadCreateParams,
+    AegisHelmet, AegisLook, AegisRoom, Bot, BotAvatar, BotAvatarFinish, BotAvatarShape,
+    BotAvatarStyle, BotFallback, BotItemLink, BotItemQuestion, BotItemStatus, BotMessageKind,
+    BotNotificationTone, BotRunStatus, BotTools, DurableEvent, NotificationAction,
+    NotificationLevel, NotificationSourceKind, Project, ProjectAddParams, RuntimeMode,
+    TaskModelSelection, Thread, ThreadCreateParams,
 };
 
 fn ok_or_panic<T, E: Debug>(res: Result<T, E>, ctx: &str) -> T {
@@ -180,18 +180,10 @@ async fn update_bot_only_changes_given_fields() {
     let db = ok_or_panic(CoreDb::open(data_dir.path()).await, "CoreDb::open");
     let store = CoreStore::new(db.clone());
 
-    let knight = KnightLook {
-        finish: KnightFinish::DarkSteel,
-        helmet: KnightHelmet::Stern,
-        sides: KnightSides::Wings,
-        top: KnightTop::Brush,
-        neck: KnightNeck::Cape,
-        emblem: KnightEmblem::Bolt,
-        right_hand: KnightItem::Quill,
-        left_hand: KnightItem::Shield,
-        armor_color: "#6a6975".to_string(),
-        cloth_color: "#2f5daa".to_string(),
-        plume_color: "#f6c445".to_string(),
+    let aegis = AegisLook {
+        helmet: AegisHelmet::Ronin,
+        colors: [("cape".to_string(), "#aa0000".to_string())].into(),
+        room: Some(AegisRoom::Review),
     };
     let mut input = new_bot("PR Reviewer!", home_root.path());
     input.avatar = Some(BotAvatar {
@@ -200,7 +192,7 @@ async fn update_bot_only_changes_given_fields() {
         seed: 7,
         bot_shape: Some(BotAvatarShape::NekoCore),
         finish: Some(BotAvatarFinish::PearlWhite),
-        knight: Some(knight.clone()),
+        aegis: Some(aegis.clone()),
     });
     let bot = ok_or_panic(store.create_bot(input).await, "create_bot");
     assert_eq!(
@@ -212,8 +204,8 @@ async fn update_bot_only_changes_given_fields() {
         Some(BotAvatarFinish::PearlWhite)
     );
     assert_eq!(
-        bot.avatar.as_ref().and_then(|avatar| avatar.knight.clone()),
-        Some(knight)
+        bot.avatar.as_ref().and_then(|avatar| avatar.aegis.clone()),
+        Some(aegis)
     );
 
     let renamed = ok_or_panic(
@@ -1508,7 +1500,7 @@ async fn an_emoji_avatar_reads_as_an_orb_in_its_color() {
             seed: 0,
             bot_shape: None,
             finish: None,
-            knight: None,
+            aegis: None,
         })
     );
 }
@@ -2076,15 +2068,18 @@ mod assignments {
 
     fn input(bot: &Bot) -> NewBotAssignment {
         NewBotAssignment {
+            id: None,
             title: "Release".into(),
             brief: "Check release".into(),
             acceptance_criteria: None,
             mode: BotAssignmentMode::Lead,
             lead_bot_id: Some(bot.id.clone()),
+            lead_thread_id: None,
             project_id: None,
             source_thread_id: None,
             source_scope_key: Some("scope".into()),
             auto_resume_lead: true,
+            model_overrides: None,
             steps: vec![NewBotAssignmentStep {
                 bot_id: bot.id.clone(),
                 instructions: "Review".into(),
@@ -2472,6 +2467,137 @@ mod assignments {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn fan_in_dependencies_model_overrides_and_needs_you_pause() {
+        let (_dir, store, lead, worker) = setup().await;
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert(lead.id.clone(), lead.model_selection.clone());
+        let mut req = input(&lead);
+        req.mode = BotAssignmentMode::Parallel;
+        req.lead_thread_id = Some("lead-direct".into());
+        req.model_overrides = Some(overrides.clone());
+        req.steps.push(NewBotAssignmentStep {
+            bot_id: worker.id.clone(),
+            instructions: "Work".into(),
+            use_worktree: true,
+            ..Default::default()
+        });
+        let a = ok_or_panic(store.create_bot_assignment(req).await, "create");
+        assert_eq!(a.model_overrides, Some(overrides));
+        let s1 = first(&a.steps).id.clone();
+        let s2 = match a.steps.get(1) {
+            Some(step) => {
+                assert!(step.use_worktree);
+                step.id.clone()
+            }
+            None => panic!("missing second step"),
+        };
+
+        let found = ok_or_panic(
+            store
+                .latest_open_assignment_for_lead_thread(&lead.id, "lead-direct")
+                .await,
+            "lookup lead thread",
+        );
+        assert_eq!(found.as_ref().map(|x| x.id.as_str()), Some(a.id.as_str()));
+
+        let bad_dep = store
+            .add_bot_assignment_step(
+                &a.id,
+                NewBotAssignmentStep {
+                    bot_id: lead.id.clone(),
+                    instructions: "Review".into(),
+                    depends_on_step_ids: vec![s1.clone(), "missing-step".into()],
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(bad_dep.is_err());
+
+        let review = ok_or_panic(
+            store
+                .add_bot_assignment_step(
+                    &a.id,
+                    NewBotAssignmentStep {
+                        bot_id: lead.id.clone(),
+                        instructions: "Review".into(),
+                        depends_on_step_ids: vec![s1.clone(), s2.clone()],
+                        ..Default::default()
+                    },
+                )
+                .await,
+            "fan-in step",
+        );
+        assert_eq!(review.depends_on_step_ids, vec![s1.clone(), s2.clone()]);
+
+        // Failing the second dependency cancels the fan-in step; retrying reopens it.
+        ok_or_panic(
+            store
+                .fail_unstarted_assignment_step(&a.id, &s2, "boom")
+                .await,
+            "fail s2",
+        );
+        ok_or_panic(
+            store.fail_pending_dependent_steps(&a.id, "blocked").await,
+            "cancel blocked",
+        );
+        let blocked = read(&store, &a.id).await;
+        assert_eq!(
+            blocked.steps.get(2).map(|s| s.status),
+            Some(Step::Cancelled)
+        );
+        let reopened = ok_or_panic(store.retry_bot_assignment_step(&a.id, &s2).await, "retry s2");
+        assert_eq!(
+            reopened.steps.get(2).map(|s| s.status),
+            Some(Step::Pending)
+        );
+
+        // Pausing a step on a needs_you item keeps it in needs_you and links the item.
+        let run = ok_or_panic(store.begin_bot_run(&worker.id, None, None).await, "run");
+        ok_or_panic(
+            store
+                .link_bot_assignment_step_run(&s2, &run.id, Step::Running, Delivery::Delivered)
+                .await,
+            "link s2",
+        );
+        let item = ok_or_panic(
+            store
+                .create_bot_item(
+                    &worker.id,
+                    kingscode_core::NewBotItem {
+                        title: "Pick color".into(),
+                        done_means: None,
+                        status: kingscode_protocol::BotItemStatus::NeedsYou,
+                        question: Some(kingscode_protocol::BotItemQuestion {
+                            ask: "Blue or red?".into(),
+                            options: vec!["Blue".into(), "Red".into()],
+                            recommended: None,
+                            only_options: false,
+                        }),
+                        links: Vec::new(),
+                    },
+                    "bot",
+                )
+                .await,
+            "item",
+        );
+        ok_or_panic(store.set_bot_item_assignment(&item.id, &a.id, &s2).await, "link item");
+        assert!(ok_or_panic(store.has_open_needs_you_item_for_step(&s2).await, "open check"));
+        assert_eq!(
+            ok_or_panic(store.get_bot_item_assignment(&item.id).await, "get link"),
+            Some((a.id.clone(), s2.clone()))
+        );
+        ok_or_panic(
+            store
+                .pause_bot_assignment_step_needs_you(&run.id, Some("Waiting for owner"))
+                .await,
+            "pause",
+        );
+        let paused = read(&store, &a.id).await;
+        assert_eq!(paused.status, Status::NeedsYou);
+        assert_eq!(paused.steps.get(1).map(|s| s.status), Some(Step::NeedsYou));
     }
 
     #[tokio::test]

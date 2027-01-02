@@ -1,68 +1,79 @@
 /** What the parts of a knight's look are called. */
-import type { KnightLook } from "@kingscode/protocol";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import type { KnightHelmet, KnightLook, KnightRoom } from "./knightLook.logic";
 
-const LABELS: Readonly<Record<string, string>> = {
-  Clay: msg("Matte"),
-  Polished: msg("Polished"),
-  DarkSteel: msg("Dark steel"),
-  Gold: msg("Gold"),
+const HELMETS: Readonly<Record<KnightHelmet, string>> = {
   Classic: msg("Classic"),
-  Round: msg("Round"),
-  Stern: msg("Stern"),
-  Plume: msg("Plume"),
-  Brush: msg("Brush"),
-  Feather: msg("Feather"),
-  Studs: msg("Studs"),
-  Wings: msg("Wings"),
-  Horns: msg("Horns"),
-  Scarf: msg("Scarf"),
-  Cape: msg("Cape"),
-  Collar: msg("Collar"),
-  Star: msg("Star"),
-  Shield: msg("Shield"),
-  Bolt: msg("Bolt"),
-  Heart: msg("Heart"),
-  Leaf: msg("Leaf"),
-  Code: msg("Code"),
-  Sword: msg("Sword"),
-  Quill: msg("Quill"),
-  Scroll: msg("Scroll"),
-  MagnifyingGlass: msg("Magnifying glass"),
-  Lantern: msg("Lantern"),
-  Hammer: msg("Hammer"),
-  Paintbrush: msg("Paintbrush"),
-  Flag: msg("Flag"),
-  None: msg("Nothing"),
+  Valkyrie: msg("Valkyrie"),
+  Eclipse: msg("Eclipse"),
+  Ronin: msg("Ronin"),
+  Glacier: msg("Glacier"),
+  Drake: msg("Drake"),
+  Orbit: msg("Orbit"),
+  Regent: msg("Regent"),
+  Comet: msg("Comet"),
 };
 
-const ARMOUR_COLORS: Readonly<Record<string, string>> = {
-  "#b9b5d6": msg("Silver armour"),
-  "#7fc8a9": msg("Green armour"),
-  "#8fb4e8": msg("Blue armour"),
-  "#e58ba8": msg("Rose armour"),
-  "#f0b27a": msg("Amber armour"),
-  "#f4f1ea": msg("White armour"),
+const ROOMS: Readonly<Record<KnightRoom, string>> = {
+  Design: msg("Design", { $context: "kind of work a room in the castle is for" }),
+  Build: msg("Building", { $context: "kind of work a room in the castle is for" }),
+  Read: msg("Reading", { $context: "kind of work a room in the castle is for" }),
+  Review: msg("Reviewing", { $context: "kind of work a room in the castle is for" }),
+  Write: msg("Writing", { $context: "kind of work a room in the castle is for" }),
+  Test: msg("Testing", { $context: "kind of work a room in the castle is for" }),
+  Other: msg("Any work", { $context: "kind of work a room in the castle is for" }),
 };
 
-export function knightPartLabel(part: string, resolve: MessageResolver): string {
-  return resolve(LABELS[part] ?? part);
+const PARTS: Readonly<Record<string, string>> = {
+  chest: msg("Chest"),
+  back: msg("Back", { $context: "part of a suit of armour" }),
+  shoulders: msg("Shoulders"),
+  gloves: msg("Gloves"),
+  boots: msg("Boots"),
+  suit: msg("Suit"),
+  cape: msg("Cape"),
+  classicShell: msg("Helmet color"),
+  classicPlume: msg("Plume"),
+  valkyrieShell: msg("Helmet color"),
+  valkyrieGold: msg("Gold parts"),
+  eclipseShell: msg("Helmet color"),
+  eclipseRing: msg("Ring"),
+  roninShell: msg("Helmet color"),
+  roninGold: msg("Gold parts"),
+  roninGuards: msg("Cheek guards"),
+  glacierShell: msg("Helmet color"),
+  glacierIce: msg("Crystals"),
+  drakeShell: msg("Helmet color"),
+  drakeHorns: msg("Horns"),
+  drakeGuards: msg("Cheek guards"),
+  orbitShell: msg("Helmet color"),
+  orbitAccent: msg("Blue parts"),
+  regentShell: msg("Helmet color"),
+  regentCrown: msg("Crown"),
+  regentDiamond: msg("Diamond"),
+  regentGuards: msg("Cheek guards"),
+  cometShell: msg("Helmet color"),
+  cometBlades: msg("Blades"),
+};
+
+export function knightHelmetLabel(helmet: KnightHelmet, resolve: MessageResolver): string {
+  return resolve(HELMETS[helmet]);
 }
 
-/** The look in a few words: the armour, the crest and what is in hand. */
+export function knightRoomLabel(room: KnightRoom, resolve: MessageResolver): string {
+  return resolve(ROOMS[room]);
+}
+
+export function knightPartLabel(part: string, resolve: MessageResolver): string {
+  return resolve(PARTS[part] ?? part);
+}
+
+/** The look in a few words, for a row that is closed. */
 export function knightLookLine(look: KnightLook, resolve: MessageResolver): string {
-  const armour =
-    look.finish === "Gold"
-      ? msg("Gold armour")
-      : look.finish === "DarkSteel"
-        ? msg("Dark steel armour")
-        : (ARMOUR_COLORS[look.armorColor.toLowerCase()] ?? msg("Armour in your own color"));
-  return [
-    resolve(armour),
-    ...[look.top, look.rightHand, look.leftHand]
-      .filter((part) => part !== "None")
-      .map((part) => knightPartLabel(part, resolve).toLowerCase()),
-  ].join(", ");
+  const helmet = knightHelmetLabel(look.helmet, resolve);
+  const colors =
+    Object.keys(look.colors).length === 0 ? msg("usual colors") : msg("your own colors");
+  return `${helmet}, ${resolve(colors)}`;
 }

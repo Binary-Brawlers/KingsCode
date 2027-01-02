@@ -5,24 +5,30 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import type { BotAvatarReaction } from "../bots/botAvatar.logic";
-import { bindKingsBotInputs, requestKingsBotGesture } from "../bots/kingsBotInputs";
-import { loadRiveRenderer, rejectWebGpu } from "../bots/kingsBotRuntime";
+import {
+  loadRiveRenderer,
+  openInBackground,
+  rejectWebGpu,
+  riveCanDraw,
+} from "../bots/kingsBotRuntime";
 import { useEffectiveBotMotion } from "../bots/kingsBotSettings";
 import { desktopDrawsInSoftware } from "../bots/softwareGraphics";
-import type { KnightLook } from "./knightLook.logic";
-import { applyLook, applyState, loadKnightsFile, setChoice, setFlag, setNumber } from "./knightModel";
+import type { KnightLook, KnightRoom } from "./knightLook.logic";
+import { applyLook, applyState, loadKnightsFile, setChoice, setNumber } from "./knightModel";
 import { KnightPicture } from "./KnightPicture";
+import { KNIGHT_VIEWS } from "./knightPictures";
 import type { KnightState } from "./knightState.logic";
 
 const MAX_PIXELS = 1_000;
-/** Text counts as arriving for this long after the last of it. */
-const WRITING_MS = 300;
+/** Enough to keep his cape alive without blowing it aside. */
+const STAGE_WIND = 0.1;
+const WAITING = { activity: "NeedsYou" } as const;
 
 const FACES = {
   none: "Auto",
   eager: "Happy",
-  sleepy: "Sleepy",
-  worried: "Concerned",
+  sleepy: "Asleep",
+  worried: "Sad",
 } as const satisfies Record<BotAvatarReaction, string>;
 
 export interface KnightGaze {
@@ -41,9 +47,10 @@ export function KnightFigure({
   look,
   state,
   reaction = "none",
-  writtenLength = 0,
+  room = "Other",
   gaze = null,
   interactive = true,
+  onStage = false,
   className,
 }: {
   readonly look: KnightLook;
@@ -51,12 +58,14 @@ export function KnightFigure({
   readonly state?: KnightState;
   /** A face for something you are about to do, such as pausing it. */
   readonly reaction?: BotAvatarReaction;
-  /** How much of its reply has arrived. Its mouth moves while this grows. */
-  readonly writtenLength?: number;
+  /** Its kind of work, which decides the tools it uses. */
+  readonly room?: KnightRoom;
   /** Where to look, from -1 to 1, while nobody points at it. */
   readonly gaze?: KnightGaze | null;
   /** Follows and answers the pointer. */
   readonly interactive?: boolean;
+  /** Stands on a painted floor, turned a little to your right, with hardly any wind. */
+  readonly onStage?: boolean;
   readonly className?: string;
 }) {
   const still = useKnightsStill();
@@ -65,14 +74,17 @@ export function KnightFigure({
   const alive = !still && !failed && !desktopDrawsInSoftware();
   return (
     <span aria-hidden="true" className={cn("relative block shrink-0", className)}>
-      {alive && ready ? null : <KnightPicture look={look} className="size-full" />}
+      {alive && ready ? null : (
+        <KnightPicture look={look} framing={onStage ? "Stage" : "Body"} className="size-full" />
+      )}
       {alive ? (
         <LivingKnight
           look={look}
           reaction={reaction}
-          writtenLength={writtenLength}
+          room={room}
           gaze={gaze}
           interactive={interactive}
+          onStage={onStage}
           onReady={setReady}
           onFail={() => setFailed(true)}
           {...(state === undefined ? {} : { state })}
@@ -86,18 +98,20 @@ function LivingKnight({
   look,
   state,
   reaction,
-  writtenLength,
+  room,
   gaze,
   interactive,
+  onStage,
   onReady,
   onFail,
 }: {
   readonly look: KnightLook;
   readonly state?: KnightState;
   readonly reaction: BotAvatarReaction;
-  readonly writtenLength: number;
+  readonly room: KnightRoom;
   readonly gaze: KnightGaze | null;
   readonly interactive: boolean;
+  readonly onStage: boolean;
   readonly onReady: (ready: boolean) => void;
   readonly onFail: () => void;
 }) {
@@ -106,7 +120,17 @@ function LivingKnight({
   const [attempt, setAttempt] = useState(0);
   const dress = useEffectEvent((knight: ViewModelInstance) => {
     applyLook(knight, look);
-    if (state) applyState(knight, state);
+    if (onStage) {
+      const { zoom, center, angle, height } = KNIGHT_VIEWS.Stage;
+      setNumber(knight, "viewZoom", zoom);
+      setNumber(knight, "viewCenter", center);
+      setNumber(knight, "viewAngle", angle);
+      setNumber(knight, "viewHeight", height);
+      setNumber(knight, "wind", STAGE_WIND);
+      setNumber(knight, "plumeWind", STAGE_WIND);
+    }
+    if (state) applyState(knight, state, room);
+    else setChoice(knight, "activity", "Idle");
   });
   const report = useEffectEvent(onReady);
   const fail = useEffectEvent(onFail);
@@ -116,6 +140,7 @@ function LivingKnight({
     if (!element) return;
     let disposed = false;
     let player: Rive | undefined;
+    let drawable: (() => void) | undefined;
     const resize = () => {
       const pixels = Math.min(
         MAX_PIXELS,
@@ -143,12 +168,13 @@ function LivingKnight({
         rejectWebGpu();
         setAttempt((count) => count + 1);
       };
-      let frames = 0;
+      let drawn = false;
+      drawable = openInBackground();
       player = new runtime.Rive({
         canvas: element,
         buffer,
-        artboard: "AB_Knight",
-        stateMachine: "SM_Knight",
+        artboard: "Knight",
+        stateMachine: "Aegis",
         enableGPUCanvas: true,
         useReplayWorker: false,
         autoBind: true,
@@ -159,13 +185,16 @@ function LivingKnight({
         shouldDisableRiveListeners: true,
         onLoadError: broken,
         onAdvance() {
-          // The first frames of a new canvas can be empty: keep the still picture until then.
-          if (frames < 3 && ++frames === 3) {
+          if (drawn || !player?.viewModelInstance?.boolean("ready")?.value) return;
+          drawn = true;
+          // The still picture stays until the whole knight can be drawn.
+          void riveCanDraw().then(() => {
+            drawable?.();
             const knight = player?.viewModelInstance;
             if (disposed || !knight) return;
             setModel(knight);
             report(true);
-          }
+          });
         },
         onLoad() {
           const knight = player?.viewModelInstance;
@@ -173,7 +202,6 @@ function LivingKnight({
           if (!knight) return broken();
           if (player) player.volume = 0;
           dress(knight);
-          setFlag(knight, "active", true);
           resize();
           rest();
         },
@@ -188,6 +216,7 @@ function LivingKnight({
     });
     return () => {
       disposed = true;
+      drawable?.();
       size.disconnect();
       document.removeEventListener("visibilitychange", rest);
       player?.cleanup();
@@ -201,32 +230,22 @@ function LivingKnight({
   }, [model, look]);
 
   useEffect(() => {
-    if (model) setChoice(model, "expressionOverride", FACES[reaction]);
+    if (model) setChoice(model, "mood", FACES[reaction]);
   }, [model, reaction]);
 
-  const cue = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!model || !state) return;
-    applyState(model, state);
-    // What had already happened when the page opened is not played again.
-    const before = cue.current;
-    cue.current = state.cueId;
-    if (before === undefined || state.cueId === null || state.cueId === before) return;
-    if (state.gesture) requestKingsBotGesture(model, state.gesture);
-  }, [model, state]);
+    if (model && state) applyState(model, state, room);
+  }, [model, state, room]);
 
-  const written = useRef(writtenLength);
+  // Asked again for your answer: it makes the same movement once more.
+  const reminder = state?.gesture === "Wave" ? state.cueId : null;
   useEffect(() => {
-    const grew = writtenLength > written.current;
-    written.current = writtenLength;
-    if (!model || !grew) return;
-    setNumber(model, "tokenRate", 1);
-    const timer = window.setTimeout(() => stopWriting(model), WRITING_MS);
-    return () => {
-      window.clearTimeout(timer);
-      stopWriting(model);
-    };
-  }, [model, writtenLength]);
+    if (!model || reminder === null) return;
+    const { activity } = WAITING;
+    setChoice(model, "activity", "None");
+    const timer = window.setTimeout(() => setChoice(model, "activity", activity), 60);
+    return () => window.clearTimeout(timer);
+  }, [model, reminder]);
 
   const gazeX = gaze?.x ?? 0;
   const gazeY = gaze?.y ?? 0;
@@ -242,14 +261,21 @@ function LivingKnight({
   useEffect(() => {
     const element = canvas.current;
     if (!model || !element || !interactive) return;
-    const unbind = bindKingsBotInputs(element, model);
-    // Bound after the pointer inputs, so it has the last word when the pointer leaves.
+    const follow = (event: PointerEvent) => {
+      const box = element.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) return;
+      lookTowards(
+        model,
+        true,
+        ((event.clientX - box.left) / box.width) * 2 - 1,
+        ((event.clientY - box.top) / box.height) * 2 - 1,
+      );
+    };
+    element.addEventListener("pointermove", follow);
     element.addEventListener("pointerleave", lookBack);
     return () => {
+      element.removeEventListener("pointermove", follow);
       element.removeEventListener("pointerleave", lookBack);
-      unbind();
-      // A drag takes the pointer away in the middle of a press.
-      release(model);
       lookBack();
     };
   }, [model, interactive]);
@@ -263,23 +289,7 @@ function LivingKnight({
   );
 }
 
-// The canvas may already be taken down when these run, and its inputs with it.
-function stopWriting(model: ViewModelInstance) {
-  const rate = model.number("tokenRate");
-  if (rate) rate.value = 0;
-}
-
-function release(model: ViewModelInstance) {
-  const pressed = model.boolean("pressed");
-  if (pressed) pressed.value = false;
-}
-
 function lookTowards(model: ViewModelInstance, gazing: boolean, x: number, y: number) {
-  const across = model.number("pointerX");
-  const down = model.number("pointerY");
-  const inside = model.boolean("pointerInside");
-  if (!across || !down || !inside) return;
-  across.value = gazing ? x : 0;
-  down.value = gazing ? y : 0;
-  inside.value = gazing;
+  setNumber(model, "gazeX", gazing ? Math.max(-1, Math.min(1, x)) : 0);
+  setNumber(model, "gazeY", gazing ? Math.max(-1, Math.min(1, y)) : 0);
 }

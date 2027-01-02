@@ -236,7 +236,7 @@ describe("OnboardingModal", () => {
     await using _view = await renderOnboardingModal("first_run");
 
     await expect.element(page.getByText("Welcome to KingsCode")).toBeInTheDocument();
-    await expect.element(page.getByText(/only show you the essentials/i)).toBeInTheDocument();
+    await expect.element(page.getByText(/this is your castle/i)).toBeInTheDocument();
 
     // Step 1 -> Step 2 (Agents)
     await userEvent.click(page.getByRole("button", { name: /Get started/i }));

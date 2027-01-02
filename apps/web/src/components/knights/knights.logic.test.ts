@@ -1,14 +1,19 @@
 import type { ThreadStructure } from "@kingscode/client-runtime/state/shell";
-import type { Bot, BotItem, BotMessage, BotRun } from "@kingscode/protocol";
-import type { ViewModelInstance } from "@rive-app/webgl2";
+import type { Bot, BotAvatar, BotItem, BotRun } from "@kingscode/protocol";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { EMPTY_BOT_SUMMARY } from "../bots/botStatus.logic";
-import { KnightHallLink, type SeatedKnight } from "./knightHallLink";
-import { knightLook, sameKnightLook } from "./knightLook.logic";
-import { newScenes } from "./knightScenes.logic";
-import { assignSeats, EMPTY_SEATS } from "./knightSeats.logic";
+import {
+  KNIGHT_PARTS,
+  type KnightLook,
+  knightLook,
+  knightRoom,
+  partColor,
+  sameKnightLook,
+  WELCOME_LOOK,
+  withPartColor,
+} from "./knightLook.logic";
 import {
   attendedKnightState,
   chatKnightState,
@@ -78,19 +83,13 @@ function state(
 }
 
 it("compares every field shown by a live knight", () => {
-  const base: KnightState = { ...state(), activity: "Idle", temperament: 0, identity: 1 };
+  const base: KnightState = { ...state(), activity: "Idle" };
   expect(sameKnightState(base, { ...base })).toBe(true);
   for (const change of [
-    { temperament: 2 },
-    { identity: 2 },
     { activity: "Writing" },
     { needsYou: 3 },
-    { onBackup: !base.onBackup },
-    { contextUsage: 0.7 },
     { gesture: "wave" },
     { cueId: "cue" },
-    { worksFor: "lead" },
-    { messageId: "next" },
   ] as const) {
     expect(sameKnightState(base, { ...base, ...change })).toBe(false);
   }
@@ -105,7 +104,7 @@ describe("deriveKnightState", () => {
     expect(state({ thread: thread([{ type: "web_search" }]) }).activity).toBe("Searching");
     expect(
       state({ thread: thread([{ type: "assistant_message", streaming: true }]) }),
-    ).toMatchObject({ activity: "Speaking", messageId: "item-0" });
+    ).toMatchObject({ activity: "Speaking" });
   });
 
   it("raises a flag for a question and kneels for a permission", () => {
@@ -143,186 +142,34 @@ describe("deriveKnightState", () => {
 });
 
 describe("knightLook", () => {
-  it("keeps a saved look, and otherwise dresses the same agent the same way for its job", () => {
-    const plain = knightLook(bot);
-    expect(plain.rightHand).toBe("MagnifyingGlass");
-    expect(sameKnightLook(knightLook({ ...bot }), plain)).toBe(true);
-    const saved = { ...plain, top: "Feather", armorColor: "#123456" } as const;
-    const avatar = { style: "kingsbot", color: "#ffffff", seed: 1, knight: saved } as const;
-    expect(knightLook({ ...bot, avatar })).toEqual(saved);
-    expect(sameKnightLook(saved, plain)).toBe(false);
-  });
-});
-
-describe("assignSeats", () => {
-  const idle = (id: string) => ({ id, activity: "Idle" as const });
-  const six = ["1", "2", "3", "4", "5", "6"].map(idle);
-
-  it("keeps everybody in place when one leaves", () => {
-    const seats = assignSeats(EMPTY_SEATS, six);
-    expect(assignSeats(seats, six)).toBe(seats);
-    expect(assignSeats(seats, six.toSpliced(1, 1))).toEqual(["1", null, "3", "4", "5", "6"]);
+  it("dresses a knight nobody has dressed in the usual armour, whatever it wore before", () => {
+    const before = { knight: { helmet: "Stern", armorColor: "#123456" } } as unknown as BotAvatar;
+    expect(knightLook({ avatar: null })).toEqual(WELCOME_LOOK);
+    expect(knightLook({ avatar: before })).toEqual(WELCOME_LOOK);
   });
 
-  it("gives a resting knight's place to one that needs you, and never swaps equals", () => {
-    const seats = assignSeats(EMPTY_SEATS, [...six.slice(0, 5), { id: "6", activity: "Sleep" }]);
-    expect(assignSeats(seats, [...six, idle("7")])).toBe(seats);
-    const urgent = [
-      ...six.slice(0, 5),
-      { id: "6", activity: "Sleep" as const },
-      { id: "7", activity: "NeedsYou" as const },
-    ];
-    expect(assignSeats(seats, urgent)).toEqual(["1", "2", "3", "4", "5", "7"]);
-  });
-});
-
-describe("newScenes", () => {
-  const message = (id: string, kind: BotMessage["kind"], age = 1_000) =>
-    ({
-      id,
-      kind,
-      fromBotId: "a",
-      toBotId: "b",
-      createdAt: new Date(NOW - age).toISOString(),
-    }) as BotMessage;
-
-  it("acts out new messages once, oldest first, and never replays old ones", () => {
-    const seen = new Set<string>();
-    const input = {
-      messages: [message("3", "reply"), message("2", "handoff"), message("1", "message", 90_000)],
-      seen,
-      activityOf: () => "Idle" as const,
-      nowMs: NOW,
-    };
-    expect(newScenes(input).map(({ id, interaction }) => [id, interaction])).toEqual([
-      ["2", "Handoff"],
-      ["3", "Reply"],
-    ]);
-    expect(newScenes(input)).toEqual([]);
+  it("keeps only the colors that were changed", () => {
+    const painted = withPartColor(WELCOME_LOOK, "cape", "#AA0000");
+    expect(painted.colors).toEqual({ cape: "#aa0000" });
+    expect(partColor(painted, "cape")).toBe("#aa0000");
+    expect(withPartColor(painted, "cape", KNIGHT_PARTS.cape!)).toEqual(WELCOME_LOOK);
   });
 
-  it("answers a status check with what the other knight is doing", () => {
-    const check = (activity: KnightState["activity"]) =>
-      newScenes({
-        messages: [message("1", "status_check")],
-        seen: new Set(),
-        activityOf: () => activity,
-        nowMs: NOW,
-      })[0]?.interaction;
-    expect([check("Idle"), check("Coding"), check("Error"), check("Sleep")]).toEqual([
-      "StatusFree",
-      "StatusBusy",
-      "StatusStuck",
-      "PartnerAsleep",
-    ]);
-  });
-});
-
-/** Records writes the way the Rive file would receive them. */
-function fakeModel(log: string[], path = ""): ViewModelInstance {
-  const inputs = new Map<string, { value: unknown }>();
-  const seats = new Map<string, ViewModelInstance>();
-  const input = (name: string, start: unknown) => {
-    const known = inputs.get(name);
-    if (known) return known;
-    let current = start;
-    const made = {
-      get value() {
-        return current;
-      },
-      set value(next: unknown) {
-        current = next;
-        log.push(`${path}${name}=${String(next)}`);
-      },
-      values: { includes: () => true },
-    };
-    inputs.set(name, made);
-    return made;
-  };
-  return {
-    number: (name: string) => input(name, 0),
-    boolean: (name: string) => input(name, false),
-    enum: (name: string) => input(name, "None"),
-    color: (name: string) => input(name, 0),
-    trigger: (name: string) => ({ trigger: () => log.push(`${path}${name}!`) }),
-    viewModel: (name: string) => {
-      const seat = seats.get(name) ?? fakeModel(log, `${name}.`);
-      seats.set(name, seat);
-      return seat;
-    },
-  } as unknown as ViewModelInstance;
-}
-
-describe("KnightHallLink", () => {
-  const knight = (id: string, changes: Partial<KnightState> = {}): SeatedKnight => ({
-    id,
-    look: knightLook({ ...bot, id }),
-    state: { ...state({ run: null }), ...changes },
-  });
-  const rest = [null, null, null, null];
-
-  it("names the new knight before anything else and writes only what changed", () => {
-    const log: string[] = [];
-    const link = new KnightHallLink(fakeModel(log));
-    link.update([knight("a"), knight("b", { worksFor: "a" }), ...rest]);
-    expect(log.indexOf("seat1.who=1")).toBeLessThan(
-      log.findIndex((l) => l.startsWith("seat1.armor")),
-    );
-    expect(log).toContain("seat2.worksFor=1");
-    log.length = 0;
-    link.update([knight("a"), knight("b", { worksFor: "a" }), ...rest]);
-    expect(log).toEqual([]);
-    link.update([knight("a"), null, ...rest]);
-    expect(log).toEqual(["seat2.present=false"]);
+  it("compares looks by what is seen, not by the order of choices", () => {
+    const look = (colors: KnightLook["colors"]): KnightLook => ({ helmet: "Ronin", colors });
+    const one = look({ cape: "#aa0000", suit: "#00aa00" });
+    expect(sameKnightLook(one, look({ suit: "#00AA00", cape: "#AA0000" }))).toBe(true);
+    expect(sameKnightLook(one, look({ cape: "#aa0000" }))).toBe(false);
+    expect(sameKnightLook(look({ cape: "red" }), look({}))).toBe(true);
+    expect(sameKnightLook(one, { ...one, room: "Read" })).toBe(false);
   });
 
-  it("plays a gesture once, and never one from before the knight sat down", () => {
-    const log: string[] = [];
-    const link = new KnightHallLink(fakeModel(log));
-    const played = () => log.filter((l) => l === "seat1.gestureRequest!").length;
-    link.update([knight("a", { gesture: "Nod", cueId: "1" }), null, ...rest]);
-    expect(played()).toBe(0);
-    link.update([knight("a", { gesture: "Celebrate", cueId: "2" }), null, ...rest]);
-    link.update([
-      knight("a", { gesture: "Celebrate", cueId: "2", contextUsage: 0.5 }),
-      null,
-      ...rest,
-    ]);
-    expect(played()).toBe(1);
-  });
-
-  it("ignores what still arrives after the hall was taken down", () => {
-    const log: string[] = [];
-    const link = new KnightHallLink(fakeModel(log));
-    link.update([knight("a"), null, ...rest]);
-    log.length = 0;
-    link.close();
-    link.setWriting("a", false);
-    link.update([knight("a", { activity: "Coding" }), null, ...rest]);
-    link.flush(0);
-    expect(log).toEqual([]);
-  });
-
-  it("waits until the hall has taken one scene before it sends the next", () => {
-    const log: string[] = [];
-    const hall = fakeModel(log);
-    const link = new KnightHallLink(hall);
-    link.update([knight("a"), knight("b"), ...rest]);
-    log.length = 0;
-    const scene = { from: "a", to: "b", interaction: "Handoff" } as const;
-    link.act([
-      { id: "1", ...scene },
-      { id: "2", ...scene, from: "gone" },
-      { id: "3", ...scene, from: "b", to: "a" },
-    ]);
-    const sent = () => log.filter((l) => l === "interact!").length;
-    link.flush(0);
-    link.flush(16);
-    expect(sent()).toBe(1);
-    hall.number("received")!.value = 1;
-    link.flush(32);
-    expect(sent()).toBe(2);
-    expect(log.slice(-3)).toEqual(["from=2", "to=1", "interact!"]);
+  it("finds the room in the job", () => {
+    const room = (name: string, purpose = "") => knightRoom({ avatar: null, name, purpose });
+    expect(room("Ada", "Reviews pull requests")).toBe("Review");
+    expect(room("Test writer", "Writes")).toBe("Test");
+    expect(room("Ada", "Writes the docs and reviews them")).toBe("Write");
+    expect(room("Ada", "Helps with everything")).toBe("Other");
   });
 });
 

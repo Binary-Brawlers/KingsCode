@@ -404,7 +404,7 @@ export function extractPromptModelOverrides(
 }
 
 const EXPLICIT_PARALLEL_RE =
-  /\b(?:in parallel|at the same time|simultaneously|concurrently|side[\s-]by[\s-]side|separately|independently|both at once|all at once|run (?:them |both |all )?together|don'?t wait for (?:each other|one another))\b/gi;
+  /\b(?:in parallel|at the same time|simultaneously|concurrently|side[\s-]by[\s-]side|(?:run|work|execute|operate|start|go)\s+(?:them\s+|both\s+|all\s+)?(?:separately|independently)|both at once|all at once|run (?:them |both |all )?together|don'?t wait for (?:each other|one another))\b/gi;
 const EXPLICIT_UNORDERED_RE = /\b(?:not in order|out of order|no need to wait)\b/i;
 const EXPLICIT_SEQUENCE_RE =
   /\b(?:(?:run|work|go|execute|proceed|do (?:this|it|them))\s+in order|in mention order|one by one|one after (?:another|the other)|sequentially|in sequence|take turns)\b/i;
@@ -685,14 +685,38 @@ export function inferLeadKnight(
   return { bot: first, source: "default", reason: "first" };
 }
 
+const LEAD_DELEGATION_INTENT_RE =
+  /\b(?:(?:use|pick|choose|recruit|coordinate|orchestrate|manage|assign|delegate|dispatch)\b[^.!?\n]{0,60}\b(?:knights?|teammates?|specialists?|team)\b|(?:list of|my|available|relevant|other)\s+knights?\b|(?:delegate|assign)\s+(?:work|tasks?|steps?|subtasks?)\b)/i;
+
+/** Whether a prompt naturally asks a Knight to coordinate or delegate to other Knights. */
+export function hasLeadDelegationIntent(prompt: string): boolean {
+  if (!prompt.trim()) return false;
+  const clauses = prompt.split(/[.!?\n]+/);
+  for (const clause of clauses) {
+    const match = LEAD_DELEGATION_INTENT_RE.exec(clause);
+    if (!match) continue;
+    const before = clause.slice(0, match.index);
+    const tail = before.split(/[,;:]|\bbut\b/i).at(-1) ?? "";
+    if (!NEGATED.test(tail)) return true;
+  }
+  return false;
+}
+
 export function inferSummonMode(
   prompt: string,
   summonedBots: ReadonlyArray<Bot>,
   inferredLead?: InferredLeadKnight | null,
 ): InferredSummonMode {
-  if (summonedBots.length < 2) return { mode: "ordered", source: "default" };
-  if (explicitParallelCue(prompt) === "parallel") return { mode: "parallel", source: "prompt" };
-  if (inferOrderedSummon(prompt, summonedBots)) return { mode: "ordered", source: "prompt" };
+  const cue = explicitParallelCue(prompt);
+  if (summonedBots.length < 2) {
+    if (cue !== "parallel" && summonedBots.length === 1 && hasLeadDelegationIntent(prompt)) {
+      return { mode: "lead", source: "prompt" };
+    }
+    return { mode: "ordered", source: "default" };
+  }
+  if (cue === "parallel") return { mode: "parallel", source: "prompt" };
+  if (cue === "ordered" || EXPLICIT_SEQUENCE_RE.test(prompt))
+    return { mode: "ordered", source: "prompt" };
   const lead = inferredLead ?? inferLeadKnight(prompt, summonedBots);
   if (lead?.source === "prompt") {
     if (lead.reason === "coordinates") return { mode: "lead", source: "prompt" };
@@ -712,5 +736,6 @@ export function inferSummonMode(
         return { mode: "lead", source: "prompt" };
     }
   }
+  if (inferOrderedSummon(prompt, summonedBots)) return { mode: "ordered", source: "prompt" };
   return { mode: "parallel", source: "default" };
 }

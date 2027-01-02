@@ -146,12 +146,22 @@ export const KnightExecutionSummary = memo(function KnightExecutionSummary({
   const gt = useGT();
   const locale = useLocale();
   const list = useMemo(() => new Intl.ListFormat(locale), [locale]);
-  if (team.length === 1)
+  if (team.length === 1) {
+    if (mode === "lead") {
+      return queued
+        ? gt("{name} will queue, then coordinate and delegate to available knights", {
+            name: lead.name,
+          })
+        : gt("{name} coordinates the brief and delegates to available knights", {
+            name: lead.name,
+          });
+    }
     return queued
       ? gt("{name} will queue, run in this project when free and report back here", {
           name: lead.name,
         })
       : gt("{name} runs in this project and reports back here", { name: lead.name });
+  }
   if (mode === "ordered") {
     const steps = team.map((bot, i) => `${i + 1}. ${bot.name}`).join(" → ");
     return summarizes && team.at(-1)?.id !== lead.id

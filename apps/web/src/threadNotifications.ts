@@ -4,6 +4,7 @@ import { msg } from "gt-react";
 
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
+import knightUrl from "./assets/knight-bell.mp3";
 
 type NotificationMode = ClientSettings["notificationMode"];
 export const NOTIFICATION_MODE_LABELS = {
@@ -81,6 +82,9 @@ export function setNotificationBadge(count: number) {
   void bridge?.setNotificationBadge({ count, image }).catch(() => undefined);
 }
 
+/** Chats of knights. When one needs you the castle's bell rings, and not the ordinary alert. */
+export const knightThreads = new Set<string>();
+
 let audioContext: AudioContext | undefined;
 const buffers = new Map<string, Promise<AudioBuffer>>();
 /** When each sound's current playback ends, on the audio context's clock. */
@@ -108,18 +112,19 @@ export function unlockNotificationAudio() {
   void audioContext.resume().catch(() => undefined);
   if (!firstUnlock) return;
   // Fetch and decode during interaction so the first alert is ready when the thread finishes.
-  for (const url of [completionUrl, inputUrl]) {
+  for (const url of [completionUrl, inputUrl, knightUrl]) {
     void loadNotificationBuffer(audioContext, url).catch(() => undefined);
   }
 }
 
 export async function playNotificationSound(
-  kind: "completion" | "input",
+  /** A knight that needs you rings the castle's bell. */
+  kind: "completion" | "input" | "knight",
   shouldPlay: () => boolean,
 ) {
   if (!audioContext || audioContext.state !== "running") return;
   const context = audioContext;
-  const url = kind === "completion" ? completionUrl : inputUrl;
+  const url = { completion: completionUrl, input: inputUrl, knight: knightUrl }[kind];
   try {
     const decoded = await loadNotificationBuffer(context, url);
     if (!shouldPlay() || context.state !== "running") return;

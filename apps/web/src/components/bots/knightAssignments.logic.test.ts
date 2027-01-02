@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 import {
   formatStepDuration,
   isSafeHttpUrl,
+  leadWaitsForTeam,
   matchAssignmentsForScope,
   shortHash,
   splitAssignments,
@@ -23,6 +24,16 @@ function assignment(status: BotAssignment["status"]): BotAssignment {
     updatedAt: "",
   };
 }
+
+it("stops waiting for the team once the last contributor finishes", () => {
+  const a = { ...assignment("running"), leadBotId: "lead" };
+  a.steps.push({ botId: "worker", status: "needs_you" } as BotAssignmentStep);
+  expect(leadWaitsForTeam(a)).toBe(true);
+  expect(leadWaitsForTeam({ ...a, status: "cancelled" })).toBe(false);
+  expect(leadWaitsForTeam({ ...a, steps: a.steps.map((s) => ({ ...s, status: "done" })) })).toBe(
+    false,
+  );
+});
 
 it("preserves daemon order within active and recent assignments", () => {
   const active = [assignment("running"), assignment("needs_you"), assignment("queued")];
@@ -60,7 +71,7 @@ it("uses the leading eight hex digits for evidence", () => {
   expect(shortHash(undefined)).toBeNull();
 });
 
-it("prefers the assigning Knight, then the dependency producer", () => {
+it("shows all report producers before falling back to the assigning knight", () => {
   const a = assignment("running");
   const producer: BotAssignmentStep = {
     id: "one",
@@ -73,6 +84,7 @@ it("prefers the assigning Knight, then the dependency producer", () => {
     status: "done",
     deliveryState: "completed",
     notifyParentOnComplete: false,
+    useWorktree: false,
     createdAt: "",
     updatedAt: "",
   };
@@ -80,7 +92,15 @@ it("prefers the assigning Knight, then the dependency producer", () => {
   const next = { ...producer, id: "two", dependsOnStepId: "one" };
   expect(stepHandoffSource(a, producer)).toBeNull();
   expect(stepHandoffSource(a, next)).toBe("Ada");
-  expect(stepHandoffSource(a, { ...next, assignedByBotName: "Grace" })).toBe("Grace");
+  expect(stepHandoffSource(a, { ...next, assignedByBotName: "Grace" })).toBe("Ada");
+  a.steps.push({ ...producer, id: "other", botName: "Lee" });
+  expect(
+    stepHandoffSource(a, {
+      ...next,
+      assignedByBotName: "Grace",
+      dependsOnStepIds: ["one", "other"],
+    }),
+  ).toBe("Ada, Lee");
   expect(stepHandoffSource(a, { ...next, dependsOnStepId: "missing" })).toBeNull();
 });
 

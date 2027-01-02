@@ -48,7 +48,7 @@ it("reads the job and its timing, and refuses to see only some workspaces when n
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByRole("button", { name: /^Job Check the build/ })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: /^When Weekdays at 08:30/ })).toBeVisible();
-  const send = screen.getByRole("button", { name: "Send to the table" });
+  const send = screen.getByRole("button", { name: "Create knight" });
   await expect.element(send).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: /^Limits/ }));
   await userEvent.click(screen.getByRole("button", { name: "Only some" }));

@@ -4,7 +4,7 @@ import { useGT, useMessages } from "gt-react";
 import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { cn } from "../../../lib/utils";
-import { knightLookFor } from "../../knights/knightLook.logic";
+import { draftKnightLook } from "../../knights/knightLook.logic";
 import { KnightPicture } from "../../knights/KnightPicture";
 import { Button } from "../../ui/button";
 import { DialogTitle } from "../../ui/dialog";
@@ -191,7 +191,7 @@ function Templates({
               onClick={() => onPick(template)}
             >
               <KnightPicture
-                look={knightLookFor(template.id, template.summary, template.avatar.color)}
+                look={draftKnightLook(template.avatar)}
                 className="aspect-square w-full"
               />
               <span className="text-base font-medium sm:text-[15px]">{template.name}</span>

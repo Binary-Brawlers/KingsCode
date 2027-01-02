@@ -5,6 +5,8 @@
 //! memory, and a set of chats across many runs. These shapes are the wire model only; the
 //! `bots.*` and `notifications.*` RPCs and their store code live elsewhere.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -63,115 +65,79 @@ pub enum BotAvatarFinish {
     RetroCRT,
 }
 
-/// How the surface of a knight's armour looks.
+/// The helmet of a knight. The names are the ones its Rive file uses.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "PascalCase")]
-pub enum KnightFinish {
-    #[default]
-    Clay,
-    Polished,
-    Gold,
-    DarkSteel,
-}
-
-/// The shape of a knight's helmet.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "PascalCase")]
-pub enum KnightHelmet {
+pub enum AegisHelmet {
     #[default]
     Classic,
-    Round,
-    Stern,
+    Valkyrie,
+    Eclipse,
+    Ronin,
+    Glacier,
+    Drake,
+    Orbit,
+    Regent,
+    Comet,
 }
 
-/// What a knight wears at the sides of the helmet.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// The kind of room a knight works in while it is in the castle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "PascalCase")]
-pub enum KnightSides {
-    #[default]
-    Studs,
-    Wings,
-    Horns,
-    None,
+pub enum AegisRoom {
+    Design,
+    Build,
+    Read,
+    Review,
+    Write,
+    Test,
+    Other,
 }
 
-/// What a knight wears on top of the helmet.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "PascalCase")]
-pub enum KnightTop {
-    #[default]
-    Plume,
-    Brush,
-    Feather,
-    None,
-}
-
-/// What a knight wears round the neck.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "PascalCase")]
-pub enum KnightNeck {
-    #[default]
-    Scarf,
-    Cape,
-    Collar,
-    None,
-}
-
-/// The sign on a knight's chest.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "PascalCase")]
-pub enum KnightEmblem {
-    #[default]
-    Star,
-    Shield,
-    Bolt,
-    Heart,
-    Leaf,
-    Code,
-    None,
-}
-
-/// What a knight holds in one hand.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "PascalCase")]
-pub enum KnightItem {
-    #[default]
-    None,
-    Sword,
-    Shield,
-    Quill,
-    Scroll,
-    MagnifyingGlass,
-    Lantern,
-    Hammer,
-    Paintbrush,
-    Flag,
-}
-
-/// How an agent's knight is dressed. The names are the ones the knights' Rive file uses.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// How a knight is dressed. A knight without one wears the usual armour.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct KnightLook {
-    #[serde(default)]
-    pub finish: KnightFinish,
-    #[serde(default)]
-    pub helmet: KnightHelmet,
-    #[serde(default)]
-    pub sides: KnightSides,
-    #[serde(default)]
-    pub top: KnightTop,
-    #[serde(default)]
-    pub neck: KnightNeck,
-    #[serde(default)]
-    pub emblem: KnightEmblem,
-    #[serde(default)]
-    pub right_hand: KnightItem,
-    #[serde(default)]
-    pub left_hand: KnightItem,
-    /// A `#rrggbb` color, as are the others.
-    pub armor_color: String,
-    pub cloth_color: String,
-    pub plume_color: String,
+pub struct AegisLook {
+    pub helmet: AegisHelmet,
+    /// Changed colors only, `#rrggbb` by part name. Parts of helmets that are not worn stay here,
+    /// so putting a helmet back on brings its colors back.
+    pub colors: BTreeMap<String, String>,
+    /// The room its owner chose. Without it the room follows from the knight's job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub room: Option<AegisRoom>,
+}
+
+/// A look this version does not know reads as the usual armour, so one knight saved by a newer
+/// version cannot stop the whole list from loading.
+impl<'de> Deserialize<'de> for AegisLook {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Known {
+            helmet: AegisHelmet,
+            colors: BTreeMap<String, String>,
+            room: Option<AegisRoom>,
+        }
+        serde_json::Value::deserialize(deserializer).map(|value| {
+            let Known {
+                helmet,
+                colors,
+                room,
+            } = match serde_json::from_value(value) {
+                Ok(known) => known,
+                Err(_) => Known::default(),
+            };
+            Self {
+                helmet,
+                colors,
+                room,
+            }
+        })
+    }
 }
 
 /// A bot's avatar: a drawn style, its main color, and a seed that varies the details. Avatars
@@ -196,16 +162,19 @@ pub struct BotAvatar {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub finish: Option<BotAvatarFinish>,
-    /// How the agent's knight is dressed. Without it the look follows from the agent itself.
+    /// How the knight is dressed. Without it the knight wears the usual armour.
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub knight: Option<KnightLook>,
+    pub aegis: Option<AegisLook>,
 }
 
 #[cfg(test)]
 mod avatar_tests {
-    use super::{BotAvatar, BotAvatarFinish, BotAvatarShape, BotAvatarStyle};
+    use super::{
+        AegisHelmet, AegisLook, AegisRoom, BotAvatar, BotAvatarFinish, BotAvatarShape,
+        BotAvatarStyle,
+    };
 
     #[test]
     fn avatar_preserves_legacy_json_and_round_trips_new_options() {
@@ -218,7 +187,7 @@ mod avatar_tests {
         assert_eq!(decoded.seed, 0);
         assert_eq!(decoded.bot_shape, None);
         assert_eq!(decoded.finish, None);
-        assert_eq!(decoded.knight, None);
+        assert_eq!(decoded.aegis, None);
 
         let encoded_legacy = match serde_json::to_value(&decoded) {
             Ok(value) => value,
@@ -226,7 +195,7 @@ mod avatar_tests {
         };
         assert!(encoded_legacy.get("botShape").is_none());
         assert!(encoded_legacy.get("finish").is_none());
-        assert!(encoded_legacy.get("knight").is_none());
+        assert!(encoded_legacy.get("aegis").is_none());
 
         let avatar = BotAvatar {
             bot_shape: Some(BotAvatarShape::NekoCore),
@@ -250,6 +219,61 @@ mod avatar_tests {
             Err(error) => panic!("failed to decode avatar: {error}"),
         };
         assert_eq!(round_trip, avatar);
+    }
+
+    fn avatar(json: &str) -> BotAvatar {
+        match serde_json::from_str(json) {
+            Ok(avatar) => avatar,
+            Err(error) => panic!("failed to decode {json}: {error}"),
+        }
+    }
+
+    #[test]
+    fn aegis_look_round_trips() {
+        let decoded = avatar(
+            r##"{"color":"#123456","aegis":{"helmet":"Drake","colors":{"cape":"#aa0000"},"room":"Review"}}"##,
+        );
+        let expected = AegisLook {
+            helmet: AegisHelmet::Drake,
+            colors: [("cape".to_string(), "#aa0000".to_string())].into(),
+            room: Some(AegisRoom::Review),
+        };
+        assert_eq!(decoded.aegis, Some(expected));
+        let encoded = match serde_json::to_string(&decoded) {
+            Ok(text) => text,
+            Err(error) => panic!("failed to encode avatar: {error}"),
+        };
+        assert_eq!(avatar(&encoded), decoded);
+    }
+
+    #[test]
+    fn look_of_the_earlier_knight_is_left_behind() {
+        let decoded = avatar(
+            r##"{"color":"#123456","knight":{"helmet":"Stern","armorColor":"#6a6975","clothColor":"#2f5daa","plumeColor":"#f6c445"}}"##,
+        );
+        assert_eq!(decoded.aegis, None);
+        assert_eq!(decoded.color, "#123456");
+    }
+
+    #[test]
+    fn aegis_look_fills_in_what_is_missing() {
+        let decoded = avatar(r##"{"color":"#123456","aegis":{}}"##);
+        assert_eq!(decoded.aegis, Some(AegisLook::default()));
+    }
+
+    #[test]
+    fn unknown_aegis_look_keeps_the_rest_of_the_avatar() {
+        for look in [
+            r#"{"helmet":"FromTheFuture"}"#,
+            r#"{"room":"Moat"}"#,
+            r#""text""#,
+        ] {
+            let decoded = avatar(&format!(
+                r##"{{"color":"#123456","seed":9,"aegis":{look}}}"##
+            ));
+            assert_eq!(decoded.aegis, Some(AegisLook::default()), "{look}");
+            assert_eq!((decoded.color.as_str(), decoded.seed), ("#123456", 9));
+        }
     }
 }
 
@@ -1350,6 +1374,15 @@ pub struct BotAssignmentArtifactInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub intended_for_bot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mime_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub data_base64: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1380,6 +1413,11 @@ pub struct BotAssignmentStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub depends_on_step_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub depends_on_step_ids: Vec<String>,
+    #[serde(default)]
+    pub use_worktree: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub run_id: Option<String>,
@@ -1438,6 +1476,9 @@ pub struct BotAssignment {
     pub auto_resume_lead: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub model_overrides: Option<std::collections::BTreeMap<String, TaskModelSelection>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub final_summary: Option<String>,
     pub steps: Vec<BotAssignmentStep>,
     pub artifacts: Vec<BotAssignmentArtifact>,
@@ -1464,6 +1505,12 @@ pub struct BotAssignmentStepInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model_override: Option<TaskModelSelection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub depends_on_step_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub use_worktree: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1492,6 +1539,9 @@ pub struct BotAssignmentCreateInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_scope_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model_overrides: Option<std::collections::BTreeMap<String, TaskModelSelection>>,
     pub steps: Vec<BotAssignmentStepInput>,
     #[serde(default)]
     #[ts(as = "Option<Vec<BotAssignmentArtifactInput>>", optional)]

@@ -4,6 +4,22 @@ export function isAssignmentActive({ status }: BotAssignment): boolean {
   return status === "queued" || status === "running" || status === "needs_you";
 }
 
+/** The lead has yielded its turn while the rest of the team works. */
+export function leadWaitsForTeam(a: BotAssignment): boolean {
+  return (
+    !!a.leadBotId &&
+    isAssignmentActive(a) &&
+    a.steps.some(
+      (s) =>
+        s.botId !== a.leadBotId &&
+        (s.status === "pending" ||
+          s.status === "queued" ||
+          s.status === "running" ||
+          s.status === "needs_you"),
+    )
+  );
+}
+
 export function splitAssignments(assignments: ReadonlyArray<BotAssignment>): {
   active: ReadonlyArray<BotAssignment>;
   recent: ReadonlyArray<BotAssignment>;
@@ -38,17 +54,24 @@ export function shortHash(sha256: string | undefined): string | null {
   return sha256?.match(/^[a-f0-9]{8}/i)?.[0] ?? null;
 }
 
+export function stepDependencies(
+  assignment: BotAssignment,
+  step: BotAssignmentStep,
+): BotAssignmentStep[] {
+  const ids = step.dependsOnStepIds?.length
+    ? step.dependsOnStepIds
+    : step.dependsOnStepId
+      ? [step.dependsOnStepId]
+      : [];
+  return ids.flatMap((id) => assignment.steps.find((s) => s.id === id) ?? []);
+}
+
 export function stepHandoffSource(
   assignment: BotAssignment,
   step: BotAssignmentStep,
 ): string | null {
-  return (
-    step.assignedByBotName ??
-    (step.dependsOnStepId
-      ? assignment.steps.find((s) => s.id === step.dependsOnStepId)?.botName
-      : undefined) ??
-    null
-  );
+  const names = new Set(stepDependencies(assignment, step).map((s) => s.botName));
+  return names.size ? [...names].join(", ") : (step.assignedByBotName ?? null);
 }
 
 export function formatStepDuration(

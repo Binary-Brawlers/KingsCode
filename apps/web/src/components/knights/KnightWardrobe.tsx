@@ -1,26 +1,43 @@
-/** Dresses an agent's knight: every choice shows on the knight at once. */
-import type { KnightLook } from "@kingscode/protocol";
+/** Dresses a knight: every choice shows on the knight at once. */
 import { useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { PICK_CLASS, PICKED_CLASS, UNPICKED_CLASS } from "../bots/knightForm/formStyles";
+import { KnightColorPicker } from "./KnightColorPicker";
 import { KnightFigure } from "./KnightFigure";
 import {
-  KNIGHT_ARMOUR_COLORS,
-  KNIGHT_CLOTH_COLORS,
-  KNIGHT_EMBLEMS,
-  KNIGHT_FINISHES,
+  ARMOUR_PARTS,
+  HELMET_PARTS,
   KNIGHT_HELMETS,
-  KNIGHT_ITEMS,
-  KNIGHT_NECKS,
-  KNIGHT_SIDES,
-  KNIGHT_TOPS,
+  KNIGHT_PARTS,
+  KNIGHT_ROOMS,
+  type KnightLook,
+  type KnightRoom,
+  partColor,
+  withPartColor,
 } from "./knightLook.logic";
-import { knightPartLabel } from "./knightLook.labels";
+import { knightHelmetLabel, knightPartLabel, knightRoomLabel } from "./knightLook.labels";
+import { KnightPicture } from "./KnightPicture";
 
-/** These bring their own color, so the armour color would change nothing. */
-const COLORED_FINISHES: ReadonlySet<string> = new Set(["Gold", "DarkSteel"]);
+const COLORS = [
+  "#ebe9ef",
+  "#2a2d3e",
+  "#0e1c39",
+  "#0042f0",
+  "#2f9e6e",
+  "#1fa391",
+  "#f0c476",
+  "#f0791f",
+  "#d8402f",
+  "#e58ba8",
+  "#8e24ff",
+] as const;
+
+/** Colored together, until somebody wants to choose each plate. */
+const PLATES = ["chest", "back", "shoulders", "gloves", "boots"] as const satisfies ReadonlyArray<
+  keyof typeof ARMOUR_PARTS
+>;
 
 export function KnightWardrobe({
   value,
@@ -35,133 +52,92 @@ export function KnightWardrobe({
   readonly figure?: boolean;
 }) {
   const gt = useGT();
-  const [all, setAll] = useState(false);
-  const change = (part: Partial<KnightLook>) => onChange({ ...value, ...part });
+  const messages = useMessages();
+  const plateColors = PLATES.map((part) => partColor(value, part));
+  const onePlateColor = plateColors.every((color) => color === plateColors[0]);
+  const [all, setAll] = useState(!onePlateColor);
+  const paint = (parts: ReadonlyArray<string>, color: string) =>
+    onChange(parts.reduce((look, part) => withPartColor(look, part, color), value));
+  const part = (name: string) => (
+    <Colors
+      key={name}
+      label={knightPartLabel(name, messages)}
+      usual={KNIGHT_PARTS[name]!}
+      value={partColor(value, name)}
+      onPick={(color) => paint([name], color)}
+    />
+  );
   return (
     <div className={cn("grid items-start gap-5", figure && "sm:grid-cols-[13rem_minmax(0,1fr)]")}>
       {figure ? (
-        <KnightFigure
-          look={value}
-          className="mx-auto aspect-square w-52 sm:sticky sm:top-0"
-        />
+        <KnightFigure look={value} className="mx-auto aspect-square w-52 sm:sticky sm:top-0" />
       ) : null}
       <fieldset disabled={disabled} className="grid min-w-0 gap-4">
-        {COLORED_FINISHES.has(value.finish) ? null : (
+        <Helmets value={value} onChange={onChange} />
+        {Object.keys(HELMET_PARTS[value.helmet]).map(part)}
+        {all ? (
+          PLATES.map(part)
+        ) : (
           <Colors
             label={gt("Armour")}
-            colors={KNIGHT_ARMOUR_COLORS}
-            value={value.armorColor}
-            onPick={(armorColor) => change({ armorColor })}
+            usual={ARMOUR_PARTS.chest}
+            value={partColor(value, "chest")}
+            onPick={(color) => paint(PLATES, color)}
           />
         )}
-        <Choices
-          label={gt("On the helmet")}
-          options={KNIGHT_TOPS}
-          value={value.top}
-          onPick={(top) => change({ top })}
-        />
-        <Choices
-          label={gt("Right hand")}
-          options={KNIGHT_ITEMS}
-          value={value.rightHand}
-          onPick={(rightHand) => change({ rightHand })}
-        />
-        {all ? (
-          <>
-            <Choices
-              label={gt("Left hand")}
-              options={KNIGHT_ITEMS}
-              value={value.leftHand}
-              onPick={(leftHand) => change({ leftHand })}
-            />
-            <Colors
-              label={gt("Cloth")}
-              colors={KNIGHT_CLOTH_COLORS}
-              value={value.clothColor}
-              onPick={(clothColor) => change({ clothColor })}
-            />
-            <Colors
-              label={gt("Plume")}
-              colors={KNIGHT_CLOTH_COLORS}
-              value={value.plumeColor}
-              onPick={(plumeColor) => change({ plumeColor })}
-            />
-            <Choices
-              label={gt("Helmet")}
-              options={KNIGHT_HELMETS}
-              value={value.helmet}
-              onPick={(helmet) => change({ helmet })}
-            />
-            <Choices
-              label={gt("Sides of the helmet")}
-              options={KNIGHT_SIDES}
-              value={value.sides}
-              onPick={(sides) => change({ sides })}
-            />
-            <Choices
-              label={gt("Around the neck")}
-              options={KNIGHT_NECKS}
-              value={value.neck}
-              onPick={(neck) => change({ neck })}
-            />
-            <Choices
-              label={gt("On the chest")}
-              options={KNIGHT_EMBLEMS}
-              value={value.emblem}
-              onPick={(emblem) => change({ emblem })}
-            />
-            <Choices
-              label={gt("Armour finish")}
-              options={KNIGHT_FINISHES}
-              value={value.finish}
-              onPick={(finish) => change({ finish })}
-            />
-          </>
-        ) : null}
-        <button
-          type="button"
-          aria-expanded={all}
-          className="justify-self-start rounded-md text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={() => setAll(!all)}
-        >
-          {all ? gt("Fewer choices") : gt("More choices")}
-        </button>
+        {part("suit")}
+        {part("cape")}
+        <Rooms value={value} onChange={onChange} />
+        <div className="flex flex-wrap gap-x-5 gap-y-2">
+          <TextButton
+            expanded={all}
+            onClick={() => {
+              if (all && !onePlateColor) paint(PLATES, partColor(value, "chest"));
+              setAll(!all);
+            }}
+          >
+            {all ? gt("One color for all armour") : gt("Color each part of the armour")}
+          </TextButton>
+          {Object.keys(value.colors).length === 0 ? null : (
+            <TextButton onClick={() => onChange({ ...value, colors: {} })}>
+              {gt("Back to the usual colors")}
+            </TextButton>
+          )}
+        </div>
       </fieldset>
     </div>
   );
 }
 
-function Choices<T extends string>({
-  label,
-  options,
+function Helmets({
   value,
-  onPick,
+  onChange,
 }: {
-  readonly label: string;
-  readonly options: ReadonlyArray<T>;
-  readonly value: T;
-  readonly onPick: (value: T) => void;
+  readonly value: KnightLook;
+  readonly onChange: (look: KnightLook) => void;
 }) {
+  const gt = useGT();
   const messages = useMessages();
   const id = useId();
   return (
     <div role="group" aria-labelledby={id} className="grid gap-1.5">
       <span id={id} className="text-sm text-muted-foreground">
-        {label}
+        {gt("Helmet")}
       </span>
-      <div className="flex flex-wrap gap-1.5">
-        {options.map((option) => (
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(5rem,1fr))] gap-1.5">
+        {KNIGHT_HELMETS.map((helmet) => (
           <button
-            key={option}
+            key={helmet}
             type="button"
-            aria-pressed={option === value}
+            aria-pressed={helmet === value.helmet}
             className={cn(
-              PICK_CLASS,
-              option === value ? PICKED_CLASS : UNPICKED_CLASS,
+              "grid justify-items-center gap-1 rounded-xl px-1 pt-1 pb-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              helmet === value.helmet ? PICKED_CLASS : "hover:bg-accent/50",
             )}
-            onClick={() => onPick(option)}
+            onClick={() => onChange({ ...value, helmet })}
           >
-            {knightPartLabel(option, messages)}
+            <KnightPicture look={{ helmet, colors: {} }} framing="Bust" className="size-16" />
+            {knightHelmetLabel(helmet, messages)}
           </button>
         ))}
       </div>
@@ -169,20 +145,82 @@ function Choices<T extends string>({
   );
 }
 
+function Rooms({
+  value,
+  onChange,
+}: {
+  readonly value: KnightLook;
+  readonly onChange: (look: KnightLook) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const id = useId();
+  const choose = (room: KnightRoom | null) => {
+    const { room: _, ...look } = value;
+    onChange(room === null ? look : { ...look, room });
+  };
+  return (
+    <div role="group" aria-labelledby={id} className="grid gap-1.5">
+      <span id={id} className="text-sm text-muted-foreground">
+        {gt("Room in the castle")}
+      </span>
+      <div className="flex flex-wrap gap-1.5">
+        {[null, ...KNIGHT_ROOMS].map((room) => {
+          const picked = (value.room ?? null) === room;
+          return (
+            <button
+              key={room ?? "job"}
+              type="button"
+              aria-pressed={picked}
+              className={cn(PICK_CLASS, picked ? PICKED_CLASS : UNPICKED_CLASS)}
+              onClick={() => choose(room)}
+            >
+              {room === null ? gt("Fits the job") : knightRoomLabel(room, messages)}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function TextButton({
+  expanded,
+  onClick,
+  children,
+}: {
+  readonly expanded?: boolean;
+  readonly onClick: () => void;
+  readonly children: string;
+}) {
+  return (
+    <button
+      type="button"
+      {...(expanded === undefined ? {} : { "aria-expanded": expanded })}
+      className="rounded-md text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
 function Colors({
   label,
-  colors,
+  usual,
   value,
   onPick,
 }: {
   readonly label: string;
-  readonly colors: ReadonlyArray<string>;
+  /** Comes first, so the way back is easy to find. */
+  readonly usual: string;
   readonly value: string;
   readonly onPick: (color: string) => void;
 }) {
   const gt = useGT();
   const id = useId();
   const current = value.toLowerCase();
+  const colors = [usual, ...COLORS.filter((color) => color !== usual)];
   const own = !colors.includes(current);
   return (
     <div role="group" aria-labelledby={id} className="grid gap-1.5">
@@ -204,25 +242,7 @@ function Colors({
             onClick={() => onPick(color)}
           />
         ))}
-        <label
-          className={cn(
-            "relative size-7 cursor-pointer overflow-hidden rounded-full border border-black/15 has-focus-visible:ring-2 has-focus-visible:ring-ring",
-            own && "ring-2 ring-primary ring-offset-2 ring-offset-background",
-          )}
-          style={{
-            background: own
-              ? value
-              : "conic-gradient(#e5484d, #f6c445, #2f9e6e, #2f5daa, #7c6bf0, #e5484d)",
-          }}
-        >
-          <span className="sr-only">{gt("Your own {part} color", { part: label })}</span>
-          <input
-            type="color"
-            value={value}
-            className="absolute inset-0 cursor-pointer opacity-0"
-            onChange={(event) => onPick(event.target.value)}
-          />
-        </label>
+        <KnightColorPicker label={label} value={current} own={own} onPick={onPick} />
       </div>
     </div>
   );

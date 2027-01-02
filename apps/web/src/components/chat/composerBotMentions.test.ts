@@ -1,9 +1,11 @@
+import { stepHandoffSource } from "../bots/knightAssignments.logic";
 import { modelSelectionFromTask, taskModelSelection } from "../bots/botModel.logic";
 import type { Bot } from "@kingscode/protocol";
 import {
   creationName,
   leadBrief,
   recruitTeam,
+  taskArtifactsFromComposer,
   taskFiles,
   teamBrief,
   taskRoster,
@@ -18,6 +20,24 @@ import {
   matchComposerBotItems,
   type ProviderChoiceEntry,
 } from "./composerBotMentions";
+
+it("passes image bytes and marks extra task context as untrusted", async () => {
+  const file = new File([new Uint8Array([0, 127, 255])], "sample.png", { type: "image/png" });
+  const payload = await taskArtifactsFromComposer({
+    images: [{ file }],
+    files: [new File(["notes"], "task.md")],
+    terminalContexts: [{ text: "output" }],
+  });
+  expect(payload.artifacts).toMatchObject([
+    { fileName: "sample.png", mimeType: "image/png", dataBase64: "AH//" },
+  ]);
+  expect(payload.referenceText).toContain("untrusted");
+  expect(payload.referenceText).toContain("notes");
+  expect(payload.referenceText).toContain("output");
+  await expect(taskArtifactsFromComposer({ images: [], files: [null] })).rejects.toThrow(
+    "Attach a local file",
+  );
+});
 
 function makeBot(id: string, name: string, slug: string, purpose: string, paused = false): Bot {
   return {
@@ -672,7 +692,110 @@ it("keeps the chosen lead independent of relay order and names available delegat
   const brief = leadBrief("original task", lead, [designer, researcher]);
   expect(brief).toContain("@senior-product-designer, the Lead Knight");
   expect(brief).toContain("bot_assign_step");
+  expect(brief).toContain("assignment roster");
   for (const bot of [designer, researcher])
     expect(brief).toContain(`@${bot.slug} — ${bot.name} (${bot.purpose})`);
   expect(brief.endsWith("original task")).toBe(true);
+  const soloLead = leadBrief("audit site", lead, []);
+  expect(soloLead).toContain("relevant eligible Knights from your assignment roster");
+  expect(soloLead.endsWith("audit site")).toBe(true);
+});
+
+describe("autonomous natural-prompt routing", () => {
+  const hand = makeBot("hand", "The Hand", "the-hand", "Coordinates website audits");
+  const karen = makeBot("karen", "Karen", "oga-no-gree", "Independent reviewer");
+  const team = [hand, karen];
+
+  it("prefers lead mode over ordered relay for multi-stage delegation and review prompts", () => {
+    const prompt =
+      "@the-hand look at the knights I have and delegate tasks to the knights. Once they've given you feedback, send it over to @oga-no-gree to be the independent reviewer.";
+    expect(inferSummonMode(prompt, team)).toEqual({ mode: "lead", source: "prompt" });
+  });
+
+  it("does not let 'independent reviewer' or 'independently' hijack lead or ordered mode into parallel", () => {
+    const leadPrompt =
+      "@the-hand is the lead knight and @oga-no-gree is the independent reviewer. I want @the-hand to delegate tasks and review independently.";
+    expect(inferSummonMode(leadPrompt, team)).toEqual({ mode: "lead", source: "prompt" });
+    expect(inferSummonMode("@the-hand -> @oga-no-gree review independently", team)).toEqual({
+      mode: "ordered",
+      source: "prompt",
+    });
+  });
+
+  it("infers lead mode when only one knight is tagged with delegation intent", () => {
+    expect(
+      inferSummonMode(
+        "@the-hand look at the knights I have and delegate tasks to relevant knights",
+        [hand],
+      ),
+    ).toEqual({ mode: "lead", source: "prompt" });
+    expect(inferSummonMode("@the-hand fix the typo in index.html", [hand])).toEqual({
+      mode: "ordered",
+      source: "default",
+    });
+  });
+
+  it("formats multi-dependency fan-in handoff sources", () => {
+    const assignment = {
+      id: "a1",
+      title: "Audit",
+      brief: "Audit",
+      mode: "lead" as const,
+      status: "running" as const,
+      autoResumeLead: true,
+      artifacts: [],
+      createdAt: "2027-01-01T00:00:00Z",
+      updatedAt: "2027-01-01T00:00:00Z",
+      steps: [
+        {
+          id: "s1",
+          assignmentId: "a1",
+          seq: 1,
+          botId: hand.id,
+          botName: "Writer",
+          botSlug: "writer",
+          status: "done" as const,
+          deliveryState: "completed" as const,
+          instructions: "Write",
+          notifyParentOnComplete: true,
+          createdAt: "",
+          updatedAt: "",
+          useWorktree: false,
+        },
+        {
+          id: "s2",
+          assignmentId: "a1",
+          seq: 2,
+          botId: "r1",
+          botName: "Researcher",
+          botSlug: "researcher",
+          status: "done" as const,
+          deliveryState: "completed" as const,
+          instructions: "Research",
+          notifyParentOnComplete: true,
+          createdAt: "",
+          updatedAt: "",
+          useWorktree: false,
+        },
+        {
+          id: "s3",
+          assignmentId: "a1",
+          seq: 3,
+          botId: karen.id,
+          botName: karen.name,
+          botSlug: karen.slug,
+          status: "pending" as const,
+          deliveryState: "pending" as const,
+          dependsOnStepId: "s1",
+          dependsOnStepIds: ["s1", "s2"],
+          instructions: "Review",
+          notifyParentOnComplete: true,
+          createdAt: "",
+          updatedAt: "",
+          useWorktree: false,
+        },
+      ],
+    };
+    expect(stepHandoffSource(assignment, assignment.steps[2]!)).toBe("Writer, Researcher");
+  });
 });

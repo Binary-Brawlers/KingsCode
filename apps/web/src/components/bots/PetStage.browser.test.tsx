@@ -6,7 +6,7 @@ import "../../index.css";
 import { KINGSBOT } from "./botAvatar.logic";
 import { PET_CHANNEL, type PetApproval, type PetRequest, type PetSnapshot } from "./botPet.logic";
 import type { StageKnightView, StageRequest, StageSnapshot } from "./botStage.logic";
-import { knightLookFor } from "../knights/knightLook.logic";
+import { WELCOME_LOOK } from "../knights/knightLook.logic";
 import { chatKnightState } from "../knights/knightState.logic";
 import type { CompanionBot } from "./companion";
 import { PetStage } from "./PetStage";
@@ -384,15 +384,14 @@ it("keeps a voice note's words when the pet moved to another chat meanwhile", as
   expect(main.sent()).toHaveLength(0);
 });
 
-function knightOf(id: string): StageKnightView {
+function knightOf(): StageKnightView {
   return {
-    look: knightLookFor(id, ""),
+    look: WELCOME_LOOK,
     state: chatKnightState({ mood: "working", event: null, needsPermission: false }),
-    writtenLength: 0,
   };
 }
 
-it("floats specialists as knights, with the round table and the controls for all of them", async () => {
+it("floats specialists as knights, with the controls for all of them", async () => {
   const stageState: StageSnapshot = {
     type: "stage-snapshot",
     publisherId: "pub-1",
@@ -414,7 +413,7 @@ it("floats specialists as knights, with the round table and the controls for all
           status: "Synthesizing interviews",
           activity: undefined,
         },
-        knight: knightOf("researcher"),
+        knight: knightOf(),
         accentColor: "#8b5cf6",
         pinned: false,
         working: true,
@@ -435,7 +434,7 @@ it("floats specialists as knights, with the round table and the controls for all
           status: "Drafting specs",
           activity: undefined,
         },
-        knight: knightOf("designer"),
+        knight: knightOf(),
         accentColor: "#06b6d4",
         pinned: true,
         working: true,

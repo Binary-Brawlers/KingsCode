@@ -4,19 +4,42 @@
  */
 import type { Rive, ViewModelInstance } from "@rive-app/webgl2";
 
-import { loadRiveRenderer, rejectWebGpu } from "../bots/kingsBotRuntime";
+import {
+  loadRiveRenderer,
+  openInBackground,
+  rejectWebGpu,
+  riveCanDraw,
+} from "../bots/kingsBotRuntime";
 import { desktopDrawsInSoftware } from "../bots/softwareGraphics";
-import type { KnightLook } from "./knightLook.logic";
-import { applyLook, KNIGHTS_FILE, loadKnightsFile, setChoice } from "./knightModel";
+import { type KnightHelmet, type KnightLook, wornColors } from "./knightLook.logic";
+import {
+  applyLook,
+  KNIGHTS_FILE,
+  loadKnightsFile,
+  setChoice,
+  setFlag,
+  setNumber,
+} from "./knightModel";
 
-export type KnightFraming = "Body" | "Bust";
+export type KnightFraming = "Body" | "Bust" | "Stage";
 
-const PIXELS = 256;
-/** Long enough for the cloth to come to rest in its new shape. */
-const SETTLE_MS = 700;
-/** The knight blinks. Of a few pictures, the one with its eyes open is kept. */
-const TAKES = 3;
-const BETWEEN_TAKES_MS = 160;
+/** Long enough for the cape to come to rest in its new shape. */
+const SETTLE_MS = 300;
+interface View {
+  readonly pixels: number;
+  /** How close he is, and which height of him is in the middle. */
+  readonly zoom: number;
+  readonly center: number;
+  /** In degrees: how far he is turned, and from how far above he is seen. */
+  readonly angle: number;
+  readonly height: number;
+}
+/** On the stage he stands on a painted floor, so he is seen from as high as that floor is. */
+export const KNIGHT_VIEWS = {
+  Body: { pixels: 256, zoom: 1.16, center: 0.665, angle: 29, height: 3 },
+  Bust: { pixels: 256, zoom: 2.05, center: 0.93, angle: 29, height: 3 },
+  Stage: { pixels: 640, zoom: 1, center: 0.635, angle: -12, height: 16 },
+} as const satisfies Record<KnightFraming, View>;
 /** The hidden knight goes when nobody has asked for a picture for this long. */
 const IDLE_MS = 4_000;
 /** After this many looks that could not be drawn, no more are tried until KingsCode starts again. */
@@ -32,6 +55,7 @@ interface Studio {
   readonly player: Rive;
   readonly model: ViewModelInstance;
   readonly canvas: HTMLCanvasElement;
+  readonly helmet: KnightHelmet;
   /** Runs once, right after the next frame is drawn. */
   afterFrame: (() => void) | null;
 }
@@ -45,10 +69,7 @@ let studio: Studio | null = null;
 let closing: number | undefined;
 
 export function knightPictureKey(look: KnightLook, framing: KnightFraming): string {
-  return JSON.stringify([
-    framing,
-    ...Object.entries(look).toSorted(([a], [b]) => (a < b ? -1 : 1)),
-  ]);
+  return `${framing} ${look.helmet} ${JSON.stringify(wornColors(look))}`;
 }
 
 export function subscribeKnightPictures(listener: () => void) {
@@ -73,7 +94,9 @@ async function work() {
   window.clearTimeout(closing);
   const store = await openStore();
   for (;;) {
-    const next = orders.entries().next().value;
+    // Looks with the helmet that is on already come first: changing it takes the longest.
+    const waiting = [...orders];
+    const next = waiting.find(([, { look }]) => look.helmet === studio?.helmet) ?? waiting[0];
     if (!next) break;
     const [key, order] = next;
     // A hidden window draws nothing.
@@ -81,7 +104,10 @@ async function work() {
     try {
       let picture = await readPicture(store, key);
       if (!picture) {
-        studio ??= await openStudio();
+        // The knight says when he is complete only once, for the helmet he starts with. With
+        // another one he would keep the old helmet on for an unknown time, also in the picture.
+        if (studio?.helmet !== order.look.helmet) closeStudio();
+        studio ??= await openStudio(order.look.helmet);
         picture = await photograph(studio, order);
         await store?.put(address(key), new Response(picture)).catch(() => undefined);
       }
@@ -131,27 +157,29 @@ async function readPicture(store: Cache | null, key: string): Promise<Blob | nul
   return kept ? kept.blob() : null;
 }
 
-async function openStudio(retry = true): Promise<Studio> {
+async function openStudio(helmet: KnightHelmet, retry = true): Promise<Studio> {
   const [{ runtime, backend }, buffer] = await Promise.all([loadRiveRenderer(), loadKnightsFile()]);
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = PIXELS;
+  canvas.width = canvas.height = KNIGHT_VIEWS.Body.pixels;
   // The player draws only what is on the page and in view, so the hidden knight stands in a corner, one pixel large.
   canvas.setAttribute("aria-hidden", "true");
   canvas.style.cssText =
     "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0.01;pointer-events:none";
   document.body.append(canvas);
+  const drawable = openInBackground();
   try {
     return await new Promise<Studio>((resolve, reject) => {
       let opened: Studio | undefined;
       const player = new runtime.Rive({
         canvas,
         buffer,
-        artboard: "AB_Knight",
-        stateMachine: "SM_Knight",
+        artboard: "Knight",
+        stateMachine: "Aegis",
         enableGPUCanvas: true,
         useReplayWorker: false,
         autoBind: true,
-        autoplay: true,
+        // Not before he has his helmet.
+        autoplay: false,
         enableSettling: false,
         enableRiveAssetCDN: false,
         shouldDisableGamepad: true,
@@ -168,10 +196,17 @@ async function openStudio(retry = true): Promise<Studio> {
           const model = player.viewModelInstance;
           if (!model) return reject(new Error("The knights' file has no knight"));
           player.volume = 0;
-          model.number("resolution")!.value = PIXELS * 1.5;
-          model.boolean("reducedMotion")!.value = true;
-          opened = { player, model, canvas, afterFrame: null };
-          resolve(opened);
+          // Calm and standing: he does not blink, and his cape hangs still.
+          setChoice(model, "helmet", helmet);
+          setFlag(model, "calm", true);
+          setChoice(model, "activity", "Idle");
+          opened = { player, model, canvas, helmet, afterFrame: null };
+          const ready = model.boolean("ready");
+          const open = () => {
+            if (ready?.value && opened) void riveCanDraw().then(() => opened && resolve(opened));
+          };
+          ready?.on(open);
+          player.play("Aegis");
         },
       });
     });
@@ -179,23 +214,27 @@ async function openStudio(retry = true): Promise<Studio> {
     canvas.remove();
     if (!retry || backend !== "webgpu") throw error;
     rejectWebGpu();
-    return openStudio(false);
+    return openStudio(helmet, false);
+  } finally {
+    drawable();
   }
 }
 
 async function photograph(from: Studio, { look, framing }: Order): Promise<Blob> {
+  const { pixels, zoom, center, angle, height } = KNIGHT_VIEWS[framing];
   applyLook(from.model, look);
-  setChoice(from.model, "view", framing);
-  await pause(SETTLE_MS);
-  let best: { readonly eyes: number; readonly canvas: HTMLCanvasElement } | null = null;
-  for (let take = 0; take < TAKES; take++) {
-    if (take > 0) await pause(BETWEEN_TAKES_MS);
-    const canvas = await nextFrame(from);
-    const eyes = brightness(canvas);
-    if (!best || eyes > best.eyes) best = { eyes, canvas };
+  if (from.canvas.width !== pixels) {
+    from.canvas.width = from.canvas.height = pixels;
+    from.player.resizeToCanvas();
   }
-  if (!best || best.eyes === 0) throw new Error("The picture is empty");
-  const { canvas } = best;
+  setNumber(from.model, "resolution", pixels * 1.5);
+  setNumber(from.model, "viewZoom", zoom);
+  setNumber(from.model, "viewCenter", center);
+  setNumber(from.model, "viewAngle", angle);
+  setNumber(from.model, "viewHeight", height);
+  await pause(SETTLE_MS);
+  const canvas = await nextFrame(from);
+  if (empty(canvas)) throw new Error("The picture is empty");
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error("Could not keep the picture"))),
@@ -211,23 +250,16 @@ function nextFrame(from: Studio): Promise<HTMLCanvasElement> {
     from.afterFrame = () => {
       window.clearTimeout(late);
       const copy = document.createElement("canvas");
-      copy.width = copy.height = PIXELS;
+      copy.width = copy.height = from.canvas.width;
       copy.getContext("2d")!.drawImage(from.canvas, 0, 0);
       resolve(copy);
     };
   });
 }
 
-/** How much of the visor shines: more with open eyes than with closed ones. */
-function brightness(canvas: HTMLCanvasElement): number {
-  const { data } = canvas
-    .getContext("2d")!
-    .getImageData(PIXELS * 0.3, PIXELS * 0.2, PIXELS * 0.4, PIXELS * 0.5);
-  let lit = 0;
-  for (let index = 0; index < data.length; index += 4) {
-    if (data[index]! > 245 && data[index + 1]! > 235 && data[index + 2]! > 190) lit++;
-  }
-  return lit + (data.some((value, index) => index % 4 === 3 && value > 0) ? 1 : 0);
+function empty(canvas: HTMLCanvasElement): boolean {
+  const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+  return !data.some((value, index) => index % 4 === 3 && value > 0);
 }
 
 function visible() {
