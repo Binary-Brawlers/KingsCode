@@ -313,8 +313,68 @@ function findBestModelInEntry(
   return best?.model ?? null;
 }
 
-const CLAUSE_ASSIGNMENT_RE =
-  /\b(?:use|working\s+with|works?\s+with|running\s+on|runs?\s+on|using|with|via|on)\s+([^,;.!?@—\n]+)/i;
+/** Words that can introduce a model, and the clause after them. A dot inside a number is kept. */
+const MODEL_CUE_RE =
+  /\b(work(?:ing)?\s+(?:on|with)|focus(?:ing)?\s+on|use|using|with|via|on)\s+(?=((?:[^,;.!?@—\n]|\.(?=\d)){1,80}))/gi;
+/** Names that mean a model or its agent wherever they appear. */
+const MODEL_FAMILY_RE =
+  /^(?:claude|opus|sonnet|haiku|fable|codex|gpt|gemini|grok|opencode|antigravity|kiro|qwen|deepseek|kimi|glm)\d*$/;
+/** Model names that say nothing on their own, as in "the default theme". */
+const GENERIC_MODEL_WORDS = new Set(["default", "auto"]);
+const NAME_ENDS_RE = /^(?:(?:model|agent|provider)\b ?)?(?:$|(?:for|to|and|then|please|instead)\b)/;
+
+const nameParts = (text: string) => text.split(/[^a-z0-9]+/).filter(Boolean);
+
+/**
+ * Reads the model a clause such as "codex for this task" starts with. Everyday words that are also
+ * names ("the cursor", "default settings") only count when the clause is about nothing else.
+ */
+function resolveSpokenModel(
+  clause: string,
+  entries: ReadonlyArray<ProviderChoiceEntry>,
+  strict: boolean,
+) {
+  const names = entries
+    .flatMap((entry) => [
+      entry.instanceId,
+      entry.displayName.replace(/\s*\(acp\)$/i, ""),
+      entry.driverKind,
+      ...entry.models.flatMap((model) => [model.slug, model.name, model.shortName ?? ""]),
+    ])
+    .map((name) => name.toLowerCase());
+  const exact = new Set(names.map(compactText));
+  const known = new Set([...names.flatMap(nameParts), ...exact]);
+  const isName = (word: string) => {
+    const parts = nameParts(word);
+    if (parts.length === 0 || parts.some((part) => GENERIC_MODEL_WORDS.has(part))) return false;
+    // In `codex:my-model` the model may be one the agent doesn't list.
+    return word.includes(":") ? known.has(parts[0]!) : parts.every((part) => known.has(part));
+  };
+
+  const words = normalizeHint(clause).split(" ");
+  const article = /^(?:the|a|an|my|your)$/.test(words[0] ?? "");
+  if (article) words.shift();
+  const end = words.findIndex((word) => !isName(word));
+  const named = end < 0 ? words : words.slice(0, end);
+  const rest = words.slice(named.length).join(" ");
+  const hint = named.join(" ");
+  if (!hint) return null;
+  const family = named.some((word) => nameParts(word).some((part) => MODEL_FAMILY_RE.test(part)));
+  if (!family && (article || !exact.has(compactText(hint)))) return null;
+  if (article && !/^(?:model|agent|provider)\b/.test(rest)) return null;
+  if ((article || strict || !family) && !NAME_ENDS_RE.test(rest)) return null;
+  return resolveProviderModelHint(hint, entries);
+}
+
+/** The first model named in `text` after a word such as "use" or "on". */
+function findSpokenModel(text: string, entries: ReadonlyArray<ProviderChoiceEntry>) {
+  for (const [, cue = "", clause = ""] of text.matchAll(MODEL_CUE_RE)) {
+    // "Work on Codex support" names the task, while "work on Codex" can name the model.
+    const resolved = resolveSpokenModel(clause, entries, /\s/.test(cue));
+    if (resolved) return resolved;
+  }
+  return null;
+}
 
 /**
  * Extracts per-specialist provider/model overrides stated inline (`@slug(codex:gpt-5)`)
@@ -372,31 +432,24 @@ export function extractPromptModelOverrides(
     // 2. Natural-language clause scoped between this mention and the next mention / punctuation.
     const nextStart = matches[i + 1]?.startIndex ?? prompt.length;
     const windowText = prompt.slice(current.endIndex, nextStart);
-    const clause = CLAUSE_ASSIGNMENT_RE.exec(windowText);
-    if (clause?.[1]) {
-      const resolved = resolveProviderModelHint(clause[1], entries);
-      if (resolved) {
-        overrides.set(current.bot.id, { botId: current.bot.id, ...resolved });
-      }
-    }
+    const resolved = findSpokenModel(windowText, entries);
+    if (resolved) overrides.set(current.bot.id, { botId: current.bot.id, ...resolved });
   }
 
   // Users often list the team first and give individual directions by name later.
   const common = prompt.match(
-    /\b(?:all (?:of )?(?:them|you|knights)|whole team|everyone)\s+(?:should\s+)?(?:use|using|on|work with)\s+([^,;.!?\n]+)/i,
+    /\b(?:all (?:of )?(?:them|you|knights)|whole team|everyone)\s+(?:should\s+)?((?:use|using|on|work with)\s+(?:[^,;.!?\n]|\.(?=\d))+)/i,
   );
-  const shared = common?.[1] ? resolveProviderModelHint(common[1], entries) : null;
+  const shared = common?.[1] ? findSpokenModel(common[1], entries) : null;
   for (const bot of summonedBots) {
     if (matches.some((m) => m.bot.id === bot.id && m.inlineHint && !/^lead$/i.test(m.inlineHint)))
       continue;
     const names = [bot.slug, bot.name].filter(Boolean).map(escapeRegExp).join("|");
     const clause = new RegExp(
-      "(?:^|[.!?;,\\n]\\s*|\\band\\s+)(?:" +
-        names +
-        ")[, ]+[^.!?;@\\n]{0,90}?\\b(?:use|using|work with|on)\\s+([^,;.!?@\\n]+)",
+      "(?:^|[.!?;,\\n]\\s*|\\band\\s+)(?:" + names + ")[, ]+((?:[^.!?;@\\n]|\\.(?=\\d)){1,180})",
       "i",
     ).exec(prompt);
-    const choice = clause?.[1] ? resolveProviderModelHint(clause[1], entries) : null;
+    const choice = clause?.[1] ? findSpokenModel(clause[1], entries) : null;
     if (choice) overrides.set(bot.id, { botId: bot.id, ...choice });
     else if (shared && !overrides.has(bot.id)) overrides.set(bot.id, { botId: bot.id, ...shared });
   }
