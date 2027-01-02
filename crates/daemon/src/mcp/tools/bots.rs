@@ -435,7 +435,7 @@ pub(super) fn specs() -> Vec<ToolSpec> {
                     },
                     "bot": {"type": "string"},
                     "instructions": {"type": "string", "maxLength": MAX_BODY_CHARS},
-                    "role_label": {"type": "string"},
+                    "role_label": {"type": "string", "description": "Use Correction only when sending a knight its own completed work back for fixes."},
                     "provider": {"type": "string"},
                     "model": {"type": "string"}
                 },

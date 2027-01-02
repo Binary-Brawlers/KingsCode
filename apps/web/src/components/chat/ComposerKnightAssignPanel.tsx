@@ -343,10 +343,7 @@ export const ComposerKnightAssignPanel = memo(function ComposerKnightAssignPanel
       )}
       {mode === "lead" && remaining.length === 0 && props.delegatesToRoster && (
         <p className="rounded-lg bg-muted/50 px-2 py-1 text-[11px] text-muted-foreground">
-          {gt(
-            "No other active knights yet — {name} can ask your approval to create or resume specialists.",
-            { name: lead.name },
-          )}
+          {gt("{name} can ask you to create or resume a knight.", { name: lead.name })}
         </p>
       )}
       <p

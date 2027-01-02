@@ -3,7 +3,10 @@ use BotArtifactKind as Kind;
 use base64::Engine;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use tokio::{fs, io::AsyncReadExt};
+use tokio::{
+    fs,
+    io::{AsyncReadExt, AsyncWriteExt},
+};
 
 const MAX_FILE: u64 = 25 * 1024 * 1024;
 const MAX_IMAGE: u64 = 4 * 1024 * 1024;
@@ -230,12 +233,29 @@ pub(crate) async fn prepare_artifact(
                 "Artifact exceeds 25 MiB".into()
             });
         }
-        let dir = attempt!(ensure_assignment_workspace(state, assignment_id).await).join("attachments");
-        attempt!(fs::create_dir_all(&dir).await);
+        let root = attempt!(ensure_assignment_workspace(state, assignment_id).await);
         let name = sanitize_file_name(input.file_name.as_deref(), input.mime_type.as_deref());
         let unique = format!("{}-{name}", uuid::Uuid::new_v4().simple());
-        let dest = dir.join(unique);
-        attempt!(fs::write(&dest, &bytes).await);
+        let relative = Path::new("attachments").join(unique);
+        let dest = root.join(&relative);
+        // Knights can edit the assignment directory. Create through its handle,
+        // just as confined_file anchors reads to the approved directory.
+        let opened = attempt!(
+            tokio::task::spawn_blocking(move || {
+                let dir = attempt!(cap_std::fs::Dir::open_ambient_dir(
+                    root,
+                    cap_std::ambient_authority()
+                ));
+                attempt!(dir.create_dir_all("attachments"));
+                let mut options = cap_std::fs::OpenOptions::new();
+                options.create_new(true).write(true);
+                Ok::<_, String>(attempt!(dir.open_with(relative, &options)).into_std())
+            })
+            .await
+        );
+        let mut file = fs::File::from_std(attempt!(opened));
+        attempt!(file.write_all(&bytes).await);
+        attempt!(file.flush().await);
         let canonical = attempt!(fs::canonicalize(&dest).await);
         a.size_bytes = Some(bytes.len() as i64);
         a.sha256 = Some(format!("{:x}", Sha256::digest(&bytes)));

@@ -104,6 +104,21 @@ describe("CastleLink", () => {
     expect(link.cast.map(({ id }) => id)).toEqual(["b"]);
   });
 
+  it("throws each contributor’s file in turn", () => {
+    const log: string[] = [];
+    const model = fakeCastle(log);
+    const link = new CastleLink(model);
+    link.show(castle([knight("a"), knight("b"), knight("c")]), 0);
+    link.act([handover("a", "c"), handover("b", "c")], 0);
+    link.flush(500);
+    expect(log.filter((entry) => entry === "throw!")).toHaveLength(1);
+    model.number("landed")!.value = 1;
+    link.flush(2500);
+    expect(log.filter((entry) => entry === "throw!")).toHaveLength(2);
+    expect(model.number("throwFrom")?.value).toBe(1);
+    expect(model.number("throwTo")?.value).toBe(2);
+  });
+
   it("waits for somebody who still has to walk in, but not for ever", () => {
     const log: string[] = [];
     const link = new CastleLink(fakeCastle(log));

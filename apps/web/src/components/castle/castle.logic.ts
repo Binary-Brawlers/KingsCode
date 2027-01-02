@@ -9,8 +9,10 @@ import type {
   BotItem,
   BotMessage,
   BotRun,
+  PendingUserInput,
 } from "@kingscode/protocol";
 
+import { leadWaitsForTeam, stepDependencies } from "../bots/knightAssignments.logic";
 import {
   activeBotRun,
   type BotSummary,
@@ -35,6 +37,18 @@ const FAILED_MS = 10 * 60_000;
 const FRESH_MS = 20_000;
 
 /** What a knight waits for, and everything needed to answer it. */
+export type KnightRequest = "create" | "resume";
+
+export function knightRequest(
+  cards: readonly Pick<PendingUserInput, "message">[],
+): KnightRequest | undefined {
+  for (const card of cards) {
+    if (card.message === "Create specialist knight?") return "create";
+    if (card.message === "Resume paused knight?") return "resume";
+  }
+  return undefined;
+}
+
 export type CastleNeed =
   | {
       readonly kind: "question";
@@ -47,7 +61,11 @@ export type CastleNeed =
       readonly threadId: string | null;
     }
   /** Asked in its chat, where the whole question stands. */
-  | { readonly kind: "chat"; readonly threadId: string | null }
+  | {
+      readonly kind: "chat";
+      readonly request?: KnightRequest | undefined;
+      readonly threadId: string | null;
+    }
   /** Never answered from the castle: what it is for must be read first. */
   | { readonly kind: "permission"; readonly threadId: string | null }
   | {
@@ -58,7 +76,14 @@ export type CastleNeed =
       readonly threadId: string | null;
     };
 
-export type CastleDoing = "working" | "ready" | "correcting" | "finished" | CastleNeed["kind"];
+export type CastleDoing =
+  | "working"
+  | "arriving"
+  | "waiting"
+  | "ready"
+  | "correcting"
+  | "finished"
+  | CastleNeed["kind"];
 
 export interface CastleKnight {
   readonly id: string;
@@ -73,6 +98,7 @@ export interface CastleKnight {
   readonly needKey: string | null;
   /** Its work was started by a schedule or an event, not by a person. */
   readonly byItself: boolean;
+  readonly useWorktree?: boolean;
 }
 
 export interface Castle {
@@ -99,6 +125,8 @@ interface Work {
   readonly summaries: ReadonlyMap<string, BotSummary>;
   readonly assignments: ReadonlyArray<BotAssignment>;
   readonly nowMs: number;
+  readonly requests?: ReadonlyMap<string, KnightRequest>;
+  readonly messages?: ReadonlyArray<BotMessage>;
   /** Shows just these knights, for one that has a window of its own. */
   readonly only?: ReadonlySet<string> | null;
 }
@@ -137,34 +165,61 @@ function stepOf(
   run: BotRun | null,
   assignments: ReadonlyArray<BotAssignment>,
 ): { readonly assignment: BotAssignment; readonly step: BotAssignmentStep } | null {
+  let previous: { assignment: BotAssignment; step: BotAssignmentStep } | null = null;
   let found: { assignment: BotAssignment; step: BotAssignmentStep } | null = null;
   for (const assignment of assignments) {
     for (const step of assignment.steps) {
       if (step.botId !== botId) continue;
-      if (run !== null && step.runId === run.id) return { assignment, step };
+      if (run !== null && step.runId === run.id) {
+        if (run.status === "running" || run.status === "queued") return { assignment, step };
+        previous = { assignment, step };
+      }
       if (!ACTIVE.has(assignment.status) || !AT_WORK.has(step.status)) continue;
       if (found === null || step.seq > found.step.seq) found = { assignment, step };
     }
   }
-  return found;
+  return found ?? previous;
 }
 
-/** Its work came back: an earlier step of the same task was already done. */
+/** A repeat assignment can be a different job. Only an explicit return counts. */
 function corrects(at: { assignment: BotAssignment; step: BotAssignmentStep } | null): boolean {
-  if (at === null || at.step.botId === at.assignment.leadBotId) return false;
+  if (
+    !at ||
+    at.step.roleLabel !== "Correction" ||
+    !at.step.assignedByBotId ||
+    at.step.assignedByBotId === at.step.botId
+  )
+    return false;
   return at.assignment.steps.some(
-    (step) => step.botId === at.step.botId && step.status === "done" && step.seq < at.step.seq,
+    (s) => s.botId === at.step.botId && s.status === "done" && s.seq < at.step.seq,
   );
 }
 
 function rank(doing: CastleDoing): number {
   if (doing === "failed") return 1;
-  if (doing === "finished") return 3;
+  if (doing === "finished" || doing === "arriving") return 3;
   return doing === "question" || doing === "chat" || doing === "permission" ? 0 : 2;
 }
 
-export function castleOf({ bots, summaries, assignments, nowMs, only = null }: Work): Castle {
+export function castleOf({
+  bots,
+  summaries,
+  assignments,
+  nowMs,
+  requests,
+  messages = [],
+  only = null,
+}: Work): Castle {
   const shown: CastleKnight[] = [];
+  // A contributor can have left long before the last report is ready.
+  const throwing = new Map<string, number>();
+  for (const m of messages) {
+    if (!isHandover(m) || !m.assignmentId) continue;
+    const until = Date.parse(m.createdAt) + FRESH_MS;
+    if (until > nowMs) throwing.set(m.fromBotId, Math.max(throwing.get(m.fromBotId) ?? 0, until));
+  }
+  // Look up active work once, including leads whose turns have ended.
+  const going = assignments.filter((assignment) => ACTIVE.has(assignment.status));
   let changesAt = Infinity;
   for (const bot of bots) {
     if (bot.paused || (only !== null && !only.has(bot.id))) continue;
@@ -174,20 +229,34 @@ export function castleOf({ bots, summaries, assignments, nowMs, only = null }: W
     const item = needsYouItems(summary).find(({ question }) => question !== null);
     const threadId = run?.threadId ?? null;
     const at = stepOf(bot.id, run, assignments);
+    const leading = going.find((a) => a.leadBotId === bot.id && leadWaitsForTeam(a));
 
     let doing: CastleDoing;
     let need: CastleNeed | null = null;
     if (active && summary.awaitingApproval) need = { kind: "permission", threadId };
-    else if (active && summary.awaitingAnswer) need = { kind: "chat", threadId };
+    else if (active && summary.awaitingAnswer)
+      need = { kind: "chat", threadId, request: threadId ? requests?.get(threadId) : undefined };
     else if (item) need = questionNeed(item);
 
     if (need) doing = need.kind;
     else if (active) {
       if (active.status === "queued") doing = "ready";
       else doing = corrects(at) ? "correcting" : "working";
+    } else if (at && ACTIVE.has(at.assignment.status) && AT_WORK.has(at.step.status)) {
+      // The item can close before the resumed run appears in the summary.
+      doing = at.step.status === "running" ? (corrects(at) ? "correcting" : "working") : "ready";
+    } else if (leading && run?.status !== "failed") {
+      doing = "waiting";
+    } else if (!run && Date.parse(bot.createdAt) + LEAVE_MS > nowMs) {
+      doing = "arriving";
+      changesAt = Math.min(changesAt, Date.parse(bot.createdAt) + LEAVE_MS);
     } else {
       if (!run?.finishedAt || run.status === "cancelled") continue;
-      const until = Date.parse(run.finishedAt) + (run.status === "failed" ? FAILED_MS : LEAVE_MS);
+
+      const until = Math.max(
+        throwing.get(bot.id) ?? 0,
+        Date.parse(run.finishedAt) + (run.status === "failed" ? FAILED_MS : LEAVE_MS),
+      );
       if (!(until > nowMs)) continue;
       changesAt = Math.min(changesAt, until);
       if (run.status === "failed") {
@@ -212,7 +281,8 @@ export function castleOf({ bots, summaries, assignments, nowMs, only = null }: W
         (at?.step.roleLabel ? roomOfJob(at.step.roleLabel) : null) ??
         knightRoom(bot),
       doing,
-      task: at?.assignment.title ?? run?.subject ?? null,
+      useWorktree: doing !== "waiting" && at?.step.useWorktree === true,
+      task: (doing === "waiting" ? leading?.title : at?.assignment.title) ?? run?.subject ?? null,
       need,
       needKey: needKey(need, run),
       byItself: active !== null && active.automationId !== null,
@@ -225,44 +295,50 @@ export function castleOf({ bots, summaries, assignments, nowMs, only = null }: W
       .slice(0, MAX_CASTLE)
       .map(({ id }) => id),
   );
-  const going = assignments.filter((assignment) => ACTIVE.has(assignment.status));
-  const mine = going.filter(({ steps }) => steps.some(({ botId }) => inside.has(botId)));
+  const mine = going.filter(
+    ({ steps, leadBotId }) =>
+      (leadBotId && inside.has(leadBotId)) || steps.some(({ botId }) => inside.has(botId)),
+  );
   const leaderId =
     mine.find(
       ({ mode, leadBotId }) => mode === "lead" && leadBotId !== undefined && inside.has(leadBotId),
     )?.leadBotId ?? null;
-  const next = mine
-    .flatMap(({ steps }) =>
-      steps
-        .filter(({ status, botId }) => status === "pending" && !shown.some((k) => k.id === botId))
+  const next = new Set(
+    mine.flatMap((a) =>
+      a.steps
+        .filter(
+          (s) =>
+            s.status === "pending" && !stepDependencies(a, s).some((d) => d.status === "pending"),
+        )
         .toSorted((a, b) => a.seq - b.seq)
-        .slice(0, 1),
-    )
-    .at(0);
+        .map((s) => s.botName),
+    ),
+  );
   return {
     knights: shown.filter(({ id }) => inside.has(id)),
     leaderId,
-    next: next?.botName ?? null,
+    next: next.size ? [...next].join(", ") : null,
     more: shown.filter(({ id }) => !inside.has(id)).map(({ name }) => name),
     changesAt: Number.isFinite(changesAt) ? changesAt : null,
   };
 }
 
-/** Sent back means: to a knight whose part of this task came before the sender's and was done. */
 function sentBack(message: BotMessage, assignments: ReadonlyArray<BotAssignment>): boolean {
   if (message.kind === "reply") return false;
   const assignment = assignments.find(({ id }) => id === message.assignmentId);
-  if (!assignment || assignment.leadBotId === message.toBotId) return false;
-  const sent = assignment.steps.findLast(
-    ({ botId, status }) => botId === message.fromBotId && status !== "pending",
+  const step = assignment?.steps.find(
+    (s) => s.id === message.stepId && s.botId === message.toBotId,
   );
-  return assignment.steps.some(
-    (step) =>
-      step.botId === message.toBotId &&
-      step.status === "done" &&
-      step.id !== message.stepId &&
-      sent !== undefined &&
-      step.seq < sent.seq,
+  return !!assignment && !!step && corrects({ assignment, step });
+}
+
+function isHandover(m: BotMessage): boolean {
+  return (
+    m.kind !== "status_check" &&
+    m.fromBotId !== m.toBotId &&
+    m.deliveryState !== "pending" &&
+    m.deliveryState !== "failed" &&
+    m.deliveryState !== "cancelled"
   );
 }
 
@@ -280,11 +356,9 @@ export function newHandovers({
 }): ReadonlyArray<Handover> {
   const handovers: Handover[] = [];
   for (const message of messages.toReversed()) {
-    if (seen.has(message.id)) continue;
+    if (message.deliveryState === "pending" || seen.has(message.id)) continue;
     seen.add(message.id);
-    // Asking how it goes hands nothing over, and neither does something that never arrived.
-    if (message.kind === "status_check" || message.deliveryState === "failed") continue;
-    if (message.fromBotId === message.toBotId) continue;
+    if (!isHandover(message)) continue;
     if (!(nowMs - Date.parse(message.createdAt) < FRESH_MS)) continue;
     handovers.push({
       id: message.id,

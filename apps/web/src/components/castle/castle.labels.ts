@@ -20,7 +20,16 @@ export function castleStatus(
   leads: boolean,
   resolve: MessageResolver,
 ): string {
+  const status = action(knight, leads, resolve);
+  return knight.useWorktree ? status + " · " + resolve(msg("Separate copy")) : status;
+}
+
+function action(knight: CastleKnight, leads: boolean, resolve: MessageResolver): string {
   switch (knight.doing) {
+    case "arriving":
+      return resolve(msg("Just joined"));
+    case "waiting":
+      return resolve(msg("Waiting for the team"));
     case "working":
       return resolve(leads ? msg("Leading") : WORK[knight.room]);
     case "correcting":
@@ -29,8 +38,11 @@ export function castleStatus(
       return resolve(msg("Getting ready"));
     case "finished":
       return resolve(msg("Finished"));
-    case "question":
     case "chat":
+      if (knight.need?.kind === "chat" && knight.need.request)
+        return resolve(msg("Needs your permission"));
+      return resolve(msg("Has a question"));
+    case "question":
       return resolve(msg("Has a question"));
     case "permission":
       return resolve(msg("Needs your permission"));

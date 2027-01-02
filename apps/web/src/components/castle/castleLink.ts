@@ -23,6 +23,8 @@ import {
 const DOING = {
   working: 0,
   ready: 1,
+  waiting: 1,
+  arriving: 1,
   question: 2,
   chat: 2,
   failed: 3,
@@ -159,9 +161,10 @@ export class CastleLink {
     if (this.#closed) return;
     const wanted = new Map(this.#wanted.knights.map((knight) => [knight.id, knight]));
     const throwing = new Set(
-      [this.#flying, ...this.#throws].flatMap((one) => (one ? [one.handover.from] : [])),
+      [this.#flying, ...this.#throws].flatMap((one) =>
+        one ? [one.handover.from, one.handover.to] : [],
+      ),
     );
-    if (this.#flying) throwing.add(this.#flying.handover.to);
     const stay: CastleKnight[] = [];
     let room = MAX_CASTLE - wanted.size;
     for (const knight of this.#cast) {

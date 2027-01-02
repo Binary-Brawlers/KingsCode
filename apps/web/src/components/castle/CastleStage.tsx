@@ -67,7 +67,7 @@ function iconOf(knight: CastleKnight, leads: boolean): string {
   if (knight.doing === "failed") return stoppedIcon;
   if (knight.need !== null) return needsIcon;
   if (knight.doing === "finished") return finishedIcon;
-  if (knight.doing === "ready") return waitingIcon;
+  if (knight.doing === "ready" || knight.doing === "waiting") return waitingIcon;
   return leads ? leadIcon : ROOM_ICONS[knight.room];
 }
 
@@ -194,7 +194,7 @@ export function CastleStage({
       const seen = x > EDGE_PIXELS && x < width - EDGE_PIXELS && y > 0;
       element.dataset.seen = String(seen);
       if (seen)
-        element.style.transform = `translate(${Math.round(x - element.offsetWidth / 2)}px, ${Math.round(y + 3)}px)`;
+        element.style.transform = `translate(${Math.round(Math.max(4, Math.min(x - element.offsetWidth / 2, width - element.offsetWidth - 4)))}px, ${Math.round(y + 3)}px)`;
     }
     setEdges((before) =>
       before.left.join() === left.join() && before.right.join() === right.join()
@@ -625,7 +625,8 @@ function Sign({
   return (
     <div
       ref={ref}
-      className="pointer-events-none invisible absolute top-0 left-0 max-w-48 truncate rounded-lg bg-white px-2.5 py-1 text-sm whitespace-nowrap text-[#42424c] shadow-[0_2px_0_#b9c3dc,0_7px_16px_#10204a38] data-[seen=true]:visible"
+      title={children}
+      className="invisible absolute top-0 left-0 max-w-[min(85%,22rem)] truncate rounded-lg bg-white px-2.5 py-1 text-sm whitespace-nowrap text-[#42424c] shadow-[0_2px_0_#b9c3dc,0_7px_16px_#10204a38] data-[seen=true]:visible"
     >
       {children}
     </div>

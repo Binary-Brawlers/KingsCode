@@ -28,9 +28,11 @@ import { useBotDirectory } from "./BotDirectory";
 import {
   formatStepDuration,
   isAssignmentActive,
+  leadWaitsForTeam,
   isSafeHttpUrl,
   shortHash,
   splitAssignments,
+  stepDependencies,
   stepHandoffSource,
 } from "./knightAssignments.logic";
 import { prepareKnightWindow } from "./openKnightWindow";
@@ -148,6 +150,9 @@ export function KnightAssignmentCard({
     a.steps.find((s) => s.status === "queued")?.botId ??
     a.leadBotId ??
     a.steps[0]?.botId;
+  const waitingLead = leadWaitsForTeam(a)
+    ? a.steps.findLast((s) => s.botId === a.leadBotId)
+    : undefined;
   const status = {
     queued: gt("Queued"),
     running: gt("Running"),
@@ -364,7 +369,17 @@ export function KnightAssignmentCard({
       <ol className="divide-y border-y">
         {a.steps.map((s) => {
           const bot = bots.find((b) => b.id === s.botId);
-          const from = stepHandoffSource(a, s);
+          const waiting =
+            s.status === "pending"
+              ? [
+                  ...new Set(
+                    stepDependencies(a, s)
+                      .filter((d) => d.status !== "done")
+                      .map((d) => d.botName),
+                  ),
+                ]
+              : [];
+          const from = waiting.length ? null : stepHandoffSource(a, s);
           const report = s.error || s.reportSummary;
           const duration = formatStepDuration(s.startedAt, s.finishedAt, nowMs);
           const threadId = s.threadId;
@@ -377,6 +392,9 @@ export function KnightAssignmentCard({
                     {from && <span className="text-muted-foreground">{from} → </span>}
                     {s.botName}
                   </span>
+                  {s.useWorktree && (
+                    <span className="rounded bg-muted px-1.5 py-0.5">{gt("Separate copy")}</span>
+                  )}
                   {s.roleLabel && (
                     <span className="rounded bg-muted px-1.5 py-0.5">{s.roleLabel}</span>
                   )}
@@ -387,7 +405,11 @@ export function KnightAssignmentCard({
                       s.status === "needs_you" && "font-semibold text-primary",
                     )}
                   >
-                    {stepLabel(s, gt)}
+                    {s === waitingLead && s.status === "done"
+                      ? gt("Waiting for the team")
+                      : waiting.length
+                        ? gt("Waiting for {names}", { names: waiting.join(", ") })
+                        : stepLabel(s, gt)}
                   </span>
                   {duration && (
                     <span className="tabular-nums text-muted-foreground/80">{duration}</span>

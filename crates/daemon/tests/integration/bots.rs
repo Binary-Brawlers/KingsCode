@@ -3534,6 +3534,44 @@ async fn assignment_hands_off_artifacts_queues_and_resumes_lead() {
 }
 
 #[tokio::test]
+async fn assignment_image_upload_round_trips_in_its_own_folder() {
+    let (data, handle) = start_daemon().await;
+    let mut ws = connect(&handle).await;
+    let bot = assignment_knight(&mut ws, "Illustrator").await;
+    let created = call_ok(
+        &mut ws,
+        "bots.assignments.create",
+        json!({
+            "mode":"ordered", "brief":"Read image", "steps":[{"botId":bot}],
+            "artifacts":[{"kind":"image","title":"Icon","mimeType":"image/png",
+                "fileName":"../icon.png","dataBase64":"AH//"}]
+        }),
+    )
+    .await;
+    let id = some_or_panic(
+        created.pointer("/assignment/id").and_then(Value::as_str),
+        "assignment",
+    );
+    let image = some_or_panic(created.pointer("/assignment/artifacts/0"), "image");
+    let path = std::path::Path::new(str_field(image, "path", "image"));
+    let folder = data.path().join("assignments").join(id).join("attachments");
+    assert_eq!(
+        ok_or_panic(
+            some_or_panic(path.parent(), "parent").canonicalize(),
+            "image folder"
+        ),
+        ok_or_panic(folder.canonicalize(), "attachments")
+    );
+    let preview = call_ok(
+        &mut ws,
+        "bots.assignments.readArtifact",
+        json!({"assignmentId":id,"artifactId":image.get("id")}),
+    )
+    .await;
+    assert_eq!(preview.get("dataBase64"), Some(&json!("AH//")));
+}
+
+#[tokio::test]
 async fn assignment_workspace_allows_knight_files_without_a_project() {
     let (data, handle) = start_daemon().await;
     let mut ws = connect(&handle).await;
@@ -4251,16 +4289,42 @@ async fn assignment_lead_roster_fan_in_direct_grouping_and_artifact_visibility()
         handle
             .state()
             .store
-            .finish_bot_run(&blocker_b.id, kingscode_protocol::BotRunStatus::Done, None, None)
+            .finish_bot_run(
+                &blocker_b.id,
+                kingscode_protocol::BotRunStatus::Done,
+                None,
+                None,
+            )
             .await,
         "release b",
     );
-    call_ok(&mut ws, "bots.setPaused", json!({"id":worker_b,"paused":false})).await;
+    call_ok(
+        &mut ws,
+        "bots.setPaused",
+        json!({"id":worker_b,"paused":false}),
+    )
+    .await;
     let done = wait_assignment(&mut ws, &aid, |a| {
         a.pointer("/steps/2/status") == Some(&json!("done"))
             && a.pointer("/steps/3/status") == Some(&json!("done"))
     })
     .await;
+    let messages = ok_or_panic(
+        handle
+            .state()
+            .store
+            .list_bot_messages(Some(&reviewer), 40)
+            .await,
+        "review handovers",
+    );
+    let received: Vec<_> = messages
+        .iter()
+        .filter(|m| m.to_bot_id == reviewer && m.to_run_id.is_some())
+        .map(|m| m.from_bot_id.as_str())
+        .collect();
+    assert_eq!(received.len(), 2);
+    assert!(received.contains(&worker_a.as_str()));
+    assert!(received.contains(&worker_b.as_str()));
     assert_eq!(done.pointer("/steps/2/botId"), Some(&json!(reviewer)));
     assert_eq!(done.pointer("/steps/3/botId"), Some(&json!(lead)));
     assert_eq!(

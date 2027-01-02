@@ -135,6 +135,8 @@ function NeedText({ need }: { readonly need: CastleNeed }) {
     case "question":
       return need.ask;
     case "chat":
+      if (need.request === "create") return gt("May I create a new knight?");
+      if (need.request === "resume") return gt("May I resume a paused knight?");
       return gt("A question is waiting in the chat.");
     case "permission":
       return gt("Your permission is needed. Open the chat to see what for.");

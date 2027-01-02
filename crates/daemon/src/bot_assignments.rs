@@ -907,61 +907,73 @@ async fn deliver(
     sources: &[&Step],
 ) -> Result<(), String> {
     let run = attempt!(start_step(state, &a.id, &to.id, Some(from.bot_id.clone()), 0).await);
-    let artifact_ids = a
-        .artifacts
-        .iter()
-        .filter(|f| {
-            sources.iter().any(|s| Some(&s.id) == f.step_id.as_ref())
-                && f.intended_for_bot_id
-                    .as_ref()
-                    .is_none_or(|id| id == &to.bot_id)
-        })
-        .map(|f| f.id.clone())
-        .collect();
-    let body = sources
-        .iter()
-        .map(|s| {
-            format!(
-                "{}: {}",
-                s.bot_name,
-                match s.error.as_deref().or(s.report_summary.as_deref()) {
-                    Some(v) => v,
-                    None => "Step completed",
-                }
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let message = attempt!(
-        state
-            .store
-            .record_bot_message(NewBotMessage {
-                assignment_id: Some(a.id.clone()),
-                step_id: Some(to.id.clone()),
-                delivery_state: Some(if run.status == BotRunStatus::Queued {
-                    BotDeliveryState::QueuedBusy
-                } else {
-                    BotDeliveryState::Delivered
-                }),
-                artifact_ids,
-                from_bot_id: from.bot_id.clone(),
-                to_bot_id: to.bot_id.clone(),
-                kind,
-                subject: Some(a.title.clone()),
-                body: body.chars().take(4000).collect(),
-                from_thread_id: from.thread_id.clone(),
-                to_thread_id: run.thread_id,
-                to_run_id: Some(run.id.clone()),
-                depth: 0
+    // Wake the recipient once. Attribute each report and file to its actual sender.
+    let mut senders: BTreeMap<&str, Vec<&Step>> = BTreeMap::new();
+    for source in sources {
+        if source.bot_id != to.bot_id {
+            senders.entry(&source.bot_id).or_default().push(source);
+        }
+    }
+    for reports in senders.values() {
+        let Some(sender) = reports.last() else {
+            continue;
+        };
+        let artifact_ids = a
+            .artifacts
+            .iter()
+            .filter(|f| {
+                reports.iter().any(|s| Some(&s.id) == f.step_id.as_ref())
+                    && f.intended_for_bot_id
+                        .as_ref()
+                        .is_none_or(|id| id == &to.bot_id)
             })
-            .await
-    );
-    attempt!(
-        state
-            .store
-            .set_bot_message_run(&message.id, &run.id, None)
-            .await
-    );
+            .map(|f| f.id.clone())
+            .collect();
+        let body = reports
+            .iter()
+            .map(|s| {
+                format!(
+                    "{}: {}",
+                    s.bot_name,
+                    match s.error.as_deref().or(s.report_summary.as_deref()) {
+                        Some(v) => v,
+                        None => "Step completed",
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let message = attempt!(
+            state
+                .store
+                .record_bot_message(NewBotMessage {
+                    assignment_id: Some(a.id.clone()),
+                    step_id: Some(to.id.clone()),
+                    delivery_state: Some(if run.status == BotRunStatus::Queued {
+                        BotDeliveryState::QueuedBusy
+                    } else {
+                        BotDeliveryState::Delivered
+                    }),
+                    artifact_ids,
+                    from_bot_id: sender.bot_id.clone(),
+                    to_bot_id: to.bot_id.clone(),
+                    kind,
+                    subject: Some(a.title.clone()),
+                    body: body.chars().take(4000).collect(),
+                    from_thread_id: sender.thread_id.clone(),
+                    to_thread_id: run.thread_id.clone(),
+                    to_run_id: Some(run.id.clone()),
+                    depth: 0
+                })
+                .await
+        );
+        attempt!(
+            state
+                .store
+                .set_bot_message_run(&message.id, &run.id, None)
+                .await
+        );
+    }
     state.automation_hub.publish(HubEvent::BotMessagesChanged);
     changed(state);
     Ok(())

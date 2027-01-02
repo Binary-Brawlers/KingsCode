@@ -11,6 +11,13 @@ vi.mock("../../threadNotifications", () => ({
   playNotificationSound: (kind: string) => sounds.push(kind),
 }));
 
+const request = vi.hoisted(() => vi.fn());
+vi.mock("../../client/webDaemonClient", () => ({
+  getKingsCodeDaemonClient: () => ({ request }),
+}));
+
+import { CastleSheet } from "./CastleSheet";
+import { useCastle } from "./useCastle";
 import { KnightBell } from "./KnightBell";
 
 const bot = { id: "a", name: "Ada", purpose: "", avatar: null, paused: false };
@@ -44,4 +51,48 @@ it("rings once for each new question, and not for what was open at the start", a
   show("Another?");
   await screen.rerender(<KnightBell />);
   expect(sounds).toEqual(["knight"]);
+});
+
+it.each([
+  ["Create specialist knight?", "May I create a new knight?"],
+  ["Resume paused knight?", "May I resume a paused knight?"],
+])("opens the right chat for %s", async (message, label) => {
+  const openChat = vi.fn();
+  const actions = { open: vi.fn(), openChat, answer: vi.fn(), retry: vi.fn() };
+  function View() {
+    const { castle } = useCastle();
+    const knight = castle?.knights[0];
+    return knight?.need ? (
+      <CastleSheet
+        knight={knight}
+        need={knight.need}
+        actions={actions}
+        small={false}
+        onWriting={() => {}}
+      />
+    ) : null;
+  }
+  request.mockResolvedValue({ pendingUserInputs: [{ message }] });
+  show();
+  work.value.botMessages = [];
+  work.value.summaries = new Map([
+    [
+      "a",
+      {
+        runs: [
+          { id: "r", botId: "a", threadId: "knight-chat", status: "running", automationId: null },
+        ],
+        items: [],
+        schedules: [],
+        triggers: [],
+        awaitingAnswer: true,
+      },
+    ],
+  ]);
+  await using screen = await render(<View />, { router: false });
+  await vi.waitFor(() => expect(screen.container.textContent).toContain(label));
+  expect(request).toHaveBeenCalledWith("thread.get", { threadId: "knight-chat" });
+  screen.container.querySelector("button")?.click();
+  expect(openChat).toHaveBeenCalledWith("a", "knight-chat");
+  expect(actions.answer).not.toHaveBeenCalled();
 });

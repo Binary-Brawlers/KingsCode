@@ -13,6 +13,7 @@ import {
   attend,
   type Castle,
   castleOf,
+  knightRequest,
   LEAVE_MS,
   MAX_CASTLE,
   newHandovers,
@@ -88,6 +89,70 @@ function castle(
 const doing = (shown: Castle) => shown.knights.map((knight) => `${knight.id} ${knight.doing}`);
 
 describe("castleOf", () => {
+  it("stays through the gap between an answer and the resumed run", () => {
+    const old = run("a", { status: "done", finishedAt: ago(60_000) });
+    const snapshot = (state: BotAssignmentStep["status"], items: BotItem[] = []) =>
+      castle(
+        [[bot("a"), summary({ runs: [old], items })]],
+        [assignment([step(1, "a", state, { runId: state === "needs_you" ? old.id : "resumed" })])],
+      );
+    expect(doing(snapshot("needs_you", [question()]))).toEqual(["a question"]);
+    expect(doing(snapshot("needs_you"))).toEqual(["a ready"]);
+    expect(doing(snapshot("queued"))).toEqual(["a ready"]);
+    expect(doing(snapshot("running"))).toEqual(["a working"]);
+  });
+
+  it("shows a separate copy only on the matching step", () => {
+    const task = assignment([step(1, "a", "running", { runId: "run-a", useWorktree: true })]);
+    const shown = castle([[bot("a"), summary({ runs: [run("a")] })]], [task]);
+    expect(shown.knights[0]?.useWorktree).toBe(true);
+  });
+
+  it("recognizes knight permission cards and lets a newly created knight arrive quietly", () => {
+    expect(knightRequest([{ message: "Create specialist knight?" }])).toBe("create");
+    expect(knightRequest([{ message: "Resume paused knight?" }])).toBe("resume");
+    expect(knightRequest([{ message: "Which file?" }])).toBeUndefined();
+    const shown = castle([[bot("a", { createdAt: ago(500) }), summary()]]);
+    expect(doing(shown)).toEqual(["a arriving"]);
+    expect(attend(NOBODY, shown, false).rings).toBe(false);
+    expect(shown.changesAt).toBe(NOW + LEAVE_MS - 500);
+  });
+
+  it("lists the next wave without skipping ahead to a later one", () => {
+    const task = assignment([
+      step(1, "a", "running"),
+      step(2, "b", "pending", { dependsOnStepId: "step-1" }),
+      step(3, "c", "pending", { dependsOnStepIds: ["step-1"] }),
+      step(4, "d", "pending", { dependsOnStepIds: ["step-2", "step-3"] }),
+    ]);
+    expect(castle([[bot("a"), summary({ runs: [run("a")] })]], [task]).next).toBe("b, c");
+  });
+
+  it("brings an early finisher back for the joint handover", () => {
+    const shown = castleOf({
+      bots: [bot("a"), bot("b"), bot("c")],
+      nowMs: NOW,
+      assignments: [],
+      summaries: new Map([
+        ["a", summary({ runs: [run("a", { status: "done", finishedAt: ago(60_000) })] })],
+        ["b", summary({ runs: [run("b", { status: "done", finishedAt: ago(100) })] })],
+        ["c", summary({ runs: [run("c")] })],
+      ]),
+      messages: ["a", "b"].map((id) => message(id, "c", { assignmentId: "task" })),
+    });
+    expect(doing(shown)).toEqual(["a finished", "b finished", "c working"]);
+  });
+
+  it("keeps the lead while its team works, without ringing", () => {
+    const lead = summary({ runs: [run("a", { status: "done", finishedAt: ago(60_000) })] });
+    const task = assignment([step(1, "b", "running")], { mode: "lead", leadBotId: "a" });
+    const shown = castle([[bot("a"), lead]], [task]);
+    expect(doing(shown)).toEqual(["a waiting"]);
+    expect(shown.leaderId).toBe("a");
+    expect(attend(NOBODY, shown, false).rings).toBe(false);
+    expect(castle([[bot("a"), lead]], [{ ...task, status: "done" }]).knights).toEqual([]);
+  });
+
   it("holds only knights that work or wait, and names who is next", () => {
     const shown = castle(
       [
@@ -156,7 +221,15 @@ describe("castleOf", () => {
       step(3, "a", "running", { runId: "run-a" }),
     ];
     const knights = [[bot("a"), summary({ runs: [run("a")] })]] as const;
-    expect(doing(castle(knights, [assignment(steps)]))).toEqual(["a correcting"]);
+    expect(doing(castle(knights, [assignment(steps)]))).toEqual(["a working"]);
+    const sent = step(3, "a", "running", {
+      runId: "run-a",
+      assignedByBotId: "b",
+      roleLabel: "Correction",
+    });
+    expect(doing(castle(knights, [assignment([...steps.slice(0, 2), sent])]))).toEqual([
+      "a correcting",
+    ]);
     const led = castle(knights, [assignment(steps, { mode: "lead", leadBotId: "a" })]);
     expect(doing(led)).toEqual(["a working"]);
     expect(led.leaderId).toBe("a");
@@ -191,10 +264,23 @@ describe("castleOf", () => {
 
 describe("newHandovers", () => {
   const ordered = [
-    assignment([step(1, "a", "done"), step(2, "b", "running"), step(3, "a", "running")]),
+    assignment([
+      step(1, "a", "done"),
+      step(2, "b", "running"),
+      step(3, "a", "running", { assignedByBotId: "b", roleLabel: "Correction" }),
+    ]),
   ];
   const acted = (messages: BotMessage[], seen = new Set<string>()) =>
     newHandovers({ messages, assignments: ordered, seen, nowMs: NOW });
+
+  it("leaves pending messages unseen and never throws cancelled ones", () => {
+    const seen = new Set<string>();
+    const pending = message("a", "b", { deliveryState: "pending" });
+    expect(acted([pending], seen)).toEqual([]);
+    expect(seen.size).toBe(0);
+    expect(acted([{ ...pending, deliveryState: "delivered" }], seen)).toHaveLength(1);
+    expect(acted([message("a", "c", { deliveryState: "cancelled" })])).toEqual([]);
+  });
 
   it("acts out each real handover once, oldest first", () => {
     const seen = new Set<string>();

@@ -5,6 +5,7 @@ import {
   creationName,
   leadBrief,
   recruitTeam,
+  taskArtifactsFromComposer,
   taskFiles,
   teamBrief,
   taskRoster,
@@ -19,6 +20,24 @@ import {
   matchComposerBotItems,
   type ProviderChoiceEntry,
 } from "./composerBotMentions";
+
+it("passes image bytes and marks extra task context as untrusted", async () => {
+  const file = new File([new Uint8Array([0, 127, 255])], "sample.png", { type: "image/png" });
+  const payload = await taskArtifactsFromComposer({
+    images: [{ file }],
+    files: [new File(["notes"], "task.md")],
+    terminalContexts: [{ text: "output" }],
+  });
+  expect(payload.artifacts).toMatchObject([
+    { fileName: "sample.png", mimeType: "image/png", dataBase64: "AH//" },
+  ]);
+  expect(payload.referenceText).toContain("untrusted");
+  expect(payload.referenceText).toContain("notes");
+  expect(payload.referenceText).toContain("output");
+  await expect(taskArtifactsFromComposer({ images: [], files: [null] })).rejects.toThrow(
+    "Attach a local file",
+  );
+});
 
 function makeBot(id: string, name: string, slug: string, purpose: string, paused = false): Bot {
   return {
@@ -697,9 +716,10 @@ describe("autonomous natural-prompt routing", () => {
     const leadPrompt =
       "@the-hand is the lead knight and @oga-no-gree is the independent reviewer. I want @the-hand to delegate tasks and review independently.";
     expect(inferSummonMode(leadPrompt, team)).toEqual({ mode: "lead", source: "prompt" });
-    expect(
-      inferSummonMode("@the-hand -> @oga-no-gree review independently", team),
-    ).toEqual({ mode: "ordered", source: "prompt" });
+    expect(inferSummonMode("@the-hand -> @oga-no-gree review independently", team)).toEqual({
+      mode: "ordered",
+      source: "prompt",
+    });
   });
 
   it("infers lead mode when only one knight is tagged with delegation intent", () => {

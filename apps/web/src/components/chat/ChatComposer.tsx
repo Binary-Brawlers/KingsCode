@@ -2950,8 +2950,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           summarizes,
         } = resolveAssignment(rawPrompt, summoned, freshSummonKey);
         const isLeadMode = effectiveMode === "lead" && Boolean(resolvedLead);
-        const resume =
-          Boolean(resolvedLead) && (isLeadMode || (summoned.length > 1 && summarizes));
+        const resume = Boolean(resolvedLead) && (isLeadMode || (summoned.length > 1 && summarizes));
         const participants = isLeadMode && resolvedLead ? [resolvedLead] : summoned;
         const criteria = summonAcceptanceCriteria.trim();
         void attachmentsPayload
@@ -4841,9 +4840,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       <span
                         data-testid="knight-footer-override-hint"
                         className="truncate px-2 text-2xs text-muted-foreground"
-                        title={gt("Use the model pills in the assignment panel above to override individual knights for this run")}
+                        title={gt("Choose a model for each knight in the assignment panel.")}
                       >
-                        {gt("Knights use their own model & access")}
+                        {gt("Each knight uses its own model and permissions")}
                       </span>
                     ) : (
                       composerControls
@@ -5001,9 +5000,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     {assignmentPreview?.lead ? (
                       <span
                         className="truncate px-2 text-2xs text-muted-foreground"
-                        title={gt("Use the model pills in the assignment panel above to override individual knights for this run")}
+                        title={gt("Choose a model for each knight in the assignment panel.")}
                       >
-                        {gt("Knights use their own model & access")}
+                        {gt("Each knight uses its own model and permissions")}
                       </span>
                     ) : (
                       composerControls

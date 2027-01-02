@@ -1,4 +1,6 @@
 import type { Bot, BotAssignmentArtifactInput, BotMessage } from "@kingscode/protocol";
+import { msg } from "gt-react";
+import { m } from "../../i18n/messages";
 import type { BotSummary } from "../bots/botStatus.logic";
 
 export type Assignment = { id: string; members: Array<[string, string]> };
@@ -121,7 +123,11 @@ export interface ComposerTaskAttachmentPayload {
 }
 
 export async function taskArtifactsFromComposer(input: {
-  readonly images: ReadonlyArray<{ readonly file: File; readonly name?: string; readonly mimeType?: string }>;
+  readonly images: ReadonlyArray<{
+    readonly file: File;
+    readonly name?: string;
+    readonly mimeType?: string;
+  }>;
   readonly files: ReadonlyArray<File | null>;
   readonly terminalContexts?: ReadonlyArray<unknown>;
   readonly previewAnnotations?: ReadonlyArray<unknown>;
@@ -134,7 +140,9 @@ export async function taskArtifactsFromComposer(input: {
 
   for (const image of input.images) {
     if (image.file.size > MAX_INLINE_IMAGE_BYTES) {
-      throw new Error(`Image "${image.name ?? image.file.name}" exceeds 4 MiB.`);
+      throw new Error(
+        m(msg("Image {name} exceeds 4 MiB."), { name: image.name ?? image.file.name }),
+      );
     }
     const fileName = image.name ?? (image.file.name || "image.png");
     const mimeType = image.mimeType ?? (image.file.type || "image/png");
@@ -149,11 +157,11 @@ export async function taskArtifactsFromComposer(input: {
 
   for (const file of input.files) {
     if (!file) {
-      throw new Error("Attach a local file for this task.");
+      throw new Error(m(msg("Attach a local file for this task.")));
     }
     if (isImageFile(file)) {
       if (file.size > MAX_INLINE_IMAGE_BYTES) {
-        throw new Error(`Image "${file.name}" exceeds 4 MiB.`);
+        throw new Error(m(msg("Image {name} exceeds 4 MiB."), { name: file.name }));
       }
       artifacts.push({
         kind: "image",
@@ -165,7 +173,9 @@ export async function taskArtifactsFromComposer(input: {
     } else if (TEXT_TASK_FILE_RE.test(file.name)) {
       textFiles.push(file);
     } else {
-      throw new Error("Attach a local Markdown, text, source, or image file for this task.");
+      throw new Error(
+        m(msg("Attach a local Markdown, text, source, or image file for this task.")),
+      );
     }
   }
 
@@ -192,9 +202,9 @@ export async function taskFiles(files: readonly (File | null)[]) {
   const sections: string[] = [];
   for (const f of files) {
     if (!f || !/\.(md|mdx|txt|csv|json|ya?ml|ts|tsx|jsx?|css|html|py|rs|log|xml)$/i.test(f.name))
-      throw new Error("Attach a local Markdown, text or source file for this task.");
+      throw new Error(m(msg("Attach a local Markdown, text or source file for this task.")));
     size += f.size;
-    if (size > 64000) throw new Error("Use up to 64 KB of text per assignment.");
+    if (size > 64000) throw new Error(m(msg("Use up to 64 KB of text per assignment.")));
     sections.push(JSON.stringify({ name: f.name, content: await f.text() }));
   }
   return sections.length

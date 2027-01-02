@@ -36,7 +36,7 @@ export function CompanionPublisher({
       ).join(" ")
     : botId;
   const only = useMemo(() => (roster === null ? null : new Set(roster.split(" "))), [roster]);
-  const { castle, handovers } = useCastle(only);
+  const { castle, handovers } = useCastle(only, "window");
   const actions = useCastleActions();
   const calm = useKnightsStill();
   const channel = useRef<BroadcastChannel | null>(null);
