@@ -24,16 +24,26 @@ function needsMacInstaller(path) {
   );
 }
 
+function needsWebsite(path) {
+  return (
+    path.startsWith("apps/marketing/") ||
+    path.startsWith("apps/web/src/assets/kingscode-bot.") ||
+    path.startsWith("patches/@rive-app") ||
+    path === ".github/workflows/ci.yml" ||
+    path === "scripts/ci-jobs.mjs"
+  );
+}
+
 export function selectJobs(paths) {
   // Manual dispatch or an unavailable comparison runs every check.
-  if (!paths) return { rust: true, e2e: ["ubuntu-22.04", "macos-latest"] };
+  if (!paths) return { rust: true, e2e: ["ubuntu-22.04", "macos-latest"], site: true };
 
   const relevant = paths.filter(
     (path) => !/^(apps\/(mobile|marketing|stats)\/|docs\/|release-notes\/|[^/]+\.md$)/.test(path),
   );
   const e2e = relevant.length ? ["ubuntu-22.04"] : [];
   if (relevant.some(needsMacInstaller)) e2e.push("macos-latest");
-  return { rust: relevant.some(needsRustWorkspace), e2e };
+  return { rust: relevant.some(needsRustWorkspace), e2e, site: paths.some(needsWebsite) };
 }
 
 function changedPaths(base) {
@@ -52,7 +62,8 @@ function changedPaths(base) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { rust, e2e } = selectJobs(changedPaths(process.env.BASE_SHA));
+  const { rust, e2e, site } = selectJobs(changedPaths(process.env.BASE_SHA));
   console.log(`rust=${rust}`);
   console.log(`e2e=${JSON.stringify(e2e)}`);
+  console.log(`site=${site}`);
 }

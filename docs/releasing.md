@@ -14,22 +14,27 @@ Linux x64/arm64 and macOS arm64/x64. Nothing is built on a developer machine.
 ## Cutting a release
 
 1. Make sure CI is green on `main`.
-2. Optionally commit `release-notes/<version>.md` with the highlights (see below).
+2. Commit `release-notes/<version>.md` with the highlights (see below). For a stable release, this
+   also starts a draft of the website's docs. Review and merge that pull request (see
+   [Website and docs](#website-and-docs)).
 3. GitHub → **Actions** → **Release** → **Run workflow** on `main`:
    - **channel** `beta` for a prerelease, `stable` for a release.
    - **version**: leave empty in the normal flow. Fill in `X.Y.Z` only to start a new version
      (for example `0.2.0` to begin the 0.2.0 betas).
+   - **skip_docs_check**: releases a stable version that the docs don't cover. Only for urgent fixes.
 4. The workflow then:
    1. works out the version and tag from the existing tags (`scripts/release/lib.mjs`):
       - beta: continues the current beta series (`0.2.0-beta.3` → `0.2.0-beta.4`), or starts the
         next patch after the latest stable;
-      - stable: promotes the version of the newest beta (`0.2.0-beta.4` → `0.2.0`);
+      - stable: promotes the version of the newest beta (`0.2.0-beta.4` → `0.2.0`), and stops
+        here if the website's docs don't cover it yet;
    2. writes the release notes (`scripts/release/notes.mjs`) and creates a **draft** release;
    3. builds all four desktop platforms and all four headless targets in parallel and uploads
       their installers/tarballs to the draft (each macOS job builds both the app and the headless
       CLI, because macOS runners are scarce);
    4. once every build succeeded: uploads `SHA256SUMS.txt` and the update feed `latest.json`,
-      publishes the release (which creates the tag), and updates the Beta update feed.
+      publishes the release (which creates the tag), and updates the Beta update feed;
+   5. after a stable release: deploys the website with the docs for that version.
 
    If any platform fails, nothing is published; fix the problem and run the workflow again (the
    leftover draft is replaced).
@@ -75,7 +80,7 @@ which these commands don't add.
 
 `scripts/install-desktop.sh` and `scripts/install-desktop.ps1` are published verbatim from
 `apps/marketing/public/`; a unit test keeps the copies byte-identical. They go live when the
-marketing site is deployed.
+[website is deployed](#website-and-docs).
 
 ## Headless CLI
 
@@ -156,6 +161,47 @@ node --test scripts/release/lib.test.mjs
 
 The highlights alone are also what the app shows in its update popover. You can edit the notes on
 the release page after publishing.
+
+## Website and docs
+
+[kingscode.dev](https://kingscode.dev) and its docs are built from `apps/marketing`. Each stable
+release updates them in three steps:
+
+1. **Draft.** When notes for a stable version that the docs don't cover reach `main`, the
+   **Draft docs** workflow (`draft-docs.yml`) lets SubQ's Savant model read everything that changed
+   since the version the docs cover, and opens a pull request with the updated pages. You can also
+   run it by hand with a version. It never overwrites an earlier draft: delete its branch to start
+   again.
+2. **Review.** Read the pull request against the app, correct it and merge it. Until then, the
+   Release workflow refuses that version. It checks that _What's new_ and the docs home cover it
+   (`node scripts/site/site.mjs check-docs --version <version>`).
+3. **Publish.** The **Deploy website** workflow (`deploy-site.yml`) builds the site, deploys it to
+   KingsCode Cloud and compares every live page with the build. It runs at the end of a stable
+   release, and when `apps/marketing` changes on `main`. While the docs cover a version that isn't
+   released yet, every website change waits for that release.
+
+The rules are in `scripts/site/lib.mjs`, and the instructions for the draft are in
+`scripts/site/draft-docs.md`. Change those instructions when drafts keep getting something wrong.
+The model runs in OpenCode, which `scripts/site/opencode.json` limits to reading the repository and
+editing docs pages.
+
+### Setup
+
+The secrets live in two environments that only `main` can use (**Settings → Environments**):
+
+| Environment | Secret                  | Where it comes from                                                                                            |
+| ----------- | ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `site`      | `KINGSCODE_CLOUD_TOKEN` | KingsCode Cloud → **Security** → **CLI & Automation API tokens**, with only the **read** and **deploy** scopes |
+| `docs`      | `SUBQ_API_KEY`          | [console.subq.ai/api-keys](https://console.subq.ai/api-keys)                                                   |
+
+The workflow opens the pull request itself when **Allow GitHub Actions to create and approve pull
+requests** is on for both the organization and the repository (**Settings → Actions → General**).
+Otherwise it opens an issue with a link that opens the pull request in one click.
+
+### If the website is wrong
+
+Every run of **Deploy website** prints its deployment ID. To go back, ask an agent in KingsCode to
+revert `marketing-site` to an earlier deployment, then fix `main`: the next run deploys `main` again.
 
 ## Update feeds
 
