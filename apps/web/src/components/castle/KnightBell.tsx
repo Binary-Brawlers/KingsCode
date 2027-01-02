@@ -27,17 +27,22 @@ export function KnightBell() {
     if (!loaded || summaries.size === 0) return;
     const now = needs === "" ? [] : needs.split("\n");
     const before = rung.current;
-    rung.current = new Set([...(before ?? []), ...now]);
+    // A run can ask for permission again once the first request is answered. That is new.
+    const kept = [...(before ?? [])].filter((need) => !/^(?:permission|chat):/.test(need));
+    rung.current = new Set([...kept, ...now]);
     if (before === null || now.every((need) => before.has(need))) return;
     if (soundIsOn()) void playNotificationSound("knight", soundIsOn);
   }, [loaded, summaries, needs]);
 
-  // The ordinary alert stays silent for these, or the same question would be heard twice.
+  // The ordinary alert stays silent for these, or the same question would be heard twice. The bell
+  // leaves out paused knights and chats that go on after the work, so those keep it.
   useEffect(() => {
     knightThreads.clear();
-    for (const { runs } of summaries.values()) {
-      for (const { threadId } of runs) if (threadId !== null) knightThreads.add(threadId);
+    for (const { id, paused } of bots) {
+      if (paused) continue;
+      for (const { status, threadId } of summaries.get(id)?.runs ?? [])
+        if (status === "running" && threadId !== null) knightThreads.add(threadId);
     }
-  }, [summaries]);
+  }, [bots, summaries]);
   return null;
 }

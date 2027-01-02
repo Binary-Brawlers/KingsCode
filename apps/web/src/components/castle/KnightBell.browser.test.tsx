@@ -19,6 +19,8 @@ vi.mock("../../client/webDaemonClient", () => ({
 import { CastleSheet } from "./CastleSheet";
 import { useCastle } from "./useCastle";
 import { KnightBell } from "./KnightBell";
+import { KnightAttention } from "../bots/KnightAttention";
+import { knightThreads } from "../../threadNotifications";
 
 const bot = { id: "a", name: "Ada", purpose: "", avatar: null, paused: false };
 const show = (...asks: string[]) => {
@@ -51,6 +53,45 @@ it("rings once for each new question, and not for what was open at the start", a
   show("Another?");
   await screen.rerender(<KnightBell />);
   expect(sounds).toEqual(["knight"]);
+});
+
+const atWork = (awaitingApproval: boolean, { paused = false, status = "running" } = {}) => {
+  show();
+  work.value.bots = [{ ...bot, paused }];
+  const run = { id: "r", botId: "a", threadId: "knight-chat", status, automationId: null };
+  const summary = { runs: [run], items: [], schedules: [], triggers: [], awaitingApproval };
+  work.value.summaries = new Map([["a", summary]]);
+};
+
+it("rings again when the same run asks for permission again", async () => {
+  sounds.length = 0;
+  atWork(false);
+  await using screen = await render(<KnightBell />, { router: false });
+  for (const waits of [true, true, false, true]) {
+    atWork(waits);
+    await screen.rerender(<KnightBell />);
+  }
+  expect(sounds).toEqual(["knight", "knight"]);
+});
+
+it("leaves the ordinary alert on for chats it does not ring for", async () => {
+  atWork(true);
+  await using screen = await render(<KnightBell />, { router: false });
+  expect([...knightThreads]).toEqual(["knight-chat"]);
+  atWork(true, { paused: true });
+  await screen.rerender(<KnightBell />);
+  expect([...knightThreads]).toEqual([]);
+  atWork(false, { status: "done" });
+  await screen.rerender(<KnightBell />);
+  expect([...knightThreads]).toEqual([]);
+});
+
+it("keeps a paused knight's question on the page beside the castle", async () => {
+  show("Which color?");
+  await using screen = await render(<KnightAttention bots={[bot as never]} castle />);
+  expect(screen.container.textContent).not.toContain("Which color?");
+  await screen.rerender(<KnightAttention bots={[{ ...bot, paused: true } as never]} castle />);
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("Which color?"));
 });
 
 it.each([
