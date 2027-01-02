@@ -168,9 +168,10 @@ the release page after publishing.
 release updates them in three steps:
 
 1. **Draft.** When notes for a stable version that the docs don't cover reach `main`, the
-   **Draft docs** workflow (`draft-docs.yml`) lets Claude Code read everything that changed since the
-   version the docs cover, and opens a pull request with the updated pages. You can also run it by
-   hand with a version. It never overwrites an earlier draft: delete its branch to start again.
+   **Draft docs** workflow (`draft-docs.yml`) lets SubQ's Savant model read everything that changed
+   since the version the docs cover, and opens a pull request with the updated pages. You can also
+   run it by hand with a version. It never overwrites an earlier draft: delete its branch to start
+   again.
 2. **Review.** Read the pull request against the app, correct it and merge it. Until then, the
    Release workflow refuses that version. It checks that _What's new_ and the docs home cover it
    (`node scripts/site/site.mjs check-docs --version <version>`).
@@ -181,15 +182,17 @@ release updates them in three steps:
 
 The rules are in `scripts/site/lib.mjs`, and the instructions for the draft are in
 `scripts/site/draft-docs.md`. Change those instructions when drafts keep getting something wrong.
+The model runs in OpenCode, which `scripts/site/opencode.json` limits to reading the repository and
+editing docs pages.
 
 ### Setup
 
 The secrets live in two environments that only `main` can use (**Settings → Environments**):
 
-| Environment | Secret                                             | Where it comes from                                                                                              |
-| ----------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `site`      | `KINGSCODE_CLOUD_TOKEN`                            | KingsCode Cloud → **Security** → **CLI & Automation API tokens**, with only the **read** and **deploy** scopes   |
-| `docs`      | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`   | `claude setup-token` (uses a Claude subscription, lasts one year) or an API key. The subscription is used if both are set |
+| Environment | Secret                  | Where it comes from                                                                                            |
+| ----------- | ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `site`      | `KINGSCODE_CLOUD_TOKEN` | KingsCode Cloud → **Security** → **CLI & Automation API tokens**, with only the **read** and **deploy** scopes |
+| `docs`      | `SUBQ_API_KEY`          | [console.subq.ai/api-keys](https://console.subq.ai/api-keys)                                                   |
 
 The workflow opens the pull request itself when **Allow GitHub Actions to create and approve pull
 requests** is on for both the organization and the repository (**Settings → Actions → General**).

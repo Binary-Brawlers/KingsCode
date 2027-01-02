@@ -8,7 +8,9 @@ docs cover now (SINCE). Document everything users can notice that changed betwee
 
 1. Read `release-notes/VERSION.md` and the notes of every stable version after SINCE. These are the
    highlights, not the full list.
-2. Read `git log --no-merges vSINCE..HEAD` and look at the commits that change what users see.
+2. Read `docs-changes/commits.txt`, which lists every commit since SINCE with the files it changed.
+   For each commit that changes what users see, read its diff in `docs-changes/<commit>.diff`.
+   You have no command line; use your tools to read, search and edit files.
 3. For each change, read the current code. Take button names, menu items, defaults, limits and
    supported systems from the code, never from a commit message or a guess. Labels in the app are in
    `gt("…")`, `<T>…</T>` and `msg("…")` under `apps/web/src`.
@@ -43,6 +45,6 @@ Leave out internal changes, tests and refactoring. Leave pages alone that are st
 
 ## Finish
 
-Read your changes once more against the code with `git diff`. Then answer with a short Markdown
+Read every page you changed once more against the code. Then answer with a short Markdown
 summary for the person who reviews them: the pages you changed and why, anything you could not
 confirm in the code, and any screenshot in `apps/marketing/public/docs` that now looks out of date.

@@ -1,38 +1,56 @@
 #!/usr/bin/env bash
-# Lets Claude Code draft the docs for $VERSION, starting from what they cover now ($SINCE), and
-# writes its summary to the file given as $1. Signs in with SUBSCRIPTION_TOKEN (from
-# `claude setup-token`) or API_KEY; without either it uses the sign-in on this computer.
+# Lets SubQ's Savant draft the docs for $VERSION, starting from what they cover now ($SINCE), and
+# writes its summary to the file given as $1. Needs OpenCode, jq and a SubQ key in SUBQ_API_KEY.
 set -euo pipefail
 
 summary=${1:?Give a file for the summary}
 : "${VERSION:?}" "${SINCE:?}"
 cd "$(dirname "$0")/../.."
 
-if [ -n "${SUBSCRIPTION_TOKEN:-}" ]; then
-  export CLAUDE_CODE_OAUTH_TOKEN=$SUBSCRIPTION_TOKEN
-elif [ -n "${API_KEY:-}" ]; then
-  export ANTHROPIC_API_KEY=$API_KEY
-elif [ "${GITHUB_ACTIONS:-}" = true ]; then
-  echo '::error::Add the CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY secret to the "docs" environment. See "Website and docs" in docs/releasing.md.'
+if [ -z "${SUBQ_API_KEY:-}" ]; then
+  echo '::error::Add the SUBQ_API_KEY secret to the "docs" environment. See "Website and docs" in docs/releasing.md.'
   exit 1
 fi
-unset SUBSCRIPTION_TOKEN API_KEY
 
-# Anything not allowed here is refused. Edit rules cover every tool that writes files.
-{
-  cat scripts/site/draft-docs.md
-  printf '\n---\n\nVERSION=%s\nSINCE=%s\n' "$VERSION" "$SINCE"
-} | claude --print \
-  --model opus \
-  --max-budget-usd 25 \
-  --no-session-persistence \
-  --setting-sources project \
-  --strict-mcp-config \
-  --permission-mode dontAsk \
-  --tools "Read,Grep,Glob,Edit,Write,Bash" \
-  --allowedTools "Read(./**)" "Grep" "Glob" "Edit(./apps/marketing/content/docs/**)" \
-  "Bash(git log:*)" "Bash(git show:*)" "Bash(git diff:*)" \
-  --disallowedTools "Read(//proc/**)" "Bash(git * --output*)" "Bash(git * --ext-diff*)" "Bash(git * --no-index*)" \
-  > "$summary"
+# The agent has no command line, so it reads the history from these files. They aren't in
+# .gitignore, because its search skips ignored files.
+changes=docs-changes
+work=$(mktemp -d)
+trap 'rm -rf "$changes" "$work"' EXIT
+rm -rf "$changes"
+mkdir "$changes"
+without_people() { sed -E '/^ *[a-z-]+-by: /Id'; }
+git log --no-merges --stat=150 --format='%n%h %s%n%n%b' "v$SINCE..HEAD" | without_people > "$changes/commits.txt"
+git log --no-merges --format=%h "v$SINCE..HEAD" | while read -r commit; do
+  git show --format='%h %s%n%n%b' "$commit" -- . \
+    ':!*.lock' ':!*pnpm-lock.yaml' ':!*.svg' ':!*/tests/*' ':!*.test.*' | without_people > "$changes/$commit.diff"
+done
 
-test -s "$summary"
+# Its own folders keep the settings and sessions of this computer out of the draft. opencode.json
+# refuses everything except reading the repository and editing docs pages.
+mkdir -p "$work/config/opencode"
+cp scripts/site/opencode.json "$work/config/opencode/"
+export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" \
+  XDG_CACHE_HOME="$work/cache"
+
+prompt=$(cat scripts/site/draft-docs.md; printf '\n---\n\nVERSION=%s\nSINCE=%s\n' "$VERSION" "$SINCE")
+opencode run --standalone --format json --model "${DOCS_MODEL:-subq/subq-savant-1.4}" "$prompt" \
+  > "$work/events.jsonl" || { cat "$work/events.jsonl" >&2; exit 1; }
+[ -z "${EVENTS:-}" ] || cp "$work/events.jsonl" "$EVENTS"
+
+# The last message is the summary. A run that was cut short has none.
+jq -rs 'if (map(select(.type == "step_finish")) | last | .part.reason) == "stop"
+  then map(select(.type == "text")) | last | .part.text // "" else "" end' "$work/events.jsonl" > "$summary"
+if ! grep -q '[^[:space:]]' "$summary"; then
+  echo '::error::The agent stopped before it finished the draft.'
+  exit 1
+fi
+
+# The draft and the summary become public.
+if grep -rqF -e "$SUBQ_API_KEY" "$summary" apps/marketing/content/docs; then
+  echo '::error::The draft contains the API key, so it was thrown away.'
+  rm -f "$summary"
+  exit 1
+fi
+
+jq -rs 'map(select(.type == "step_finish").part) | "Savant took \(length) steps and cost $\(map(.cost) | add * 100 | round / 100)."' "$work/events.jsonl"
