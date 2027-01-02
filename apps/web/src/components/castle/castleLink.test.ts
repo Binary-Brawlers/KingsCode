@@ -73,6 +73,32 @@ describe("CastleLink", () => {
     expect(log).toEqual(["doing0=2", "leader=-1", "cast=1"]);
   });
 
+  it("uses the permission pose for knight create/resume requests in chat", () => {
+    const log: string[] = [];
+    const link = new CastleLink(fakeCastle(log));
+    link.show(
+      castle([
+        knight("a", {
+          doing: "chat",
+          need: { kind: "chat", request: "create", threadId: "t" },
+        }),
+      ]),
+      0,
+    );
+    expect(log).toContain("doing0=6");
+    log.length = 0;
+    link.show(
+      castle([
+        knight("a", {
+          doing: "chat",
+          need: { kind: "chat", threadId: "t" },
+        }),
+      ]),
+      1,
+    );
+    expect(log).toEqual(["doing0=2"]);
+  });
+
   it("gives a helmet's own colors to the right parts, and leaves the usual ones out", () => {
     const log: string[] = [];
     const look: KnightLook = {

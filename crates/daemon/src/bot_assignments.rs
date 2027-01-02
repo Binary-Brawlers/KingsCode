@@ -781,7 +781,11 @@ pub(crate) async fn resume_step_after_answer(
     };
     let mut place = bot_rpc::run_place(
         state,
-        a.source_thread_id.as_deref().or(s.thread_id.as_deref()),
+        // The paused chat is the destination. Treating it as its own parent
+        // makes open_run_chat reject it for assignments started in the Hall.
+        a.source_thread_id.as_deref().or_else(|| {
+            existing_thread.as_ref().and_then(|t| t.asked_from_thread_id())
+        }),
         a.project_id.as_deref(),
         project_context.as_ref(),
     )
@@ -872,24 +876,23 @@ fn active(s: &Step) -> bool {
 /// Whether `step`'s prompt could include the finished work of every Knight but its own. That is
 /// so for work it waited for, and for work that ended before the step was added.
 fn read_all_reports(a: &BotAssignment, step: &Step) -> bool {
-    let mut waited_for = Vec::new();
-    let mut next = step.depends_on_step_id.as_ref();
-    while let Some(id) = next
-        && !waited_for.contains(&id)
-    {
-        waited_for.push(id);
-        next = a
-            .steps
-            .iter()
-            .find(|s| &s.id == id)
-            .and_then(|s| s.depends_on_step_id.as_ref());
+    let mut waited_for: Vec<String> = Vec::new();
+    let mut pending: Vec<String> = effective_deps(step);
+    while let Some(id) = pending.pop() {
+        if waited_for.contains(&id) {
+            continue;
+        }
+        waited_for.push(id.clone());
+        if let Some(dep_step) = a.steps.iter().find(|s| s.id == id) {
+            pending.extend(effective_deps(dep_step));
+        }
     }
     let time = |at: &str| at.parse::<jiff::Timestamp>().ok();
     a.steps
         .iter()
         .filter(|s| s.bot_id != step.bot_id && matches!(s.status, Phase::Done | Phase::Failed))
         .all(|s| {
-            waited_for.contains(&&s.id)
+            waited_for.iter().any(|id| id == &s.id)
                 || s.finished_at
                     .as_deref()
                     .and_then(time)
@@ -1438,5 +1441,26 @@ mod tests {
             writer,
             step("2", "lead", None, "25", "30")
         ]));
+    }
+
+    #[test]
+    fn read_all_reports_traverses_multiple_dependencies() {
+        let writer_a = step("1", "writer-a", None, "00", "20");
+        let writer_b = step("2", "writer-b", None, "00", "22");
+        let mut lead_all = step("3", "lead", None, "00", "30");
+        if let Some(obj) = lead_all.as_object_mut() {
+            obj.insert("dependsOnStepIds".into(), json!(["1", "2"]));
+        }
+        assert!(last_read_all(&[
+            writer_a.clone(),
+            writer_b.clone(),
+            lead_all
+        ]));
+
+        let mut lead_partial = step("3", "lead", None, "00", "30");
+        if let Some(obj) = lead_partial.as_object_mut() {
+            obj.insert("dependsOnStepIds".into(), json!(["1"]));
+        }
+        assert!(!last_read_all(&[writer_a, writer_b, lead_partial]));
     }
 }

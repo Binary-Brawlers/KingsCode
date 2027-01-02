@@ -190,11 +190,12 @@ export class CastleLink {
     this.#look();
   }
 
-  #dress({ id, look, room, doing }: CastleKnight, index: number) {
+  #dress({ id, look, room, doing, need }: CastleKnight, index: number) {
     setNumber(this.#castle, `who${index}`, this.#number(id));
     setNumber(this.#castle, `helmet${index}`, KNIGHT_HELMETS.indexOf(look.helmet));
     setNumber(this.#castle, `job${index}`, KNIGHT_ROOMS.indexOf(room));
-    setNumber(this.#castle, `doing${index}`, DOING[doing]);
+    const pose = need?.kind === "chat" && need.request ? DOING.permission : DOING[doing];
+    setNumber(this.#castle, `doing${index}`, pose);
     for (const part of Object.keys(ARMOUR_PARTS)) this.#paint(`${part}${index}`, look, part);
     const hat = Object.keys(HELMET_PARTS[look.helmet]);
     HAT_COLORS.forEach((name, at) => this.#paint(`${name}${index}`, look, hat[at]));

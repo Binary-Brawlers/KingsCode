@@ -4335,9 +4335,30 @@ async fn assignment_lead_roster_fan_in_direct_grouping_and_artifact_visibility()
 
 #[tokio::test]
 async fn assignment_needs_you_pauses_and_resumes_same_step() {
+    check_answer_resumes_step(false).await;
+}
+
+#[tokio::test]
+async fn assignment_answer_resumes_project_chat_started_in_hall() {
+    check_answer_resumes_step(true).await;
+}
+
+async fn check_answer_resumes_step(in_project: bool) {
     let (_data, handle) = start_daemon().await;
     let mut ws = connect(&handle).await;
     let worker = assignment_knight(&mut ws, "Asker").await;
+    let root = ok_or_panic(tempfile::tempdir(), "project");
+    let project_id = if in_project {
+        let added = call_ok(
+            &mut ws,
+            "project.add",
+            json!({"name":"Layout","rootPath":root.path()}),
+        )
+        .await;
+        Some(some_or_panic(added.pointer("/project/id"), "project id").clone())
+    } else {
+        None
+    };
     let fake = ok_or_panic(fake_claude_cli_bin_path(), "fixture");
     handle.state().agent_manager.set_agent_override(
         "claude-code",
@@ -4347,7 +4368,7 @@ async fn assignment_needs_you_pauses_and_resumes_same_step() {
     let created = call_ok(
         &mut ws,
         "bots.assignments.create",
-        json!({"mode":"ordered","brief":"Decide layout","steps":[{"botId":worker}]}),
+        json!({"mode":"ordered","projectId":project_id,"brief":"Decide layout","steps":[{"botId":worker}]}),
     )
     .await;
     let id = str_field(
