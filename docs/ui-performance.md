@@ -18,7 +18,7 @@ NODE_ENV=production pnpm --filter @kingscode/web test:browser src/components/Sid
 
 Compare runs on the same machine with other builds stopped. Check the idle frame rate first.
 
-- **Resize** moves the pointer across 50 frames and cancels the drag. The line shows the proposed width while the conversation stays in place. The separate resize test checks release, cancellation, width limits, persistence, collapse and restore.
+- **Resize** moves the pointer across 50 frames and cancels the drag. The sidebar follows the pointer while the conversation keeps its size. The separate resize test checks release, cancellation, width limits, persistence, collapse and restore.
 - **Toggle** opens and closes the sidebar six times with 220 ms between clicks. Look for long gaps even if the average looks good.
 - **Type** inserts 20 characters. Moving the caret ten positions afterward should leave the draft store unchanged.
 - **Scroll** moves up 70 pixels per frame for 40 frames. **Stream** then sends 20 updates to the last answer.
@@ -41,15 +41,16 @@ Each sample reports:
 
 | Number                                                | Target                                                | Checked by the test |
 | ----------------------------------------------------- | ----------------------------------------------------- | ------------------- |
-| `Resize.layouts`                                      | 1, at most 5                                          | Yes                 |
-| `Resize.fps`                                          | Close to `Idle.fps`                                   | No                  |
+| `Resize.chatResizes`                                  | 0                                                     | Yes                 |
+| `Resize.layouts`                                      | About one per frame, for the sidebar alone            | No                  |
+| `Resize.fps`                                          | About 50 on two cores without a graphics card         | No                  |
 | `Resize.over50ms`, `Type.over50ms`, `Stream.over50ms` | 0                                                     | No                  |
 | `Leak.nodes`, `Leak.listeners`                        | Near 0, below 15% of the total                        | Yes                 |
 | Everything else                                       | No worse than the previous build across repeated runs | No                  |
 
-The layout limit does not depend on machine speed. Resizing the chat on every pointer move took 77 to 79 layouts for the same drag. The test also fails if the drag guide is missing, since a drag that never started would report no layouts. Timings vary with hardware and load, so they never fail a run.
+`Resize.chatResizes` counts how often the conversation changed size during the drag, so it does not depend on machine speed. Resizing the chat on every pointer move ran at about 13 FPS for the same drag. The test also fails if the sidebar does not follow the pointer, since a drag that never started would leave the chat alone too. Timings vary with hardware and load, so they never fail a run.
 
-![The blue line previews the proposed sidebar width before release](sidebar-resize-guide.png)
+![The sidebar covers part of the conversation while it is dragged wider](sidebar-live-resize.png)
 
 ## Manual desktop check
 
@@ -96,4 +97,4 @@ It prints both values and the change. It rejects reports of different kinds or f
 
 ## CI
 
-The **Workspace performance** workflow runs the browser profile on demand and uploads its report. Start it from the Actions tab once the workflow is on `main`. Only a test failure, such as exceeding the layout limit, fails the run. Shared runners are too variable for timing comparisons.
+The **Workspace performance** workflow runs the browser profile on demand and uploads its report. Start it from the Actions tab once the workflow is on `main`. Only a test failure, such as the chat resizing during the drag, fails the run. Shared runners are too variable for timing comparisons.
