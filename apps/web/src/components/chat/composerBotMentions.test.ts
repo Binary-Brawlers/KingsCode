@@ -225,6 +225,65 @@ describe("extractPromptModelOverrides", () => {
     });
   });
 
+  describe("everyday words that are also model names", () => {
+    const catalog: ReadonlyArray<ProviderChoiceEntry> = [
+      {
+        instanceId: "claudeAgent",
+        displayName: "Claude Code",
+        driverKind: "claudeAgent",
+        models: [
+          { slug: "default", name: "Default (recommended)" },
+          { slug: "opus", name: "Opus" },
+        ],
+      },
+      {
+        instanceId: "codex",
+        displayName: "Codex",
+        driverKind: "codex",
+        models: [
+          { slug: "gpt-6-luna", name: "GPT-6 Luna" },
+          { slug: "gpt-6.3-astra", name: "GPT-6.3-Astra" },
+        ],
+      },
+      {
+        instanceId: "cursor",
+        displayName: "Cursor (ACP)",
+        driverKind: "cursor",
+        models: [{ slug: "auto", name: "Auto" }],
+      },
+    ];
+    const pick = (task: string) => {
+      const found = extractPromptModelOverrides(`@ui-designer ${task}`, [designer], catalog);
+      const choice = found.get(designer.id);
+      return choice ? `${choice.instanceId}/${choice.model}` : null;
+    };
+
+    it.each([
+      "work on the default theme",
+      "keep going with the default settings",
+      "work on code",
+      "work on the auto-save banner",
+      "focus on automated tests",
+      "fix the bug with the cursor jumping in the editor",
+      "add a list with cursor pagination",
+      "work on the Codex settings page",
+      "work on Codex support",
+    ])("keeps the knight's own model for: %s", (task) => expect(pick(task)).toBeNull());
+
+    it.each([
+      ["use codex", "codex/"],
+      ["use codex to fix the cursor on the default theme", "codex/"],
+      ["on opus fix it", "claudeAgent/opus"],
+      ["with Claude Opus, tidy the header", "claudeAgent/opus"],
+      ["work on the header using codex", "codex/"],
+      ["use the Opus model for this", "claudeAgent/opus"],
+      ["use GPT-6.3 Astra", "codex/gpt-6.3-astra"],
+      ["use codex:my-model", "codex/my-model"],
+      ["use cursor", "cursor/"],
+      ["use Cursor for this task", "cursor/"],
+    ])("still reads the model from: %s", (task, model) => expect(pick(task)).toBe(model));
+  });
+
   it("returns no overrides when no model or provider is mentioned", () => {
     const prompt = "@ui-designer please polish the empty state card";
     const { summoned } = extractSummonedBots(prompt, [designer]);
