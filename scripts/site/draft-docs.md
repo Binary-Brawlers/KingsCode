@@ -33,9 +33,11 @@ Leave out internal changes, tests and refactoring. Leave pages alone that are st
 
 - Use plain words and short sentences. Address the reader as "you". Say what to do and what happens.
 - Put interface labels in bold, exactly as the app shows them, with paths as **Settings → General**.
-- Say when something only works on some systems, in the desktop app, or after turning it on.
+- Say when something only works on some systems, in the desktop app, in one view of a page, or after
+  turning it on. Check the code for exceptions before you write "any", "every" or "always".
 - Link with absolute paths such as `/docs/threads/composer#some-heading`, and check that the page
-  and heading exist. If you rename a heading, fix the links to it.
+  and heading exist. Keep existing headings as they are, because other sites link to them. Rename
+  one only when it is now wrong, then fix the links to it and say so in your summary.
 - Use only the components the docs already use. Don't add imports, scripts or expressions.
 - Don't mention how the docs were written.
 
